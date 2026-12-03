@@ -1407,6 +1407,27 @@
                 </div>
             </div>
 
+            <section class="settings-system-card">
+                <div class="settings-system-copy">
+                    <strong>Power Saving Mode</strong>
+                    <small>Lower rendering, effects and frame rate while preserving simulation physics.</small>
+                </div>
+                <label for="powerSavingModeToggle" class="settings-switch">
+                    <input id="powerSavingModeToggle" type="checkbox" onchange="setPowerSavingMode(this.checked)">
+                    <span>Enabled</span>
+                </label>
+                <p id="powerSavingStatus" class="settings-system-status">Balanced performance and battery use</p>
+            </section>
+
+            <section class="settings-system-card settings-update-card">
+                <div class="settings-system-copy">
+                    <strong>App Updates</strong>
+                    <small>Check the installed web app for a newer offline-ready build.</small>
+                </div>
+                <button id="manualAppUpdateBtn" type="button" onclick="checkForAppUpdate()"><i data-lucide="refresh-cw"></i>Check for update</button>
+                <p id="manualAppUpdateStatus" class="settings-system-status" role="status" aria-live="polite">Automatic checks run in the background.</p>
+            </section>
+
             <!-- Performance Mode Toggle -->
             <div style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(71,85,105,0.5); border-radius: 10px;">
                 <div>
@@ -1538,6 +1559,7 @@
                     <button id="world3dAssist" type="button" aria-pressed="false" title="Show accessible cab controls" hidden>Controls</button>
                     <button id="world3dBack" type="button">2D</button>
                 </div>
+                <button id="world3dExitPersistent" class="world3d-exit-persistent" type="button" onclick="toggle3DMode()" title="Return to 2D" aria-label="Return to 2D"><i data-lucide="map"></i><span>2D</span></button>
                 <div class="world3d-mobile-camera-bar" aria-label="Compact 3D view controls">
                     <label for="world3dMobileCameraSelect">View
                         <select id="world3dMobileCameraSelect">
@@ -1620,7 +1642,7 @@
                 opacity: 0;
             ">
                 <div style="font-size: 8px; font-weight: 700; letter-spacing: 0.12em; color: rgba(255,255,255,0.45); text-transform: uppercase; line-height: 1;">EST PEAK</div>
-                <div class="sign-number" style="font-size: 22px, font-weight: 900; color: #f8fafc; line-height: 1.1; font-family: 'Inter','Segoe UI',sans-serif; letter-spacing:-0.02em;">—</div>
+                <div class="sign-number" style="font-size: 22px; font-weight: 900; color: #f8fafc; line-height: 1.1; font-family: 'Inter','Segoe UI',sans-serif; letter-spacing: 0;">—</div>
                 <div style="font-size: 7px; font-weight: 600; letter-spacing: 0.1em; color: rgba(255,255,255,0.4); margin-top: 1px;" id="speedLimitUnit">km/h</div>
             </div>
 
@@ -2149,15 +2171,22 @@
         </footer>
     </div> <!-- End page-container -->
 
-    <!-- Simulation Control Dock — Persistent controls for simulation speed and actions -->
+    <!-- Simulation controls occupy the unused vehicle-status HUD slot. -->
     <div id="simulationControlDock" class="simulation-control-dock" aria-label="Simulation controls" hidden>
-        <div class="simulation-time-options" role="group" aria-label="Simulation speed">
-            <button type="button" data-dock-time-scale="1" class="is-active" onclick="setSimulationTimeScale(1)" title="Normal speed">1×</button>
-            <button type="button" data-dock-time-scale="2" onclick="setSimulationTimeScale(2)" title="Double speed">2×</button>
-            <button type="button" data-dock-time-scale="5" onclick="setSimulationTimeScale(5)" title="Fast forward">5×</button>
+        <div class="simulation-control-heading">
+            <span>SIM TIME</span>
+            <button type="button" class="simulation-collapse" onclick="toggleSimulationControls()" title="Minimize simulation controls" aria-label="Minimize simulation controls"><i data-lucide="chevrons-down"></i></button>
         </div>
-        <button type="button" class="simulation-fast-forward" onclick="skipToNextLeg()" title="Skip the current station wait or fast-forward briefly" aria-label="Fast-forward"><i data-lucide="fast-forward"></i></button>
-        <button type="button" class="simulation-stop" onclick="stopSimulation()" title="Stop simulation" aria-label="Stop simulation"><i data-lucide="square"></i></button>
+        <div class="simulation-control-body">
+            <div class="simulation-time-options" role="group" aria-label="Simulation speed">
+                <button type="button" data-dock-time-scale="1" class="is-active" onclick="setSimulationTimeScale(1)" title="Normal speed">1×</button>
+                <button type="button" data-dock-time-scale="2" onclick="setSimulationTimeScale(2)" title="Double speed">2×</button>
+                <button type="button" data-dock-time-scale="5" onclick="setSimulationTimeScale(5)" title="Fast forward">5×</button>
+            </div>
+            <button type="button" class="simulation-fast-forward" onclick="skipToNextLeg()" title="Skip the current station wait or fast-forward briefly" aria-label="Fast-forward"><i data-lucide="fast-forward"></i></button>
+            <button type="button" class="simulation-stop" onclick="stopSimulation()" title="Stop simulation" aria-label="Stop simulation"><i data-lucide="square"></i></button>
+        </div>
+        <button type="button" class="simulation-minimized" onclick="toggleSimulationControls()" title="Expand simulation controls" aria-label="Expand simulation controls"><i data-lucide="timer"></i><span>1×</span></button>
     </div>
 
     <!-- PWA Update Banner — Shown when a new app update is available -->

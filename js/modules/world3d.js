@@ -327,7 +327,13 @@ export function initWorld3DControls() {
 	document.getElementById('world3dControls').addEventListener('pointerenter', revealCabChrome);
 	document.getElementById('world3dControls').addEventListener('pointermove', revealCabChrome);
 	document.addEventListener('keydown', event => {
-		if (mode === 'cab' && (event.key === 'Tab' || event.key === 'Escape')) revealCabChrome();
+		if (!state.is3DMode) return;
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			exit3D();
+		} else if (mode === 'cab' && event.key === 'Tab') {
+			revealCabChrome();
+		}
 	});
 	document.addEventListener('focusin', () => {
 		if (mode === 'cab') revealCabChrome();

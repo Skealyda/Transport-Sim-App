@@ -21,7 +21,7 @@ import { initRouteStore, syncRoutes, connectRoutesFolder, exportRoutesFile, impo
 import { toggleThemePanel, switchMainTheme, setHtmlTheme, setMapTheme, updateExistingRouteColor } from './modules/themePanel.js';
 import { drawRoute, updateDistance, saveRouteToJson, undoLastPoint, toggleRouteMode, showRouteDialog, closeRouteDialog, loadSelectedRoute, populateMainRouteDropdown, showEditRouteDialog, closeEditRouteDialog, loadRouteForEditing, saveEditedRoute, deleteSelectedRoute, toggleModifyOnMap, setModifyOnMapMode, updateEditingPointField, populateRouteDropdown, getCoordinateDisplay, convertToArrayFormat, createHyperloopStationStyle, showHelpBulb, hideHelpBulb, toggleWaypointInstructions, showWaypointInstructions, hideWaypointInstructions, calculateMaxAchievableSpeed, calculateTotalRemainingDistance } from './modules/routeManager.js';
 import { addMarker, resetMap, showSimulateDialog, closeSimulateDialog, getTransportIcon, initializeTrainCoaches, updateTrainCoaches, findPositionInTrail, updateTrainCouplings, toggleCoachSelection, updateCoachCount, updateTrainColors, refreshTrainCoachColors, appendCoachVisual, removeLastCoachVisual, refreshActiveVehicleStyles } from './modules/vehicle.js';
-import { startSimulation, startManualSimulation, adjustSpeed, setTargetSpeed, setTargetSpeedDirect, setAccelerationMin, updateAccelerationFromSlider, updateBrakeFromSlider, updateManualSpeedRealistic, emergencyBrake, applyBrakes, soundManualHorn, openDoors, closeDoors, toggleDoors, showDoorControls, hideDoorControls, pauseSimulation, resumeSimulation, stopSimulation, setSimulationTimeScale, skipToNextLeg, showManualControlPanel, hideManualControlPanel, minimizeControlPanel, closeControlPanel, animateManualMovement, updateManualDisplays, updateSpeedDisplay, updateDeceleration, updateGForceIndicator, updateGForceLimit } from './modules/manualControls.js';
+import { startSimulation, startManualSimulation, adjustSpeed, setTargetSpeed, setTargetSpeedDirect, setAccelerationMin, updateAccelerationFromSlider, updateBrakeFromSlider, updateManualSpeedRealistic, emergencyBrake, applyBrakes, soundManualHorn, openDoors, closeDoors, toggleDoors, showDoorControls, hideDoorControls, pauseSimulation, resumeSimulation, stopSimulation, setSimulationTimeScale, skipToNextLeg, toggleSimulationControls, showManualControlPanel, hideManualControlPanel, minimizeControlPanel, closeControlPanel, animateManualMovement, updateManualDisplays, updateSpeedDisplay, updateDeceleration, updateGForceIndicator, updateGForceLimit } from './modules/manualControls.js';
 import { animateMovement } from './modules/autoAnimation.js';
 import { updateStats, updateHUD, updateLocationDisplay, reverseGeocode, updateVehicleCondition, getNextStopName, applyMarqueeToElement, updateRouteInfo, calculateAndUpdateTimeEstimates, startFlightMonitor, stopFlightMonitor, setDepartureTime, initTimeChart, recordArrival, recordDeparture, liveUpdateTimeChart, showTimeChart, hideTimeChart, updateRoadHUD } from './modules/hud.js';
 import { initializeWeatherCard } from './modules/weatherAPI.js';
@@ -122,6 +122,7 @@ window.resumeSimulation = resumeSimulation;
 window.stopSimulation = stopSimulation;
 window.setSimulationTimeScale = setSimulationTimeScale;
 window.skipToNextLeg = skipToNextLeg;
+window.toggleSimulationControls = toggleSimulationControls;
 window.minimizeControlPanel = minimizeControlPanel;
 window.closeControlPanel = closeControlPanel;
 // Fullscreen
@@ -422,19 +423,64 @@ window.setPowerSavingMode = setPowerSavingMode;
 let showPendingAppUpdate = false;
 let activatePendingAppUpdate = null;
 
+function setManualUpdateStatus(message) {
+	const status = document.getElementById('manualAppUpdateStatus');
+	if (status) status.textContent = message;
+}
+
+function revealAppUpdate() {
+	showPendingAppUpdate = true;
+	document.getElementById('appUpdateBanner')?.removeAttribute('hidden');
+	setManualUpdateStatus('An update is ready. Use Update in the banner to apply it.');
+}
+
+async function checkForAppUpdate() {
+	const button = document.getElementById('manualAppUpdateBtn');
+	if (button) button.disabled = true;
+	setManualUpdateStatus('Checking for updates…');
+	try {
+		if (!('serviceWorker' in navigator)) {
+			setManualUpdateStatus('App updates require an installed HTTPS web app.');
+			return;
+		}
+		const registration = await navigator.serviceWorker.getRegistration();
+		if (!registration) {
+			setManualUpdateStatus('No app update service is registered on this origin yet.');
+			return;
+		}
+		await registration.update();
+		const waiting = registration.waiting;
+		if (waiting) revealAppUpdate();
+		else if (registration.installing) {
+			registration.installing.addEventListener('statechange', () => {
+				if (registration.waiting) revealAppUpdate();
+			}, { once: true });
+			setManualUpdateStatus('Update found and downloading…');
+		} else {
+			setManualUpdateStatus('You have the latest available version.');
+		}
+	} catch (error) {
+		setManualUpdateStatus('Update check failed. Try again when online.');
+		console.warn('Manual app update check failed:', error);
+	} finally {
+		if (button) button.disabled = false;
+	}
+}
+
 function initAutoUpdateChecks() {
 	window.applyPendingAppUpdate = () => activatePendingAppUpdate?.(true);
+	window.checkForAppUpdate = checkForAppUpdate;
 	window.dismissPendingAppUpdate = () => {
 		showPendingAppUpdate = false;
 		document.getElementById('appUpdateBanner')?.setAttribute('hidden', '');
 	};
 	activatePendingAppUpdate = registerSW({
 		immediate: true,
-		onNeedRefresh() {
-			showPendingAppUpdate = true;
-			document.getElementById('appUpdateBanner')?.removeAttribute('hidden');
+		onNeedRefresh: revealAppUpdate,
+		onOfflineReady() {
+			localStorage.setItem('pwaOfflineReady', 'true');
+			setManualUpdateStatus('This app build is ready for offline use.');
 		},
-		onOfflineReady() { localStorage.setItem('pwaOfflineReady', 'true'); },
 		onRegistered(registration) {
 			window.setInterval(() => registration?.update?.().catch(() => {}), 15 * 60 * 1000);
 		}

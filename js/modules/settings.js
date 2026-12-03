@@ -362,6 +362,7 @@ function loadSettingsFromStorage() {
 function showSettingsDialog() {
 	const dialog = document.getElementById('settingsDialog');
 	if (dialog) {
+		groupSettingsByPurpose();
 		updateDynamicsDefaultsUI();
 		applyMapContainerSizeToDOM();
 		updateStationSizeUI();
@@ -701,8 +702,50 @@ function loadPowerSavingModeFromStorage() {
 	setPowerSavingMode(localStorage.getItem(POWER_SAVING_KEY) === 'true');
 }
 
+function groupSettingsByPurpose() {
+	const dialog = document.getElementById('settingsDialog');
+	if (!dialog || dialog.querySelector('.settings-purpose-layout')) return;
+	const children = Array.from(dialog.children);
+	if (children.length < 4) return;
+	const header = children[0];
+	const footer = children.slice(-2);
+	const content = children.slice(1, -2);
+	const order = ['Power & Updates', 'Driving & Simulation', 'Display & Map', '3D World', 'Audio & Announcements', 'Routes & Integrations', 'Career'];
+	const groups = new Map(order.map(name => [name, []]));
+	const classify = element => {
+		const text = (element.textContent || '').toLowerCase();
+		const id = element.id || '';
+		if (id === 'careerSettingsSection') return 'Career';
+		if (element.querySelector('#graphicsQualitySelect, #world3dTimeMode, #world3dTime, #world3dWeatherSetting, #world3dHudVisibleSetting')) return '3D World';
+		if (element.querySelector('#voiceAnnouncementsToggle, #ttsVoiceSelect, #trainSoundProfileSelect')) return 'Audio & Announcements';
+		if (element.querySelector('#googleMapsApiKeySetting, #weatherProxyUrlSetting, #routeStorageStatus')) return 'Routes & Integrations';
+		if (element.querySelector('#vehicleSizeSlider, #coachTypeSelect, #stationSizeSlider, #defaultMaxSpeed, #defaultAccelGForce, #defaultDecelGForce, #speedometerModeSelect')) return 'Driving & Simulation';
+		if (element.querySelector('#powerSavingModeToggle, #manualAppUpdateBtn, #performanceModeToggle, #targetFPSSelect')) return 'Power & Updates';
+		if (/career settings/.test(text)) return 'Career';
+		return 'Display & Map';
+	};
+	for (const element of content) groups.get(classify(element)).push(element);
+	const layout = document.createElement('div');
+	layout.className = 'settings-purpose-layout';
+	for (const name of order) {
+		const items = groups.get(name);
+		if (!items.length) continue;
+		const section = document.createElement('details');
+		section.className = 'settings-purpose-section';
+		section.open = name === 'Power & Updates';
+		const summary = document.createElement('summary');
+		summary.textContent = name;
+		section.append(summary);
+		items.forEach(item => section.append(item));
+		layout.append(section);
+	}
+	header.insertAdjacentElement('afterend', layout);
+	footer.forEach(element => dialog.append(element));
+}
+
 // Close settings dialog on outer click
 document.addEventListener('DOMContentLoaded', () => {
+	groupSettingsByPurpose();
 	const dialog = document.getElementById('settingsDialog');
 	if (dialog) {
 		dialog.addEventListener('click', (e) => {

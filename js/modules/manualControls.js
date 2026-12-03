@@ -144,7 +144,10 @@ async function startSimulation() {
 		animateMovement(state.route, mode, topSpeed, coachCount);
 	}
 
-	document.getElementById('simulationControlDock')?.removeAttribute('hidden');
+	const dock = document.getElementById('simulationControlDock');
+	const hudContainer = document.getElementById('hudContainer');
+	if (dock && hudContainer && dock.parentElement !== hudContainer) hudContainer.appendChild(dock);
+	if (dock) dock.removeAttribute('hidden');
 }
 
 function showManualControlPanel() {
@@ -593,6 +596,16 @@ function setSimulationTimeScale(value) {
 	});
 	const display = document.getElementById('simulationSpeedLabel');
 	if (display) display.textContent = `${state.simulationTimeScale}×`;
+	const compactDisplay = document.querySelector('.simulation-minimized span');
+	if (compactDisplay) compactDisplay.textContent = `${state.simulationTimeScale}×`;
+}
+
+function toggleSimulationControls() {
+	const dock = document.getElementById('simulationControlDock');
+	if (!dock) return;
+	const minimized = dock.classList.toggle('is-minimized');
+	dock.setAttribute('aria-expanded', String(!minimized));
+	dock.querySelector('.simulation-collapse')?.setAttribute('aria-label', minimized ? 'Expand simulation controls' : 'Minimize simulation controls');
 }
 
 function skipToNextLeg() {
@@ -1352,6 +1365,6 @@ export { adjustSpeed, setTargetSpeed, setTargetSpeedDirect, setAccelerationMin, 
 export { updateManualSpeedRealistic, emergencyBrake, applyBrakes, soundManualHorn, toggleManualAutopilot };
 export { openDoors, closeDoors, toggleDoors, showDoorControls, hideDoorControls };
 export { pauseSimulation, resumeSimulation, stopSimulation };
-export { setSimulationTimeScale, skipToNextLeg };
+export { setSimulationTimeScale, skipToNextLeg, toggleSimulationControls };
 export { showManualControlPanel, hideManualControlPanel, minimizeControlPanel, closeControlPanel };
 export { animateManualMovement, updateManualDisplays, updateSpeedDisplay, updateDeceleration, updateGForceIndicator, updateGForceLimit };

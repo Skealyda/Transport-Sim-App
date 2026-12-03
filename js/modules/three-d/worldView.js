@@ -54,10 +54,26 @@ export function resolveEnvironmentWeather(automaticCondition, setting = {}) {
 		: automaticCondition;
 }
 
+function tunnelLampHash(cell) {
+	const value = Math.sin(cell * 91.17 + 13.71) * 43758.5453;
+	return value - Math.floor(value);
+}
+
+export function tunnelLampDistance(cell) {
+	return cell * 32 + (cell === 0 ? 0 : 5 + tunnelLampHash(cell) * 18);
+}
+
+export function nearestTunnelLampDistances(distance, count = 3) {
+	const center = Math.floor(distance / 32);
+	return Array.from({ length: 9 }, (_, offset) => tunnelLampDistance(center + offset - 4))
+		.filter(position => position >= 0)
+		.sort((a, b) => Math.abs(a - distance) - Math.abs(b - distance))
+		.slice(0, count);
+}
+
 export function tunnelLightingBand(distance, stations) {
 	if (stations.some(station => Math.abs(station.distance - distance) <= 100)) return 3;
-	const phase = ((distance % 32) + 32) % 32;
-	const fromLamp = Math.min(phase, 32 - phase);
+	const fromLamp = Math.min(...nearestTunnelLampDistances(distance).map(position => Math.abs(position - distance)));
 	return fromLamp <= 4 ? 2 : fromLamp <= 12 ? 1 : 0;
 }
 
@@ -112,9 +128,12 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	sun.shadow.bias = -0.0004;
 	scene.add(sun);
 	scene.add(sun.target);
-	const tunnelLights = [new THREE.PointLight(0xffdca2, 0, 120, 2)];
-	tunnelLights[0].castShadow = false;
-	tunnelLights.forEach(light => scene.add(light));
+	const tunnelLights = Array.from({ length: 3 }, (_, index) => {
+		const light = new THREE.PointLight(index === 1 ? 0xffe2b4 : 0xffc88a, 0, 105, 2);
+		light.castShadow = false;
+		scene.add(light);
+		return light;
+	});
 	const headlight = new THREE.SpotLight(0xfff2d0, 0, 220, 0.48, 0.6, 2);
 	headlight.castShadow = false;
 	headlight.target = new THREE.Object3D();
@@ -173,9 +192,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		wall: new THREE.MeshLambertMaterial({ color: 0xd7d1b9 }),
 		roof: new THREE.MeshLambertMaterial({ color: 0x91664c }),
 		tunnel: new THREE.MeshLambertMaterial({ color: 0x90999a, map: concreteTexture, side: THREE.DoubleSide }),
-		tunnelDim: new THREE.MeshLambertMaterial({ color: 0x90999a, map: concreteTexture, emissive: 0x24211d, side: THREE.DoubleSide }),
-		tunnelMid: new THREE.MeshLambertMaterial({ color: 0x90999a, map: concreteTexture, emissive: 0x3e3730, side: THREE.DoubleSide }),
-		tunnelLit: new THREE.MeshLambertMaterial({ color: 0x90999a, map: concreteTexture, emissive: 0x66543e, side: THREE.DoubleSide }),
+		tunnelDim: new THREE.MeshLambertMaterial({ color: 0x30393a, map: concreteTexture, emissive: 0x050707, side: THREE.DoubleSide }),
+		tunnelMid: new THREE.MeshLambertMaterial({ color: 0x4b5452, map: concreteTexture, emissive: 0x0d100f, side: THREE.DoubleSide }),
+		tunnelLit: new THREE.MeshLambertMaterial({ color: 0x69716b, map: concreteTexture, emissive: 0x24251e, side: THREE.DoubleSide }),
 		stationWall: new THREE.MeshLambertMaterial({ color: 0xd4d8d1, map: concreteTexture, emissive: 0x55554a, side: THREE.DoubleSide }),
 		stationAccent: new THREE.MeshLambertMaterial({ color: 0x245e75, emissive: 0x15313b }),
 		stationColumn: new THREE.MeshLambertMaterial({ color: 0xe4ded0, emissive: 0x49463b }),
@@ -195,11 +214,24 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		white: new THREE.MeshLambertMaterial({ color: 0xe4ded0 })
 	};
 	const ground = new THREE.Mesh(new THREE.PlaneGeometry(5000, 5000), materials.grass);
+	const groundSnow = new THREE.Mesh(
+		new THREE.PlaneGeometry(5000, 5000),
+		new THREE.MeshStandardMaterial({ color: 0xeaf5fa, transparent: true, opacity: 0, roughness: 0.96, depthWrite: false })
+	);
+	const mist = new THREE.Mesh(
+		new THREE.CylinderGeometry(520, 620, 110, 24, 1, true),
+		new THREE.MeshBasicMaterial({ color: 0xdce8ec, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
+	);
 	const treeModels = createTreeModels(THREE);
 	ground.rotation.x = -Math.PI / 2;
 	ground.position.y = -0.12;
 	ground.receiveShadow = true;
-	scene.add(ground);
+	groundSnow.rotation.x = -Math.PI / 2;
+	groundSnow.position.y = -0.085;
+	groundSnow.receiveShadow = true;
+	mist.position.y = 20;
+	mist.renderOrder = 1;
+	scene.add(ground, groundSnow, mist);
 	const hills = new THREE.Group();
 	const hillInstances = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 8), materials.hill, 49);
 	hillInstances.count = 0;
@@ -240,6 +272,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	let snowDepth = 0;
 	let mistOpacity = 0;
 	const skyColor = new THREE.Color();
+	const cameraGoalPosition = new THREE.Vector3();
+	const cameraGoalTarget = new THREE.Vector3();
+	const smoothedCameraPosition = new THREE.Vector3();
+	const smoothedCameraTarget = new THREE.Vector3();
+	let cameraPoseReady = false;
 	const precipGeometry = new THREE.BufferGeometry();
 	const precipPositions = new Float32Array(500 * 3);
 	for (let i = 0; i < precipPositions.length; i += 3) {
@@ -700,7 +737,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 					const crown = new THREE.Vector3(0, 6.96, 0).applyQuaternion(t.quaternion);
 					tunnelRibs.push({ ...t, position: t.position.clone().add(crown), scale: new THREE.Vector3(15.5, 0.14, 0.12) });
 				}
-				if (Math.round(d) % 32 === 0) {
+				const nearestLamp = nearestTunnelLampDistances(d, 1)[0];
+				if (Math.abs(nearestLamp - d) < routeStep / 2) {
 					fixtures.push({ ...t, position: t.position.clone().add(new THREE.Vector3(0, 6.95, 0).applyQuaternion(t.quaternion)), scale: new THREE.Vector3(2, 0.08, 0.5) });
 				}
 			} else {
@@ -724,12 +762,13 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), tunnelMaterials[band], parts[band]);
 			}
 		}
-		const lightBase = Math.round(distance / 128) * 128;
-		tunnelLights.forEach(light => {
-			const d = lightBase;
-			light.position.copy(transformAt(d, 6.7).position);
-			light.intensity = world.isTunnelAt(d) ? (tunnelLightingBand(d, world.stations) === 3 ? 900 : 450) : 0;
-			light.userData.distance = d;
+		const lightPositions = nearestTunnelLampDistances(distance, tunnelLights.length)
+			.sort((a, b) => a - b);
+		tunnelLights.forEach((light, index) => {
+			const lightDistance = lightPositions[index] ?? distance;
+			light.position.copy(transformAt(lightDistance, 6.5).position);
+			light.intensity = world.isTunnelAt(lightDistance) ? (tunnelLightingBand(lightDistance, world.stations) === 3 ? 520 : 310) : 0;
+			light.userData.distance = lightDistance;
 		});
 		for (const station of world.stations) {
 			if (Math.abs(station.distance - distance) < 1100) addStation(scenery, station);
@@ -888,24 +927,36 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			const overcast = /rain|drizzle|thunder|cloud|snow|fog|mist/i.test(weatherKey || '');
 			const shelter = THREE.MathUtils.smoothstep(-world.heightAt(distance), 5, 9);
 			const intensity = daylight * (overcast ? 0.48 : 1);
-			ambient.intensity = THREE.MathUtils.lerp(0.16 + intensity * 1.25, 0.09, shelter);
+			ambient.intensity = THREE.MathUtils.lerp(0.16 + intensity * 1.25, underground ? 0.035 : 0.09, shelter);
 			sun.intensity = intensity * 2.2 * (1 - shelter);
 			sun.position.set(solar.east * 220, Math.max(1, solar.up * 220), -solar.north * 220);
-			skyColor.setHex(overcast ? 0x8297a0 : 0xa6cce2).multiplyScalar(0.18 + daylight * 0.82);
+			skyColor.setHex(underground ? 0x080b0c : (overcast ? 0x8297a0 : 0xa6cce2)).multiplyScalar(underground ? 1 : 0.18 + daylight * 0.82);
 			scene.background.copy(skyColor);
 			scene.fog.color.copy(skyColor);
-			scene.fog.near = overcast ? Math.min(260, graphics.fogNear) : graphics.fogNear;
-			scene.fog.far = overcast ? Math.min(850, graphics.fogFar) : graphics.fogFar;
+			scene.fog.near = underground ? 65 : (overcast ? Math.min(260, graphics.fogNear) : graphics.fogNear);
+			scene.fog.far = underground ? 430 : (overcast ? Math.min(850, graphics.fogFar) : graphics.fogFar);
 			sky.position.copy(camera.position);
 			skyUniforms.zenith.value.setHex(overcast ? 0x536975 : 0x4f91bf).multiplyScalar(0.35 + daylight * 0.65);
 			skyUniforms.horizon.value.copy(skyColor);
 			skyUniforms.sunDirection.value.set(solar.east, solar.up, -solar.north);
 			skyUniforms.sunIntensity.value = daylight * (overcast ? 0.12 : 1);
-			renderer.toneMappingExposure = THREE.MathUtils.lerp(0.78 + daylight * 0.25, 1.12, 1 - shelter);
+			renderer.toneMappingExposure = underground ? 0.72 : THREE.MathUtils.lerp(0.78 + daylight * 0.25, 1.12, 1 - shelter);
 			headlight.position.copy(vehicle).add(new THREE.Vector3(0, 2.2, 0));
 			headlight.target.position.copy(transformAt(distance + 100, 1.2).position);
-			headlight.intensity = underground ? 900 : (daylight < 0.3 ? 650 : 180);
+			headlight.intensity = underground ? 760 : (daylight < 0.3 ? 650 : 180);
 			headlight.target.updateMatrixWorld();
+			if (underground) {
+				const activeLamps = nearestTunnelLampDistances(distance, tunnelLights.length).sort((a, b) => a - b);
+				for (let index = 0; index < tunnelLights.length; index++) {
+					const lampDistance = activeLamps[index] ?? distance;
+					const stationPool = tunnelLightingBand(lampDistance, world.stations) === 3;
+					tunnelLights[index].position.copy(transformAt(lampDistance, 6.5).position);
+					tunnelLights[index].intensity = stationPool ? 520 : 300 * (0.97 + 0.03 * Math.sin(timestamp * 0.0007 + lampDistance));
+					tunnelLights[index].userData.distance = lampDistance;
+				}
+			} else {
+				tunnelLights.forEach(light => { light.intensity = 0; });
+			}
 			precipitation.visible = !underground && /rain|drizzle|thunder|snow/i.test(weatherKey || '');
 			const isSnow = /snow/i.test(weatherKey || '');
 			precipitation.material.size = isSnow ? 0.45 : 0.18;
@@ -927,26 +978,26 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				camera.fov = cabFov;
 				camera.updateProjectionMatrix();
 				camera.position.copy(vehicle).add(new THREE.Vector3(0, 3.7, -7).applyQuaternion(vehicleTransform.quaternion));
-				camera.lookAt(transformAt(distance + 60, 3.3).position);
+				cameraGoalTarget.copy(transformAt(distance + 60, 3.3).position);
 			} else if (mode === 'front') {
 				camera.fov = 57;
 				camera.updateProjectionMatrix();
 				const front = transformAt(distance + 45 / zoom, 0).position;
 				camera.position.copy(front);
 				camera.position.y += 7 * zoom;
-				camera.lookAt(vehicle.clone().add(new THREE.Vector3(0, 2, 0)));
+				cameraGoalTarget.copy(vehicle).add(new THREE.Vector3(0, 2, 0));
 			} else if (mode === 'side') {
 				camera.fov = 57;
 				camera.updateProjectionMatrix();
 				const side = new THREE.Vector3(Math.cos(heading), 0, Math.sin(heading));
 				camera.position.copy(vehicle).addScaledVector(side, 28 * zoom);
 				camera.position.y += 8 * zoom;
-				camera.lookAt(vehicle.clone().add(new THREE.Vector3(0, 2, 0)));
+				cameraGoalTarget.copy(vehicle).add(new THREE.Vector3(0, 2, 0));
 			} else if (mode === 'roof') {
 				camera.fov = 62;
 				camera.updateProjectionMatrix();
 				camera.position.copy(vehicle).add(new THREE.Vector3(0, 16 * zoom, 0));
-				camera.lookAt(transformAt(distance + 35, 2).position);
+				cameraGoalTarget.copy(transformAt(distance + 35, 2).position);
 			} else {
 				camera.fov = 57;
 				camera.updateProjectionMatrix();
@@ -960,8 +1011,16 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const direction = new THREE.Vector3(Math.sin(heading + orbit), 0, -Math.cos(heading + orbit));
 				camera.position.copy(rear).addScaledVector(direction.clone().sub(forward), -back);
 				camera.position.y += height;
-				camera.lookAt(transformAt(distance + 8, 2).position);
+				cameraGoalTarget.copy(transformAt(distance + 8, 2).position);
 			}
+			cameraGoalPosition.copy(camera.position);
+			const cameraResponse = mode === 'cab' ? 100 : underground ? 4.5 : 9;
+			const cameraBlend = cameraPoseReady ? 1 - Math.exp(-cameraResponse * deltaSeconds) : 1;
+			smoothedCameraPosition.lerp(cameraGoalPosition, cameraBlend);
+			smoothedCameraTarget.lerp(cameraGoalTarget, cameraBlend);
+			camera.position.copy(smoothedCameraPosition);
+			camera.lookAt(smoothedCameraTarget);
+			cameraPoseReady = true;
 			const dampAtmosphere = /fog|mist|rain|drizzle|cloud/i.test(weatherKey || '');
 			const lowSun = daylight > 0.02 && daylight < 0.34;
 			const mistTarget = underground ? 0 : dampAtmosphere ? 0.13 : lowSun ? 0.07 : 0;
@@ -1050,13 +1109,6 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	renderer.domElement.addEventListener('pointercancel', pointerUp);
 	resize();
 	raf = requestAnimationFrame(render);
-	const mist = new THREE.Mesh(
-		new THREE.CylinderGeometry(520, 620, 110, 24, 1, true),
-		new THREE.MeshBasicMaterial({ color: 0xdce8ec, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.NormalBlending })
-	);
-	mist.position.y = 20;
-	mist.renderOrder = 1;
-	scene.add(mist);
 	return {
 		setMode(value) { mode = value; },
 		setGeoScenery(value) { geoScenery = value; cell = null; },
@@ -1066,7 +1118,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			state.worldSatelliteMosaic = imagery;
 			satelliteTexture = new THREE.CanvasTexture(imagery.canvas);
 			satelliteTexture.colorSpace = THREE.SRGBColorSpace;
-			satelliteTexture.anisotropy = Math.min(4, renderer.capabilities.getPixelRatio());
+			satelliteTexture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy(), Math.max(1, renderer.getPixelRatio()));
 			materials.grass.map = satelliteTexture;
 			materials.grass.needsUpdate = true;
 			updateSatelliteMapping();

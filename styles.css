@@ -599,58 +599,66 @@
     transform: none !important;
 }
 
-/* Persistent, subtle simulation controls */
-.simulation-control-dock {
-    position: fixed;
-    z-index: 4300;
-    right: 14px;
-    bottom: 14px;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 42px;
-    padding: 5px;
-    border: 1px solid rgba(148,163,184,.24);
-    border-radius: 12px;
-    background: rgba(8,15,28,.82);
-    box-shadow: 0 10px 28px rgba(0,0,0,.38);
-    backdrop-filter: blur(14px);
+/* Simulation controls reuse the compact vehicle-status HUD footprint. */
+#hudContainer .simulation-control-dock {
+    position: absolute;
+    z-index: 24;
+    left: 16px;
+    top: 142px;
+    display: grid;
+    grid-template-rows: 14px 27px;
+    width: 116px;
+    height: 66px;
+    min-height: 66px;
+    padding: 6px;
+    border: 1px solid rgba(0,255,136,.18);
+    border-radius: 7px;
+    background: rgba(8,15,28,.76);
+    box-shadow: inset 0 0 12px rgba(0,255,136,.04);
+    backdrop-filter: blur(10px);
+    box-sizing: border-box;
+    pointer-events: auto;
 }
 .simulation-control-dock[hidden] { display: none !important; }
-.simulation-time-options { display: flex; gap: 2px; }
+.simulation-control-heading { display: flex; align-items: center; justify-content: space-between; height: 14px; color: #78908b; font-size: 8px; font-weight: 700; letter-spacing: .08em; }
+.simulation-control-body { display: grid; grid-template-columns: 1fr 24px 24px; align-items: center; gap: 3px; }
+.simulation-time-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
 .simulation-control-dock button {
-    width: 36px;
-    height: 32px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background: transparent;
+    width: 24px;
+    height: 27px;
+    padding: 0;
+    border: 1px solid rgba(148,163,184,.14);
+    border-radius: 5px;
+    background: rgba(30,41,59,.55);
     color: #cbd5e1;
     cursor: pointer;
-    font-size: 12px;
+    font-size: 9px;
     font-weight: 700;
 }
+.simulation-time-options button { width: 100%; }
 .simulation-control-dock button.is-active,
-.simulation-time-options button.is-active {
-    border-color: rgba(34,211,238,.45);
-    background: rgba(34,211,238,.12);
-    color: #67e8f9;
-}
-.simulation-control-dock svg { width: 15px; height: 15px; }
-.simulation-control-dock .simulation-stop {
-    border-left: 1px solid rgba(248,113,113,.22);
-    color: #fca5a5;
-}
+.simulation-time-options button.is-active { border-color: rgba(34,211,238,.45); background: rgba(34,211,238,.12); color: #67e8f9; }
+.simulation-control-dock svg { width: 12px; height: 12px; }
+.simulation-control-dock .simulation-collapse { width: 20px; height: 16px; border: 0; background: transparent; }
+.simulation-control-dock .simulation-stop { color: #fca5a5; }
 .simulation-control-dock .simulation-fast-forward { color: #a7f3d0; }
+.simulation-minimized { display: none; }
+.simulation-control-dock.is-minimized { width: 56px; min-height: 32px; padding: 2px; }
+.simulation-control-dock.is-minimized .simulation-control-heading,
+.simulation-control-dock.is-minimized .simulation-control-body { display: none; }
+.simulation-control-dock.is-minimized .simulation-minimized { display: flex; width: 50px; height: 26px; align-items: center; justify-content: center; gap: 5px; color: #67e8f9; }
+body:has(.simulation-control-dock:not([hidden])) .vehicle-panel { visibility: hidden; }
 
 @media (max-width: 768px) {
-    .simulation-control-dock {
-        left: 50%;
+    #hudContainer .simulation-control-dock {
+        left: 8px;
         right: auto;
-        bottom: max(8px, env(safe-area-inset-bottom));
-        transform: translateX(-50%);
-        max-width: calc(100vw - 16px);
+        top: 128px;
+        width: 116px;
+        transform: none;
     }
-    .simulation-control-dock button { width: 44px; height: 36px; }
+    #hudContainer .simulation-control-dock.is-minimized { width: 56px; height: 32px; min-height: 32px; }
+    body.cockpit:has(.simulation-control-dock:not([hidden])) .fuel-efficiency-panel { top: 206px !important; }
 
     .toolbar-bar.toolbar--sim-active .toolbar-telemetry {
         position: relative;
@@ -2348,6 +2356,25 @@ button:disabled {
     color: #f1f5f9;
     font-size: 14px;
 }
+
+.settings-purpose-layout { display: grid; gap: 10px; }
+.settings-purpose-section { border: 1px solid rgba(148,163,184,.17); border-radius: 10px; background: rgba(9,16,30,.58); overflow: hidden; }
+.settings-purpose-section > summary { padding: 12px 14px; color: #f1f5f9; background: rgba(30,41,59,.5); cursor: pointer; font-size: 13px; font-weight: 700; list-style: none; }
+.settings-purpose-section > summary::-webkit-details-marker { display: none; }
+.settings-purpose-section > summary::after { content: '+'; float: right; color: #67e8f9; }
+.settings-purpose-section[open] > summary::after { content: '−'; }
+.settings-purpose-section > :not(summary) { margin-left: 12px; margin-right: 12px; }
+.settings-purpose-section[open] > summary { margin-bottom: 10px; border-bottom: 1px solid rgba(148,163,184,.12); }
+.settings-system-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; margin-bottom: 12px; padding: 12px; border: 1px solid rgba(71,85,105,.5); border-radius: 8px; background: rgba(15,23,42,.62); }
+.settings-system-copy { display: grid; gap: 3px; }
+.settings-system-copy strong { color: #e2e8f0; font-size: 12px; }
+.settings-system-copy small, .settings-system-status { color: #94a3b8; font-size: 11px; line-height: 1.35; }
+.settings-system-status { grid-column: 1 / -1; margin: 0; }
+.settings-switch { display: flex; align-items: center; gap: 5px; color: #94a3b8; font-size: 10px; cursor: pointer; }
+.settings-switch input { width: 17px; height: 17px; accent-color: #10b981; }
+.settings-update-card button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 7px 10px; border: 1px solid rgba(14,165,233,.45); border-radius: 7px; background: rgba(14,165,233,.12); color: #7dd3fc; cursor: pointer; font-size: 11px; font-weight: 600; }
+.settings-update-card button svg { width: 13px; height: 13px; }
+.settings-update-card button:disabled { opacity: .55; cursor: wait; }
 
 #settingsDialog .settings-toggle-row {
     display: flex !important;
@@ -6198,7 +6225,7 @@ body.cockpit {
 .cockpit .weather-row { background: none !important; border: 0 !important; padding: 0; font-size: 10.5px; backdrop-filter: none; display: flex; gap: 8px; white-space: nowrap; min-width: 0; }
 .cockpit .weather-row:first-child { grid-area: cond; align-self: center; white-space: normal; }
 .cockpit .weather-row:last-child { grid-area: stats; justify-content: space-between; }
-.cockpit .weather-condition { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 10.5px; line-height: 1.2; }
+.cockpit .weather-condition { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 10.5px; line-height: 1.2; }
 .cockpit .weather-indicator { bottom: 4px; }
 .cockpit .economy-panel { top: auto; bottom: 34px; left: 50%; right: auto; transform: translateX(-50%); width: 300px; height: auto; min-height: 0; }
 .cockpit .economy-panel.economy-panel-collapsed { min-height: 42px; height: auto !important; }
@@ -6557,11 +6584,32 @@ body.world3d-cab-view #world3dAttribution {
 }
 body.world3d-cab-view #world3dControls { pointer-events: none; }
 body.world3d-cab-view.world3d-ui-active #world3dControls { pointer-events: auto; }
+.world3d-exit-persistent {
+    position: absolute;
+    z-index: 3;
+    top: 6px;
+    right: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 32px;
+    padding: 6px 9px;
+    border: 1px solid rgba(148,163,184,.35);
+    border-radius: 7px;
+    background: rgba(8,15,28,.84);
+    color: #e2e8f0;
+    cursor: pointer;
+    pointer-events: auto !important;
+}
+.world3d-exit-persistent svg { width: 13px; height: 13px; }
+body.world3d-cab-view:not(.world3d-ui-active) .world3d-exit-persistent { opacity: .78; }
 body.cockpit.world3d-cab-manual .control-dashboard .dashboard-header,
 body.cockpit.world3d-cab-manual .control-dashboard .dashboard-content,
 body.world3d-cab-manual .manual-compact-restore { display: none !important; }
 
 @media (max-width: 768px) {
+    .world3d-exit-persistent { display: none; }
+    body.world3d-cab-view #world3dControls { pointer-events: auto; }
     body.cockpit #manualControlPanel {
         left: 6px !important; right: 6px !important; bottom: 6px !important; width: auto !important;
         max-height: 45dvh !important; overflow: auto;
@@ -6615,8 +6663,14 @@ body.cockpit.world3d-cab-manual:has(#manualControlPanel[style*="block"]) .page-c
 #map #world3dContainer { position: absolute; inset: 0; z-index: 1; }
 #world3dContainer canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 #map.is-3d .ol-viewport { visibility: hidden; pointer-events: none; }
+#map.is-3d #hudContainer .hud-panel,
+#map.is-3d #speedLimitSign {
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
 .world3d-controls {
-    position: absolute; z-index: 250; top: 80px; left: 12px; right: 12px;
+    position: absolute; z-index: 250; top: 10px; left: 12px; right: 12px;
     display: grid; justify-items: center; gap: 4px; max-width: calc(100% - 24px);
 }
 .world3d-camera-buttons {
@@ -6793,6 +6847,12 @@ body.world3d-cab-view.world3d-ui-active .world3d-mobile-camera-bar {
 @media (max-width: 768px) {
     .world3d-controls { top: 6px; left: 6px; right: 6px; max-width: calc(100% - 12px); gap: 0; }
     .world3d-camera-buttons { display: none; }
+    body.world3d-cab-view .world3d-mobile-camera-bar {
+        z-index: 2;
+        opacity: 1;
+        transform: none;
+        pointer-events: auto !important;
+    }
     .world3d-mobile-camera-bar {
         display: grid;
         grid-template-columns: minmax(116px, 1fr) 36px 36px 46px 40px;
