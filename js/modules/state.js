@@ -49,6 +49,7 @@ const state = {
     totalRouteDistance: 0,   // Full route length (km), set once at simulation start
     animationInterval: null, // Global interval variable
     animationFrameId: null, // For requestAnimationFrame
+    simulationTimeScale: 1,
     currentTunnelDepth: 0,
     currentTrackGrade: 0,
     currentTrackSection: 'Surface',

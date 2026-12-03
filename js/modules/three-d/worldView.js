@@ -63,7 +63,7 @@ export function tunnelLightingBand(distance, stations) {
 
 export function createWorldView(THREE, container, state, onError, cabActions) {
 	const cabAssistButton = document.getElementById('world3dAssist');
-	const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+	const renderer = new THREE.WebGLRenderer({ antialias: !state.isMobileDevice, powerPreference: 'high-performance' });
 	function currentGraphicsConfig(quality = state.graphicsQuality || 'balanced') {
 		return resolveGraphicsQuality(quality, {
 			devicePixelRatio: window.devicePixelRatio || 1,
@@ -277,7 +277,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			sun.shadow.map?.dispose();
 			sun.shadow.map = null;
 		}
-		precipGeometry.setDrawRange(0, Math.round(500 * graphics.sceneDetail));
+		const precipitationDetail = graphics.sceneDetail * (state.isMobileDevice ? 0.55 : 1);
+		precipGeometry.setDrawRange(0, Math.round(500 * precipitationDetail));
 		grassTexture.anisotropy = Math.min(graphics.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
 		satelliteTexture && (satelliteTexture.anisotropy = grassTexture.anisotropy);
 		cell = null;
@@ -955,10 +956,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			if (lastTimestamp) {
 				frameAverage = frameAverage * 0.97 + Math.min(100, timestamp - lastTimestamp) * 0.03;
 				const targetFrameTime = 1000 / Math.max(1, targetFPS);
-				const canLowerResolution = adaptiveReductions === 0
-					&& timestamp - lastAdaptiveChangeAt >= 12000
-					&& frameAverage > targetFrameTime * 2
-					&& qualityScale > graphics.minPixelRatio;
+				const canLowerResolution = adaptiveReductions < (state.isMobileDevice ? 3 : 1)
+					&& timestamp - lastAdaptiveChangeAt >= (state.isMobileDevice ? 3000 : 12000)
+					&& frameAverage > targetFrameTime * (state.isMobileDevice ? 1.55 : 2);
 				if (canLowerResolution) {
 					qualityScale = Math.max(graphics.minPixelRatio, qualityScale - 0.15);
 					lastAdaptiveChangeAt = timestamp;
@@ -1031,7 +1031,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			state.worldSatelliteMosaic = imagery;
 			satelliteTexture = new THREE.CanvasTexture(imagery.canvas);
 			satelliteTexture.colorSpace = THREE.SRGBColorSpace;
-			satelliteTexture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+			satelliteTexture.anisotropy = Math.min(4, renderer.capabilities.getPixelRatio());
 			materials.grass.map = satelliteTexture;
 			materials.grass.needsUpdate = true;
 			updateSatelliteMapping();

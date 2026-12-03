@@ -551,6 +551,70 @@
     opacity: 0.4;
 }
 
+.sim-time-controls {
+    display: inline-flex;
+    gap: 3px;
+    margin-left: 4px;
+    padding-left: 7px;
+    border-left: 1px solid rgba(148,163,184,.2);
+}
+
+.sim-time-btn,
+.sim-stop-btn {
+    padding: 4px 7px !important;
+    min-height: 26px;
+    border-radius: 7px !important;
+    font-size: 10px !important;
+    line-height: 1;
+}
+
+.sim-time-btn {
+    background: rgba(15,23,42,.5);
+    border: 1px solid rgba(148,163,184,.22);
+    color: #94a3b8;
+}
+
+.sim-time-btn.is-active {
+    color: #67e8f9;
+    border-color: rgba(0,229,255,.5);
+    background: rgba(0,229,255,.12);
+}
+
+.sim-skip-btn svg,
+.sim-stop-btn svg {
+    width: 12px;
+    height: 12px;
+}
+
+.sim-stop-btn {
+    margin-left: 5px !important;
+    background: rgba(239,68,68,.12);
+    border: 1px solid rgba(248,113,113,.4);
+    color: #fca5a5;
+}
+
+.sim-stop-btn:hover {
+    background: rgba(239,68,68,.24) !important;
+    box-shadow: none !important;
+    transform: none !important;
+}
+
+@media (max-width: 768px) {
+    .sim-time-btn {
+        padding: 7px 8px !important;
+        min-height: 34px;
+    }
+
+    .sim-stop-btn span {
+        display: none;
+    }
+
+    .sim-stop-btn {
+        min-height: 34px;
+        padding: 7px 9px !important;
+    }
+}
+
 /* Remove legacy toolbar-group rules (replaced by island system) */
 .toolbar-group {
     display: flex;

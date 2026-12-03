@@ -58,23 +58,24 @@ export function resolveGraphicsQuality(value, {
 	const preset = GRAPHICS_QUALITY_PRESETS[quality];
 	const rawRatio = Number(devicePixelRatio);
 	const safeDeviceRatio = Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : 1;
-	const maxPixelRatio = performanceMode ? 1 : preset.maxPixelRatio;
-	const minPixelRatio = Math.min(maxPixelRatio, performanceMode ? 0.6 : preset.minPixelRatio);
+	const mobileCap = mobile && quality === 'high';
+	const maxPixelRatio = mobileCap ? 1.25 : (performanceMode ? 1 : preset.maxPixelRatio);
+	const minPixelRatio = Math.min(maxPixelRatio, performanceMode ? 0.6 : (mobileCap ? 0.65 : preset.minPixelRatio));
 	const pixelRatio = Math.max(minPixelRatio, Math.min(maxPixelRatio, safeDeviceRatio));
-	const shadows = preset.shadows && !performanceMode && viewportWidth > 768;
+	const shadows = preset.shadows && !performanceMode && viewportWidth > 768 && !mobileCap;
 	return {
 		quality,
 		pixelRatio,
 		minPixelRatio,
 		maxPixelRatio,
 		adaptiveStep: preset.adaptiveStep,
-		cullDistance: performanceMode ? Math.min(preset.cullDistance, 1500) : preset.cullDistance,
-		maxViewDistance: performanceMode ? Math.min(preset.maxViewDistance, 1500) : preset.maxViewDistance,
-		sceneDetail: performanceMode ? Math.min(preset.sceneDetail, 0.55) : preset.sceneDetail,
-		fogNear: preset.fogNear,
-		fogFar: performanceMode ? Math.min(preset.fogFar, 900) : preset.fogFar,
-		shadowMapSize: preset.shadowMapSize,
-		maxAnisotropy: performanceMode ? 1 : preset.maxAnisotropy,
+		cullDistance: performanceMode ? Math.min(preset.cullDistance, 1500) : (mobileCap ? 1800 : preset.cullDistance),
+		maxViewDistance: performanceMode ? Math.min(preset.maxViewDistance, 1500) : (mobileCap ? 1800 : preset.maxViewDistance),
+		sceneDetail: performanceMode ? Math.min(preset.sceneDetail, 0.55) : (mobileCap ? 0.9 : preset.sceneDetail),
+		fogNear: mobileCap ? 340 : preset.fogNear,
+		fogFar: performanceMode ? Math.min(preset.fogFar, 900) : (mobileCap ? 1050 : preset.fogFar),
+		shadowMapSize: mobileCap ? 1024 : preset.shadowMapSize,
+		maxAnisotropy: performanceMode ? 1 : (mobileCap ? 4 : preset.maxAnisotropy),
 		shadows,
 		performanceCapped: performanceMode || (mobile && quality === 'high')
 	};

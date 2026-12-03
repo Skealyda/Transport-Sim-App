@@ -1,4 +1,3 @@
-
 // ====================================
 // MAIN ENTRY POINT — Bootstrap & Global Re-exports
 // ====================================
@@ -22,7 +21,7 @@ import { initRouteStore, syncRoutes, connectRoutesFolder, exportRoutesFile, impo
 import { toggleThemePanel, switchMainTheme, setHtmlTheme, setMapTheme, updateExistingRouteColor } from './modules/themePanel.js';
 import { drawRoute, updateDistance, saveRouteToJson, undoLastPoint, toggleRouteMode, showRouteDialog, closeRouteDialog, loadSelectedRoute, populateMainRouteDropdown, showEditRouteDialog, closeEditRouteDialog, loadRouteForEditing, saveEditedRoute, deleteSelectedRoute, toggleModifyOnMap, setModifyOnMapMode, updateEditingPointField, populateRouteDropdown, getCoordinateDisplay, convertToArrayFormat, createHyperloopStationStyle, showHelpBulb, hideHelpBulb, toggleWaypointInstructions, showWaypointInstructions, hideWaypointInstructions, calculateMaxAchievableSpeed, calculateTotalRemainingDistance } from './modules/routeManager.js';
 import { addMarker, resetMap, showSimulateDialog, closeSimulateDialog, getTransportIcon, initializeTrainCoaches, updateTrainCoaches, findPositionInTrail, updateTrainCouplings, toggleCoachSelection, updateCoachCount, updateTrainColors, refreshTrainCoachColors, appendCoachVisual, removeLastCoachVisual, refreshActiveVehicleStyles } from './modules/vehicle.js';
-import { startSimulation, startManualSimulation, adjustSpeed, setTargetSpeed, setTargetSpeedDirect, setAccelerationMin, updateAccelerationFromSlider, updateBrakeFromSlider, updateManualSpeedRealistic, emergencyBrake, applyBrakes, soundManualHorn, openDoors, closeDoors, toggleDoors, showDoorControls, hideDoorControls, pauseSimulation, resumeSimulation, stopSimulation, showManualControlPanel, hideManualControlPanel, minimizeControlPanel, closeControlPanel, animateManualMovement, updateManualDisplays, updateSpeedDisplay, updateDeceleration, updateGForceIndicator, updateGForceLimit } from './modules/manualControls.js';
+import { startSimulation, startManualSimulation, adjustSpeed, setTargetSpeed, setTargetSpeedDirect, setAccelerationMin, updateAccelerationFromSlider, updateBrakeFromSlider, updateManualSpeedRealistic, emergencyBrake, applyBrakes, soundManualHorn, openDoors, closeDoors, toggleDoors, showDoorControls, hideDoorControls, pauseSimulation, resumeSimulation, stopSimulation, setSimulationTimeScale, skipToNextLeg, showManualControlPanel, hideManualControlPanel, minimizeControlPanel, closeControlPanel, animateManualMovement, updateManualDisplays, updateSpeedDisplay, updateDeceleration, updateGForceIndicator, updateGForceLimit } from './modules/manualControls.js';
 import { animateMovement } from './modules/autoAnimation.js';
 import { updateStats, updateHUD, updateLocationDisplay, reverseGeocode, updateVehicleCondition, getNextStopName, applyMarqueeToElement, updateRouteInfo, calculateAndUpdateTimeEstimates, startFlightMonitor, stopFlightMonitor, setDepartureTime, initTimeChart, recordArrival, recordDeparture, liveUpdateTimeChart, showTimeChart, hideTimeChart, updateRoadHUD } from './modules/hud.js';
 import { initializeWeatherCard } from './modules/weatherAPI.js';
@@ -120,6 +119,8 @@ window.toggleDoors = toggleDoors;
 window.pauseSimulation = pauseSimulation;
 window.resumeSimulation = resumeSimulation;
 window.stopSimulation = stopSimulation;
+window.setSimulationTimeScale = setSimulationTimeScale;
+window.skipToNextLeg = skipToNextLeg;
 window.minimizeControlPanel = minimizeControlPanel;
 window.closeControlPanel = closeControlPanel;
 // Fullscreen

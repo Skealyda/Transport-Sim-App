@@ -20,6 +20,15 @@ import { DRIVING_STYLES } from './constants.js';
 import { isCareerActive, updateCareerFrame, handleStationArrival, handleStationDeparture, isGameOver, getCareerState, formatMoney, getTotalPassengerCount, getSmoothnessPercent, updateEconomyHUD, showGameOverOverlay, setAtStop, clearAtStop, getPassengersForCoach, flushBoardingQueue, getCareerAutomation, isBoardingInProgress, autoAddCoachesForDemand, autoTrimCoaches, CAREER } from './careerMode.js';
 import { processPassengerArrival } from './passengerTraffic.js';
 
+let activeAutoRun = null;
+export function stopAutomaticSimulation() {
+	activeAutoRun?.stop();
+	activeAutoRun = null;
+}
+export function skipSimulationDwell() {
+	return activeAutoRun?.skipDwell() || false;
+}
+
 document.addEventListener('visibilitychange', () => {
 	window.lastAutoFrameTime = Date.now();
 });
@@ -74,7 +83,29 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 	let active = true;
 	let removeTracking = null;
 	let stationTimer = null;
+	let stationSkip = null;
+	let initialDepartureTimer = null;
 	let handoverAcceleration = resume ? resume.acceleration : 0;
+	stopAutomaticSimulation();
+	const runController = {
+		stop() {
+			active = false;
+			stationSkip = null;
+			if (initialDepartureTimer) clearTimeout(initialDepartureTimer);
+			if (stationTimer) clearTimeout(stationTimer);
+			if (state.animationInterval) cancelAnimationFrame(state.animationInterval);
+			state.animationInterval = null;
+			removeTracking?.();
+		},
+		skipDwell() {
+			if (!stationSkip) return false;
+			const skip = stationSkip;
+			stationSkip = null;
+			skip();
+			return true;
+		}
+	};
+	activeAutoRun = runController;
 	const useSmoothRoute = !resume || resume.useSmoothRoute;
 	let maxSpeed = topSpeed;
 	state.manualControlState.userDefinedMaxSpeed = topSpeed;
@@ -184,16 +215,26 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 		view.animate({ zoom: targetZoom, duration: 800 });
 		autoZoomed = true;
 		setTimeout(() => {
+			if (!active) return;
 			const departureReady = mode === 'train' ? prepareTrainDeparture() : (StopAmbience.pause(), Promise.resolve());
 			realignTrainCoachesInstant(state.currentBearing || calculateRotationAngle(state.route[0].latlng, state.route[1].latlng));
-			// Clear first-station stop state before departure
-			if (isCareerActive()) {
-				clearAtStop();
-				if (window.updateCoachBtnState) window.updateCoachBtnState();
-			}
 			// Doors close and the horn sounds during the start sequence, then the train moves.
 			const startDelay = new Promise(resolve => setTimeout(resolve, 4200));
-			Promise.all([departureReady, startDelay]).then(() => moveToNextPoint());
+			Promise.all([departureReady, startDelay]).then(() => {
+				const waitForBoarding = () => {
+					if (!active) return;
+					if (isCareerActive() && isBoardingInProgress()) {
+						stationTimer = setTimeout(waitForBoarding, 100);
+						return;
+					}
+					if (isCareerActive()) {
+						clearAtStop();
+						if (window.updateCoachBtnState) window.updateCoachBtnState();
+					}
+					moveToNextPoint();
+				};
+				waitForBoarding();
+			});
 		}, 6800); // First-station dwell before departure (11 s total, unchanged)
 
 		// Listen to map view rotation to instantly update vehicle icons
@@ -622,7 +663,8 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 			// Convert tickInterval from fixed to time-based calculation
 			// Do not discard elapsed time at low FPS; reset the clock on visibility changes
 			// instead so returning from a hidden tab does not fast-forward the journey.
-			const effectiveTickInterval = Math.max(0, deltaTime);
+			const timeScale = Math.max(1, Math.min(10, Number(state.simulationTimeScale) || 1));
+			const effectiveTickInterval = Math.max(0, deltaTime) * timeScale;
 
 			let deltaDistance = currentSpeed * (effectiveTickInterval / 3600000);
 			state.totalDistanceCovered += deltaDistance;
@@ -695,7 +737,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 			// decelG = state.decelGForceLimit (slider, default 0.05G)
 			//
 			// BRAKE triggers when: v²/(2 × decelG × 9.81) >= distToNextStop
-			// Braking uses max(decelG, requiredDecel) to self-correct timing.
+			// Braking uses max(decelA, requiredDecel) to self-correct timing.
 			// ==========================================================
 
 			if (resume) maxSpeed = state.manualControlState.targetSpeed;
@@ -717,15 +759,15 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 
 			// Latch fires when theoretical stopping distance >= remaining distance.
 			// No artificial margin: the self-correcting requiredDecel handles timing.
-			const handoverMargin = resume ? speedMs * 2 / 1000 : 0;
-			if (stopDistKm + handoverMargin >= distanceToNextActualStop) {
+			//const handoverMargin = resume ? speedMs * 2 / 1000 : 0;
+			if (stopDistKm >= distanceToNextActualStop) {
 				state.brakingState.brakingLatch = true;
 			}
 
 			// Un-latch if decelG was increased and we now have room to spare.
 			// This lets the user raise the G-force limit mid-trip without the train
 			// crawling to a premature stop.
-			if (state.brakingState.brakingLatch && stopDistKm + handoverMargin < distanceToNextActualStop * 0.85) {
+			if (state.brakingState.brakingLatch && stopDistKm < distanceToNextActualStop * 0.85) {
 				state.brakingState.brakingLatch = false;
 				state.brakingState.isAdvancedBraking = false;
 			}
@@ -1016,7 +1058,11 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 							}
 							// Career mode: flush any pending boarding before departure
 							if (isCareerActive()) {
-								flushBoardingQueue();
+								// Never dispatch while passengers are still alighting or boarding.
+								if (isBoardingInProgress()) {
+									stationTimer = setTimeout(departStation, 100);
+									return;
+								}
 								if (mode === 'train') {
 									const trimmed = autoTrimCoaches();
 									for (let k = 0; k < trimmed; k++) removeLastCoachVisual();
@@ -1179,8 +1225,10 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 									const left = Math.ceil((dwellMs - (Date.now() - timerStart)) / 1000);
 									if (isBoardingInProgress()) {
 										btn.textContent = '🚪 Boarding… (auto doors)';
+										btn.disabled = true;
 									} else if (left > 0) {
 										btn.textContent = `🚪 Doors closing in ${left}s`;
+										btn.disabled = false;
 									} else {
 										clearInterval(autoDoorInterval);
 										btn.click();
@@ -1189,6 +1237,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 							}
 
 							document.getElementById('semiAutoCloseDoorsBtn').onclick = () => {
+								if (isCareerActive() && isBoardingInProgress()) return;
 								clearInterval(timerInterval);
 								clearInterval(autoDoorInterval);
 								overlay.classList.remove('sa-visible');
@@ -1204,20 +1253,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 								}
 								departStation();
 							};
-
-							const stationAddCoachBtn = document.getElementById('stationAddCoachBtn');
-							if (stationAddCoachBtn) {
-								stationAddCoachBtn.onclick = () => {
-									if (window.addCareerCoach) window.addCareerCoach();
-								};
-							}
-
-							const stationRemoveCoachBtn = document.getElementById('stationRemoveCoachBtn');
-							if (stationRemoveCoachBtn) {
-								stationRemoveCoachBtn.onclick = () => {
-									if (window.removeCareerCoach) window.removeCareerCoach();
-								};
-							}
+							stationSkip = () => document.getElementById('semiAutoCloseDoorsBtn')?.click();
 						} else {
 							// Full auto: timed departure (same delay for car and train). Trains close
 							// doors and sound the horn inside the dwell so the timetable is unchanged.
@@ -1241,6 +1277,10 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 									Promise.all([ready, rest]).then(departStation);
 								};
 								stationTimer = setTimeout(prepareDeparture, Math.max(0, dwellMs - 4200));
+								stationSkip = () => {
+									if (stationTimer) clearTimeout(stationTimer);
+									prepareDeparture();
+								};
 							} else {
 								setTimeout(() => {
 									if (!active) return;
@@ -1434,6 +1474,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 							while (delta < -Math.PI) delta += 2 * Math.PI;
 							
 							// Single-owner LERP rotation — only animateFrame touches heading
+						
 							const lerpFactor = 0.18;
 							const smoothed = currentRotation + delta * lerpFactor;
 							view.setRotation(smoothed);
@@ -1442,7 +1483,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 				}
 
 				// Expensive calculations - throttled to improve performance  
-				// Calculate every 5 frames (~12 times per second at 60fps) for more responsive speed targeting
+				// Calculate every  5 frames (~12 times per second at 60fps) for more responsive speed targeting
 				if (!window.autoFrameCount) window.autoFrameCount = 0;
 				window.autoFrameCount++;
 
@@ -1564,17 +1605,15 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 		moveToNextPoint(true);
 		return {
 			stop() {
-				active = false;
-				if (stationTimer) clearTimeout(stationTimer);
-				if (state.animationInterval) cancelAnimationFrame(state.animationInterval);
-				state.animationInterval = null;
-				removeTracking?.();
+				runController.stop();
 				return { speed: currentSpeed, acceleration: handoverAcceleration };
-			}
+			},
+			skipDwell: runController.skipDwell
 		};
 	} else if (wasAlreadyZoomed) {
 		moveToNextPoint();
 	}
+	return runController;
 }
 
 // Initialize route color picker listener

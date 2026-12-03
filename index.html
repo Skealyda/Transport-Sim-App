@@ -70,6 +70,13 @@
                     <span class="telemetry-item" title="Delay against the timetable planned at departure"><span class="telemetry-label">SCHEDULE</span> <span id="telemetrySchedule" class="telemetry-val" data-level="ok">On time</span></span>
                     <span class="telemetry-sep">&middot;</span>
                     <span class="telemetry-item"><span class="telemetry-label">PROGRESS</span> <span id="telemetryProgress" class="telemetry-val">0%</span></span>
+                    <span class="sim-time-controls" aria-label="Simulation time controls">
+                        <button type="button" data-time-scale="1" class="sim-time-btn is-active" onclick="setSimulationTimeScale(1)" title="Normal speed">1×</button>
+                        <button type="button" data-time-scale="2" class="sim-time-btn" onclick="setSimulationTimeScale(2)" title="Double speed">2×</button>
+                        <button type="button" data-time-scale="5" class="sim-time-btn" onclick="setSimulationTimeScale(5)" title="Five times speed">5×</button>
+                        <button type="button" class="sim-time-btn sim-skip-btn" onclick="skipToNextLeg()" title="Skip station wait or fast-forward briefly"><i data-lucide="fast-forward"></i></button>
+                    </span>
+                    <button type="button" id="globalStopSimulationBtn" class="sim-stop-btn" onclick="stopSimulation()" title="End simulation and choose another scenario" aria-label="End simulation"><i data-lucide="square"></i><span>End</span></button>
                 </div>
             </div>
 
@@ -861,7 +868,7 @@
                                 <div
                                     style="position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 8px;">
                                     <div style="font-size: 16px; margin-bottom: 4px;">🪟</div>
-                                    <div
+                                                                       <div
                                         style="font-size: 10px; font-weight: 600; color: #e2e8f0; text-align: center; line-height: 1.2;">
                                         Glass<br>Morphism</div>
                                 </div>

@@ -10,6 +10,7 @@ import { playAudio, calculateRotationAngle, calculateDistance } from './utils.js
 import { beginJourney, announceDeparture, announceApproach, announcePassing, announceArrival, cancelAnnouncements } from './announcer.js';
 import { startTrainAudio, stopTrainAudio, updateTrainAudio, isTrainAudioActive, playDoorSequence, soundHorn, setStationAmbience } from './trainSound.js';
 import { animateMovement } from './autoAnimation.js';
+import { stopAutomaticSimulation, skipSimulationDwell } from './autoAnimation.js';
 import { closeSimulateDialog, updateTrainColors, initializeTrainCoaches, updateTrainCoaches, initializeDragDrop } from './vehicle.js';
 import { calculateGForces, updateDynamicBraking, calculateManualSegmentPeakSpeeds } from './gforce.js';
 import { updateStats, updateRouteInfo, stopFlightMonitor, getScheduleStatus } from './hud.js';
@@ -580,7 +581,24 @@ function resumeSimulation() {
 	document.getElementById("statusIndicator").style.color = "#10b981";
 }
 
+function setSimulationTimeScale(value) {
+	state.simulationTimeScale = Math.max(1, Math.min(10, Number(value) || 1));
+	document.querySelectorAll('[data-time-scale]').forEach(button => {
+		button.classList.toggle('is-active', Number(button.dataset.timeScale) === state.simulationTimeScale);
+	});
+	const display = document.getElementById('simulationSpeedLabel');
+	if (display) display.textContent = `${state.simulationTimeScale}×`;
+}
+
+function skipToNextLeg() {
+	if (skipSimulationDwell()) return;
+	state.simulationTimeScale = 10;
+	setSimulationTimeScale(10);
+	setTimeout(() => setSimulationTimeScale(1), 1000);
+}
+
 function stopSimulation() {
+	stopAutomaticSimulation();
 	if (autopilotRun) autopilotRun.stop();
 	autopilotRun = null;
 	state.manualControlState.autopilotActive = false;
@@ -1317,5 +1335,6 @@ export { adjustSpeed, setTargetSpeed, setTargetSpeedDirect, setAccelerationMin, 
 export { updateManualSpeedRealistic, emergencyBrake, applyBrakes, soundManualHorn, toggleManualAutopilot };
 export { openDoors, closeDoors, toggleDoors, showDoorControls, hideDoorControls };
 export { pauseSimulation, resumeSimulation, stopSimulation };
+export { setSimulationTimeScale, skipToNextLeg };
 export { showManualControlPanel, hideManualControlPanel, minimizeControlPanel, closeControlPanel };
 export { animateManualMovement, updateManualDisplays, updateSpeedDisplay, updateDeceleration, updateGForceIndicator, updateGForceLimit };
