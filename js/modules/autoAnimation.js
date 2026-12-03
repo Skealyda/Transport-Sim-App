@@ -30,7 +30,10 @@ export function skipSimulationDwell() {
 }
 
 document.addEventListener('visibilitychange', () => {
-	window.lastAutoFrameTime = Date.now();
+	// Keep the wall-clock timestamp so hidden time continues as real journey time.
+	window.lastAutoFrameTime = document.hidden
+		? (window.lastAutoFrameTime || Date.now())
+		: Date.now();
 });
 
 // let comfortableAcceleration = 30; // Use state.comfortableAcceleration instead
@@ -85,7 +88,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 	let stationTimer = null;
 	let stationSkip = null;
 	let initialDepartureTimer = null;
-	let handoverAcceleration = resume ? resume.acceleration : 0;
+	let backgroundPump = null;
 	stopAutomaticSimulation();
 	const runController = {
 		stop() {
@@ -639,12 +642,6 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 				state.animationInterval = requestAnimationFrame(animateFrame);
 				return;
 			}
-			if (document.hidden) {
-				frameReady.reset();
-				window.lastAutoFrameTime = Date.now();
-				state.animationInterval = requestAnimationFrame(animateFrame);
-				return;
-			}
 
 			const fps = state.performanceModeEnabled ? Math.min(state.targetFPS, 30) : state.targetFPS;
 			const renderTime = timestamp ?? performance.now();
@@ -861,9 +858,12 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 				}
 
 				// If already above curve ceiling (e.g. user set maxSpeed > curveCap),
-				// treat it as a braking trigger to bring speed within safe range.
+				// decelerate smoothly toward the curve limit instead of latching a stop brake.
 				if (!isRoadMode && currentSpeed > curveCap) {
-					state.brakingState.brakingLatch = true;
+					const curveDecelKmhPerS = Math.max(decelA * 3.6, 0.5);
+					currentSpeed = Math.max(curveCap, currentSpeed - curveDecelKmhPerS * (effectiveTickInterval / 1000));
+					state.brakingState.isAdvancedBraking = false;
+					state.brakingState.brakingLatch = false;
 				}
 
 				const statusEl = document.getElementById('statusText');
@@ -1460,11 +1460,14 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 						view.setCenter(state.newCoords);
 						// HEADING-UP MODE (like Google Maps navigation):
 						// rotationAngle is a geographic BEARING in DEGREES (0=North, 90=East).
+
 						// OL view.setRotation takes RADIANS where 0 = North-up.
 						// To make the vehicle always point UP on screen, rotate the map
+
 						// by the negative bearing converted to radians.
 						if (state.lockNorth) {
 							const bearingRad = rotationAngle * Math.PI / 180;
+						
 							const targetRotation = -bearingRad;
 							const currentRotation = view.getRotation() || 0;
 							
@@ -1593,6 +1596,9 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 
 			// Start the animation loop
 			state.animationInterval = requestAnimationFrame(animateFrame);
+			backgroundPump = setInterval(() => {
+				if (active && document.hidden && !animationPaused) animateFrame(performance.now());
+			}, 1000);
 		} else {
 			// Remove repetitive log - animation already running
 			// console.log("🔄 Animation already running, interval ID:", animationInterval);

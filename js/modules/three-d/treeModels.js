@@ -31,10 +31,10 @@ export function createTreeModels(THREE) {
 	function broadleaf(bark, leaves, species) {
 		const tall = species === 1;
 		branch(bark, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.012, 0.86, 0), 0.035, 0.009);
-		for (let i = 0; i < 9; i++) {
+		for (let i = 0; i < 12; i++) {
 			const angle = i * 2.399 + species * 0.6;
-			const y = 0.42 + (i % 3) * 0.09;
-			const length = (tall ? 0.19 : 0.26) * (0.85 + (i % 4) * 0.05);
+			const y = 0.40 + (i % 4) * 0.075;
+			const length = (tall ? 0.19 : 0.26) * (0.78 + (i % 5) * 0.055);
 			const x = Math.cos(angle) * length;
 			const z = Math.sin(angle) * length;
 			const tip = new THREE.Vector3(x, y + 0.23, z);

@@ -868,7 +868,7 @@
                                 <div
                                     style="position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 8px;">
                                     <div style="font-size: 16px; margin-bottom: 4px;">🪟</div>
-                                                                       <div
+                                                                                                    <div
                                         style="font-size: 10px; font-weight: 600; color: #e2e8f0; text-align: center; line-height: 1.2;">
                                         Glass<br>Morphism</div>
                                 </div>
@@ -1620,7 +1620,7 @@
                 opacity: 0;
             ">
                 <div style="font-size: 8px; font-weight: 700; letter-spacing: 0.12em; color: rgba(255,255,255,0.45); text-transform: uppercase; line-height: 1;">EST PEAK</div>
-                <div class="sign-number" style="font-size: 22px; font-weight: 900; color: #f8fafc; line-height: 1.1; font-family: 'Inter','Segoe UI',sans-serif; letter-spacing:-0.02em;">—</div>
+                <div class="sign-number" style="font-size: 22px, font-weight: 900; color: #f8fafc; line-height: 1.1; font-family: 'Inter','Segoe UI',sans-serif; letter-spacing:-0.02em;">—</div>
                 <div style="font-size: 7px; font-weight: 600; letter-spacing: 0.1em; color: rgba(255,255,255,0.4); margin-top: 1px;" id="speedLimitUnit">km/h</div>
             </div>
 
@@ -1968,188 +1968,204 @@
                 </div>
             </div>
         </div>
-    </div>
 
-    <!-- Career Game Over Overlay -->
-    <div id="careerGameOverOverlay" class="career-game-over" style="display: none;">
-        <div class="career-game-over-content">
-            <div class="career-game-over-icon">💸</div>
-            <h2 class="career-game-over-title">Out of Funds!</h2>
-            <p class="career-game-over-subtitle">Your train has lost power. Coasting to a halt...</p>
-            <div class="career-game-over-stats">
-                <div class="career-stat">
-                    <span class="career-stat-label">Distance</span>
-                    <span class="career-stat-value" id="goDistance">0 km</span>
+        <!-- Career Game Over Overlay -->
+        <div id="careerGameOverOverlay" class="career-game-over" style="display: none;">
+            <div class="career-game-over-content">
+                <div class="career-game-over-icon">💸</div>
+                <h2 class="career-game-over-title">Out of Funds!</h2>
+                <p class="career-game-over-subtitle">Your train has lost power. Coasting to a halt...</p>
+                <div class="career-game-over-stats">
+                    <div class="career-stat">
+                        <span class="career-stat-label">Distance</span>
+                        <span class="career-stat-value" id="goDistance">0 km</span>
+                    </div>
+                    <div class="career-stat">
+                        <span class="career-stat-label">Passengers</span>
+                        <span class="career-stat-value" id="goPassengers">0</span>
+                    </div>
+                    <div class="career-stat">
+                        <span class="career-stat-label">Revenue</span>
+                        <span class="career-stat-value" id="goRevenue">₹0</span>
+                    </div>
+                    <div class="career-stat">
+                        <span class="career-stat-label">Costs</span>
+                        <span class="career-stat-value" id="goCosts">₹0</span>
+                    </div>
                 </div>
-                <div class="career-stat">
-                    <span class="career-stat-label">Passengers</span>
-                    <span class="career-stat-value" id="goPassengers">0</span>
-                </div>
-                <div class="career-stat">
-                    <span class="career-stat-label">Revenue</span>
-                    <span class="career-stat-value" id="goRevenue">₹0</span>
-                </div>
-                <div class="career-stat">
-                    <span class="career-stat-label">Costs</span>
-                    <span class="career-stat-value" id="goCosts">₹0</span>
-                </div>
-            </div>
-            <button class="career-restart-btn" onclick="window.restartCareer && window.restartCareer()">🔄 Restart</button>
-        </div>
-    </div>
-
-    <!-- Time Chart Dialog -->
-    <div id="timeChartDialog" class="time-chart-dialog" style="display:none;">
-        <div class="time-chart-content">
-            <div class="time-chart-header">
-                <h3>🕐 Route Timetable</h3>
-                <button class="dialog-close" onclick="hideTimeChart()">×</button>
-            </div>
-            <div class="time-chart-body">
-                <table class="time-chart-table">
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>Station / Waypoint</th>
-                            <th>Type</th>
-                            <th>Arrival</th>
-                            <th>Departure</th>
-                            <th>Travel</th>
-                            <th>Distance Interval</th>
-                            <th>Distance from Start</th>
-                            <th id="peakSpeedHeader">Peak km/h</th>
-                            <th>Status</th>
-                        </tr>
-                    </thead>
-                    <tbody id="timeChartBody">
-                        <tr><td colspan="10" style="text-align:center;opacity:0.5;">No route loaded</td></tr>
-                    </tbody>
-                </table>
+                <button class="career-restart-btn" onclick="window.restartCareer && window.restartCareer()">🔄 Restart</button>
             </div>
         </div>
-    </div>
 
-    <audio id="StopAmbience">
-        <source src="assets/audio/station_ambience.mp3" type="audio/mp3">
-        Your browser does not support the audio element.
-    </audio>
-
-    <audio id="DoorAction">
-        <source src="assets/audio/door_sound.mp3" type="audio/mp3">
-        Your browser does not support the audio element.
-    </audio>
-
-    <audio id="Departaudio">
-        <source src="assets/audio/Train_departure.mp3" type="audio/mp3">
-        Your browser does not support the audio element.
-    </audio>
-
-    <audio id="TrainRunningSound" loop>
-        <source src="assets/audio/Train_running.mp3" type="audio/mp3">
-        Your browser does not support the audio element.
-    </audio>
-    <audio id="TrainStop">
-        <source src="assets/audio/Train_stop.mp3" type="audio/mp3">
-        Your browser does not support the audio element.
-    </audio>
-
-    <script type="module" src="./js/main.js"></script>
-
-    <!-- OPTIMIZED: Performance Metrics Dashboard -->
-    <div id="performanceMetrics"
-        style="position: fixed; bottom: calc(60px + env(safe-area-inset-bottom)); right: calc(10px + env(safe-area-inset-right)); background: rgba(0, 0, 0, 0.85); color: #fff; padding: 12px; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 11px; z-index: 2000; backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); display: none; min-width: 220px;">
-        <div
-            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.2); padding-bottom: 5px;">
-            <strong style="color: #10b981;">⚡ Performance</strong>
-            <button onclick="togglePerfMetrics()"
-                style="background: none; border: none; color: #fff; cursor: pointer; font-size: 14px; padding: 0; line-height: 1;">✕</button>
+        <!-- Time Chart Dialog -->
+        <div id="timeChartDialog" class="time-chart-dialog" style="display:none;">
+            <div class="time-chart-content">
+                <div class="time-chart-header">
+                    <h3>🕐 Route Timetable</h3>
+                    <button class="dialog-close" onclick="hideTimeChart()">×</button>
+                </div>
+                <div class="time-chart-body">
+                    <table class="time-chart-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Station / Waypoint</th>
+                                <th>Type</th>
+                                <th>Arrival</th>
+                                <th>Departure</th>
+                                <th>Travel</th>
+                                <th>Distance Interval</th>
+                                <th>Distance from Start</th>
+                                <th id="peakSpeedHeader">Peak km/h</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="timeChartBody">
+                            <tr><td colspan="10" style="text-align:center;opacity:0.5;">No route loaded</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
-        <div style="display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; font-size: 10px;">
-            <span style="color: #94a3b8;">Map renders/s:</span>
-            <span id="fpsCounter" style="color: #22c55e; font-weight: bold;">—</span>
 
-            <span style="color: #94a3b8;">API Calls:</span>
-            <span id="apiCounter" style="color: #3b82f6;">0</span>
+        <audio id="StopAmbience">
+            <source src="assets/audio/station_ambience.mp3" type="audio/mp3">
+            Your browser does not support the audio element.
+        </audio>
 
-            <span style="color: #94a3b8;">Cache Hit:</span>
-            <span id="cacheHitRate" style="color: #f59e0b;">0%</span>
+        <audio id="DoorAction">
+            <source src="assets/audio/door_sound.mp3" type="audio/mp3">
+            Your browser does not support the audio element.
+        </audio>
 
-            <span style="color: #94a3b8;">Memory:</span>
-            <span id="memoryUsage" style="color: #8b5cf6;">0 MB</span>
+        <audio id="Departaudio">
+            <source src="assets/audio/Train_departure.mp3" type="audio/mp3">
+            Your browser does not support the audio element.
+        </audio>
 
-            <span style="color: #94a3b8;">DOM Cache:</span>
-            <span id="domCacheSize" style="color: #06b6d4;">0</span>
+        <audio id="TrainRunningSound" loop>
+            <source src="assets/audio/Train_running.mp3" type="audio/mp3">
+            Your browser does not support the audio element.
+        </audio>
+        <audio id="TrainStop">
+            <source src="assets/audio/Train_stop.mp3" type="audio/mp3">
+            Your browser does not support the audio element.
+        </audio>
+
+        <script type="module" src="./js/main.js"></script>
+
+        <!-- OPTIMIZED: Performance Metrics Dashboard -->
+        <div id="performanceMetrics"
+            style="position: fixed; bottom: calc(60px + env(safe-area-inset-bottom)); right: calc(10px + env(safe-area-inset-right)); background: rgba(0, 0, 0, 0.85); color: #fff; padding: 12px; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 11px; z-index: 2000; backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); display: none; min-width: 220px;">
+            <div
+                style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.2); padding-bottom: 5px;">
+                <strong style="color: #10b981;">⚡ Performance</strong>
+                <button onclick="togglePerfMetrics()"
+                    style="background: none; border: none; color: #fff; cursor: pointer; font-size: 14px; padding: 0; line-height: 1;">✕</button>
+            </div>
+            <div style="display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; font-size: 10px;">
+                <span style="color: #94a3b8;">Map renders/s:</span>
+                <span id="fpsCounter" style="color: #22c55e; font-weight: bold;">—</span>
+
+                <span style="color: #94a3b8;">API Calls:</span>
+                <span id="apiCounter" style="color: #3b82f6;">0</span>
+
+                <span style="color: #94a3b8;">Cache Hit:</span>
+                <span id="cacheHitRate" style="color: #f59e0b;">0%</span>
+
+                <span style="color: #94a3b8;">Memory:</span>
+                <span id="memoryUsage" style="color: #8b5cf6;">0 MB</span>
+
+                <span style="color: #94a3b8;">DOM Cache:</span>
+                <span id="domCacheSize" style="color: #06b6d4;">0</span>
+            </div>
+            <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.2);">
+                <div style="font-size: 9px; color: #64748b;">Last Weather: <span id="lastWeatherFetch"
+                        style="color: #94a3b8;">N/A</span></div>
+                <div style="font-size: 9px; color: #64748b;">Last Geocode: <span id="lastGeocodeFetch"
+                        style="color: #94a3b8;">N/A</span></div>
+            </div>
         </div>
-        <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.2);">
-            <div style="font-size: 9px; color: #64748b;">Last Weather: <span id="lastWeatherFetch"
-                    style="color: #94a3b8;">N/A</span></div>
-            <div style="font-size: 9px; color: #64748b;">Last Geocode: <span id="lastGeocodeFetch"
-                    style="color: #94a3b8;">N/A</span></div>
-        </div>
-    </div>
 
-    <!-- Performance Monitoring (only runs while the panel is open) -->
-    <script>
-        (function () {
-            let statsTimer = 0;
-            const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? s + 's ago' : Math.round(s / 60) + 'm ago'; };
+        <!-- Performance Monitoring (only runs while the panel is open) -->
+        <script>
+            (function () {
+                let statsTimer = 0;
+                const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? s + 's ago' : Math.round(s / 60) + 'm ago'; };
 
-            function lastSuccess(log, type) {
-                for (let i = log.length - 1; i >= 0; i--) {
-                    if (log[i].type === type && !log[i].cached) return log[i].timestamp;
+                function lastSuccess(log, type) {
+                    for (let i = log.length - 1; i >= 0; i--) {
+                        if (log[i].type === type && !log[i].cached) return log[i].timestamp;
+                    }
+                    return 0;
                 }
-                return 0;
-            }
 
-            function updateStats() {
-                const fps = window.state?.renderFPS;
-                document.getElementById('fpsCounter').textContent = fps == null ? '—' : String(fps);
-                const mon = window.APIMonitor;
-                if (mon) {
-                    const stats = mon.getStats();
-                    const apiCounter = document.getElementById('apiCounter');
-                    const cacheHit = document.getElementById('cacheHitRate');
-                    if (apiCounter) apiCounter.textContent = stats.total;
-                    if (cacheHit) cacheHit.textContent = stats.hitRate + '%';
-                    const log = mon.requests || [];
-                    const w = lastSuccess(log, 'weather'), g = lastSuccess(log, 'geocode');
-                    const wEl = document.getElementById('lastWeatherFetch'), gEl = document.getElementById('lastGeocodeFetch');
-                    if (wEl && w) wEl.textContent = ago(w);
-                    if (gEl && g) gEl.textContent = ago(g);
+                function updateStats() {
+                    const fps = window.state?.renderFPS;
+                    document.getElementById('fpsCounter').textContent = fps == null ? '—' : String(fps);
+                    const mon = window.APIMonitor;
+                    if (mon) {
+                        const stats = mon.getStats();
+                        const apiCounter = document.getElementById('apiCounter');
+                        const cacheHit = document.getElementById('cacheHitRate');
+                        if (apiCounter) apiCounter.textContent = stats.total;
+                        if (cacheHit) cacheHit.textContent = stats.hitRate + '%';
+                        const log = mon.requests || [];
+                        const w = lastSuccess(log, 'weather'), g = lastSuccess(log, 'geocode');
+                        const wEl = document.getElementById('lastWeatherFetch'), gEl = document.getElementById('lastGeocodeFetch');
+                        if (wEl && w) wEl.textContent = ago(w);
+                        if (gEl && g) gEl.textContent = ago(g);
+                    }
+                    const memElement = document.getElementById('memoryUsage');
+                    if (memElement && performance.memory) {
+                        const memoryMB = Math.round(performance.memory.usedJSHeapSize / 1024 / 1024);
+                        memElement.textContent = memoryMB + ' MB';
+                        memElement.style.color = memoryMB < 50 ? '#8b5cf6' : memoryMB < 80 ? '#f59e0b' : '#ef4444';
+                    } else if (memElement) {
+                        memElement.textContent = 'n/a';
+                    }
+                    const domSizeEl = document.getElementById('domCacheSize');
+                    if (domSizeEl && window.domCache) {
+                        domSizeEl.textContent = Object.values(window.domCache).filter(v => v != null && typeof v !== 'function').length;
+                    }
                 }
-                const memElement = document.getElementById('memoryUsage');
-                if (memElement && performance.memory) {
-                    const memoryMB = Math.round(performance.memory.usedJSHeapSize / 1024 / 1024);
-                    memElement.textContent = memoryMB + ' MB';
-                    memElement.style.color = memoryMB < 50 ? '#8b5cf6' : memoryMB < 80 ? '#f59e0b' : '#ef4444';
-                } else if (memElement) {
-                    memElement.textContent = 'n/a';
-                }
-                const domSizeEl = document.getElementById('domCacheSize');
-                if (domSizeEl && window.domCache) {
-                    domSizeEl.textContent = Object.values(window.domCache).filter(v => v != null && typeof v !== 'function').length;
-                }
-            }
 
-            window.togglePerfMetrics = function () {
-                const panel = document.getElementById('performanceMetrics');
-                const show = panel.style.display === 'none';
-                panel.style.display = show ? 'block' : 'none';
-                clearInterval(statsTimer);
-                if (show) {
-                    updateStats();
-                    statsTimer = setInterval(updateStats, 1000);
-                }
-            };
-        })();
-    </script>
+                window.togglePerfMetrics = function () {
+                    const panel = document.getElementById('performanceMetrics');
+                    const show = panel.style.display === 'none';
+                    panel.style.display = show ? 'block' : 'none';
+                    clearInterval(statsTimer);
+                    if (show) {
+                        updateStats();
+                        statsTimer = setInterval(updateStats, 1000);
+                    }
+                };
+            })();
+        </script>
 
-    <div class="content-spacer"></div>
-    <footer>
-        &copy; Skealy Studios. All rights reserved.
-    </footer>
+        <div class="content-spacer"></div>
+        <footer>
+            &copy; Skealy Studios. All rights reserved.
+        </footer>
     </div> <!-- End page-container -->
 
+    <!-- Simulation Control Dock — Persistent controls for simulation speed and actions -->
+    <div id="simulationControlDock" class="simulation-control-dock" aria-label="Simulation controls" hidden>
+        <div class="simulation-time-options" role="group" aria-label="Simulation speed">
+            <button type="button" data-dock-time-scale="1" class="is-active" onclick="setSimulationTimeScale(1)" title="Normal speed">1×</button>
+            <button type="button" data-dock-time-scale="2" onclick="setSimulationTimeScale(2)" title="Double speed">2×</button>
+            <button type="button" data-dock-time-scale="5" onclick="setSimulationTimeScale(5)" title="Fast forward">5×</button>
+        </div>
+        <button type="button" class="simulation-fast-forward" onclick="skipToNextLeg()" title="Skip the current station wait or fast-forward briefly" aria-label="Fast-forward"><i data-lucide="fast-forward"></i></button>
+        <button type="button" class="simulation-stop" onclick="stopSimulation()" title="Stop simulation" aria-label="Stop simulation"><i data-lucide="square"></i></button>
+    </div>
+
+    <!-- PWA Update Banner — Shown when a new app update is available -->
+    <aside id="appUpdateBanner" class="app-update-banner" role="status" aria-live="polite" hidden>
+        <span><strong>Update ready</strong><small>A newer Transport Simulator build is available.</small></span>
+        <button type="button" onclick="applyPendingAppUpdate()">Update</button>
+        <button type="button" class="app-update-dismiss" onclick="dismissPendingAppUpdate()" aria-label="Dismiss update">×</button>
+    </aside>
 </body>
 
 </html>

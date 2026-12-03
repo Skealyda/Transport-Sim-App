@@ -143,6 +143,8 @@ async function startSimulation() {
 		createStationPlatforms();
 		animateMovement(state.route, mode, topSpeed, coachCount);
 	}
+
+	document.getElementById('simulationControlDock')?.removeAttribute('hidden');
 }
 
 function showManualControlPanel() {
@@ -586,6 +588,9 @@ function setSimulationTimeScale(value) {
 	document.querySelectorAll('[data-time-scale]').forEach(button => {
 		button.classList.toggle('is-active', Number(button.dataset.timeScale) === state.simulationTimeScale);
 	});
+	document.querySelectorAll('[data-dock-time-scale]').forEach(button => {
+		button.classList.toggle('is-active', Number(button.dataset.dockTimeScale) === state.simulationTimeScale);
+	});
 	const display = document.getElementById('simulationSpeedLabel');
 	if (display) display.textContent = `${state.simulationTimeScale}×`;
 }
@@ -678,6 +683,8 @@ function stopSimulation() {
 		state.map.removeLayer(window.vehicleLayer);
 		window.vehicleLayer = null;
 	}
+
+	document.getElementById('simulationControlDock')?.setAttribute('hidden', '');
 
 	console.log("⏹️ Manual simulation stopped and cleaned up");
 }
@@ -885,9 +892,19 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 			}
 
 			const currentTime = Date.now();
+			if (document.hidden) {
+				// Continue elapsed-time physics in background; rendering resumes when visible.
+				const elapsedSeconds = Math.max(0, (currentTime - state.lastUpdateTime) / 1000);
+				state.lastUpdateTime = currentTime;
+				if (elapsedSeconds > 0 && state.manualControlState.isManualMode) {
+					updateManualSpeedRealistic(elapsedSeconds, mode);
+				}
+				requestAnimationFrame(manualAnimationLoop);
+				return;
+			}
 			const elapsedSeconds = Math.max(0, (currentTime - state.lastUpdateTime) / 1000);
 			state.lastUpdateTime = currentTime;
-			if (document.hidden || elapsedSeconds === 0) {
+			if (elapsedSeconds === 0) {
 				requestAnimationFrame(manualAnimationLoop);
 				return;
 			}

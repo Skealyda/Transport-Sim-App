@@ -27,6 +27,7 @@ const STATION_BASE_MULTIPLIER = 1.5; // internal base multiplier (actual 150%)
 const CAREER_TRAFFIC_BASELINE_FACTOR = 1.8;
 const WORLD3D_ENVIRONMENT_KEY = 'transportSimulator_3dEnvironment_v1';
 const WORLD3D_WEATHER_OPTIONS = ['live', 'clear', 'cloudy', 'rain', 'snow', 'fog'];
+const POWER_SAVING_KEY = 'powerSavingMode';
 
 function clampNumber(value, min, max, fallback) {
 	const n = parseFloat(value);
@@ -352,6 +353,7 @@ function loadSettingsFromStorage() {
 	loadGraphicsQualityFromStorage();
 	load3DEnvironmentFromStorage();
 	loadApiConnectionSettingsUI();
+	loadPowerSavingModeFromStorage();
 }
 
 /**
@@ -679,6 +681,26 @@ function clearCareerHighScores() {
 	refreshCareerSettingsUI();
 }
 
+function setPowerSavingMode(enabled) {
+	state.powerSavingModeEnabled = enabled === true || enabled === 'true';
+	localStorage.setItem(POWER_SAVING_KEY, state.powerSavingModeEnabled ? 'true' : 'false');
+	document.documentElement.classList.toggle('power-saving-mode', state.powerSavingModeEnabled);
+	if (state.powerSavingModeEnabled) {
+		setPerformanceMode(true);
+		state.targetFPS = 30;
+		localStorage.setItem('targetFPS', '30');
+		set3DGraphicsQuality('performance');
+	}
+	const toggle = document.getElementById('powerSavingModeToggle');
+	if (toggle) toggle.checked = state.powerSavingModeEnabled;
+	const status = document.getElementById('powerSavingStatus');
+	if (status) status.textContent = state.powerSavingModeEnabled ? 'Maximum low-power optimization active' : 'Balanced performance and battery use';
+}
+
+function loadPowerSavingModeFromStorage() {
+	setPowerSavingMode(localStorage.getItem(POWER_SAVING_KEY) === 'true');
+}
+
 // Close settings dialog on outer click
 document.addEventListener('DOMContentLoaded', () => {
 	const dialog = document.getElementById('settingsDialog');
@@ -701,4 +723,4 @@ document.addEventListener('DOMContentLoaded', () => {
 	updateStationSizeUI();
 });
 
-export { loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches, toggleCareerSettingsSection, refreshCareerSettingsVisibility, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentHud };
+export { loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches, toggleCareerSettingsSection, refreshCareerSettingsVisibility, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentHud, setPowerSavingMode };

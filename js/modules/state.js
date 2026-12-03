@@ -230,7 +230,8 @@ const state = {
     // INTELLIGENT CONTROL STATE
     // ====================================
     fuelEfficiencyMode: false,
-    performanceModeEnabled: false, // Cap frame rate to ~30fps to save battery
+    performanceModeEnabled: false, // Cap frame rate and visual quality to save battery
+    powerSavingModeEnabled: false, // Maximum low-power mode for mobile devices
     intelligentControlState: {
         stopAccelerationDistance: 0,
         coastingDistance: 0,

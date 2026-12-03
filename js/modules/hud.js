@@ -592,6 +592,7 @@ function initTimeChart() {
 				segmentTime: null,
 				distance: cumulativeDistance,
 				distanceInterval,
+				cumulativeDistance,
 				cumulativeTimeFromOriginSec: cumulativeTimeSec,
 				status: i === 0 ? 'departed' : 'upcoming'
 			});
@@ -612,6 +613,7 @@ function initTimeChart() {
 				segmentTime: tt.segmentTime,
 				distance: tt.cumulativeDistance,
 				distanceInterval: tt.distanceInterval,
+				cumulativeDistance: tt.cumulativeDistance,
 				cumulativeTimeFromOriginSec: tt.cumulativeTimeFromOriginSec,
 				status: i === 0 ? 'departed' : 'upcoming'
 			});

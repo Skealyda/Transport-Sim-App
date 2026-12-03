@@ -599,19 +599,73 @@
     transform: none !important;
 }
 
+/* Persistent, subtle simulation controls */
+.simulation-control-dock {
+    position: fixed;
+    z-index: 4300;
+    right: 14px;
+    bottom: 14px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 42px;
+    padding: 5px;
+    border: 1px solid rgba(148,163,184,.24);
+    border-radius: 12px;
+    background: rgba(8,15,28,.82);
+    box-shadow: 0 10px 28px rgba(0,0,0,.38);
+    backdrop-filter: blur(14px);
+}
+.simulation-control-dock[hidden] { display: none !important; }
+.simulation-time-options { display: flex; gap: 2px; }
+.simulation-control-dock button {
+    width: 36px;
+    height: 32px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: #cbd5e1;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 700;
+}
+.simulation-control-dock button.is-active,
+.simulation-time-options button.is-active {
+    border-color: rgba(34,211,238,.45);
+    background: rgba(34,211,238,.12);
+    color: #67e8f9;
+}
+.simulation-control-dock svg { width: 15px; height: 15px; }
+.simulation-control-dock .simulation-stop {
+    border-left: 1px solid rgba(248,113,113,.22);
+    color: #fca5a5;
+}
+.simulation-control-dock .simulation-fast-forward { color: #a7f3d0; }
+
 @media (max-width: 768px) {
-    .sim-time-btn {
-        padding: 7px 8px !important;
-        min-height: 34px;
+    .simulation-control-dock {
+        left: 50%;
+        right: auto;
+        bottom: max(8px, env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        max-width: calc(100vw - 16px);
+    }
+    .simulation-control-dock button { width: 44px; height: 36px; }
+
+    .toolbar-bar.toolbar--sim-active .toolbar-telemetry {
+        position: relative;
+        left: auto;
+        bottom: auto;
+        transform: none;
+        max-width: none;
+        box-shadow: none;
+        backdrop-filter: none;
+        padding: 5px;
     }
 
-    .sim-stop-btn span {
+    .toolbar-bar.toolbar--sim-active .toolbar-telemetry .sim-time-controls,
+    .toolbar-bar.toolbar--sim-active .toolbar-telemetry .sim-stop-btn {
         display: none;
-    }
-
-    .sim-stop-btn {
-        min-height: 34px;
-        padding: 7px 9px !important;
     }
 }
 
@@ -2271,6 +2325,46 @@ button:disabled {
 
 #settingsDialog::-webkit-scrollbar-thumb:hover {
     background: rgba(16, 185, 129, 0.7);
+}
+
+/* Redesigned grouped settings */
+#settingsDialog {
+    width: min(92vw, 680px) !important;
+    max-width: 680px !important;
+    border-radius: 18px !important;
+    overflow-y: auto;
+}
+
+#settingsDialog .settings-group {
+    margin: 0 0 14px;
+    padding: 14px;
+    border: 1px solid rgba(148,163,184,.16);
+    border-radius: 14px;
+    background: linear-gradient(145deg, rgba(30,41,59,.72), rgba(15,23,42,.72));
+}
+
+#settingsDialog .settings-group h4 {
+    margin: 0 0 12px;
+    color: #f1f5f9;
+    font-size: 14px;
+}
+
+#settingsDialog .settings-toggle-row {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+#settingsDialog .settings-toggle-row span {
+    display: grid;
+    gap: 3px;
+}
+
+#settingsDialog .settings-toggle-row small,
+#settingsDialog .settings-group p {
+    color: #94a3b8;
+    line-height: 1.45;
 }
 
  button::before {
@@ -5866,6 +5960,30 @@ input[type="radio"]#dsRushed:checked  + .ds-option--rushed { border-color: #f59e
     pointer-events: none;
 }
 
+/* PWA update banner (unobtrusive bottom notice) */
+.app-update-banner {
+    position: fixed;
+    z-index: 6000;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid rgba(52,211,153,.35);
+    border-radius: 12px;
+    background: rgba(8,22,34,.94);
+    color: #e2e8f0;
+    box-shadow: 0 12px 32px rgba(0,0,0,.42);
+    backdrop-filter: blur(14px);
+}
+.app-update-banner[hidden] { display: none; }
+.app-update-banner span { display: grid; gap: 2px; }
+.app-update-banner small { color: #94a3b8; }
+.app-update-banner button { border: 1px solid rgba(52,211,153,.42); border-radius: 8px; background: rgba(16,185,129,.18); color: #6ee7b7; padding: 7px 10px; cursor: pointer; }
+.app-update-banner .app-update-dismiss { padding: 4px 7px; background: transparent; border-color: transparent; color: #94a3b8; }
+
 .performance-mode .hud-panel {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
@@ -5880,6 +5998,21 @@ input[type="radio"]#dsRushed:checked  + .ds-option--rushed { border-color: #f59e
 .performance-mode *, .performance-mode *::before, .performance-mode *::after {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+}
+
+html.power-saving-mode *,
+html.power-saving-mode *::before,
+html.power-saving-mode *::after {
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+}
+
+html.power-saving-mode .weather-effects-container,
+html.power-saving-mode #weatherEffectsContainer,
+html.power-saving-mode canvas + .hud-panel,
+html.power-saving-mode .particle-effect {
+    display: none !important;
 }
 
 /* Cockpit surfaces retain the existing theme and customization colour tokens. */

@@ -28,12 +28,13 @@ import { initializeWeatherCard } from './modules/weatherAPI.js';
 import { calculateGForces, updateGForceDisplay, calculateStoppingDistance, calculateTargetSpeedForStop, calculateSafeSpeedEnhanced, updateDynamicBraking, calculateWaypointAndStopTimes, calculateRealisticTravelTime, calculateRealTimeDistanceFromCurrent, calculateDistanceFromCurrent, preCalculateJourney, reCalculateFromIndex } from './modules/gforce.js';
 import { activateEmergencyBraking, announceEmergency, activateEmergencyVisuals, playEmergencyAudio, updateEmergencyStopDistance, monitorSafetyStatus, updatePassengerAlertLevel, isDecelerating, calculateExpectedDeceleration, clearEmergencyState, testEmergencyBraking, initializeSafetySystem } from './modules/safety.js';
 import { toggleFullscreenMode, enterFullscreenMode, exitFullscreenMode, showFullscreenExitHint, handleEscapeKey } from './modules/fullscreen.js';
-import { updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches, toggleCareerSettingsSection, refreshCareerSettingsVisibility, loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentHud } from './modules/settings.js';
+import { updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches, toggleCareerSettingsSection, refreshCareerSettingsVisibility, loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentHud, setPowerSavingMode } from './modules/settings.js';
 import { toggleFuelEfficiency, calculateCoastingDistance, calculateIntelligentAcceleration } from './modules/intelligentControl.js';
 import { toggle3DMode, initWorld3DControls } from './modules/world3d.js';
 import { loadClientConfig } from './modules/net/config.js';
 import { changeHUDTheme, selectHUDTheme, toggleCustomTheme, resetHUDTheme, initializeHUDTheme, updateHUDOpacity, initializeHUDOpacity, updateHUDBgOpacity, updateHUDTextOpacity, updateHUDColor, updateHUDBackgroundColor, updateHUDBackground, applyCustomHUDColors, applyComprehensiveHUDColors, applyColorPreset, applyHUDPreset, updateHUDScale, updateHUDGlow, saveHUDProfile, loadHUDProfile, deleteHUDProfile, refreshHUDProfileDropdown, initializeHUDDragging, addDragHandle, addResizeHandles, saveHUDElementPosition, loadHUDElementPosition, resetHUDPositions, toggleHUDEditMode, showHUDCustomizeDialog, closeHUDCustomizeDialog, saveAllSettings, loadAllSettings, loadHUDPositions, setupAutoSave, loadHUDCustomizationSettings, updateStationDelay, updateStationDelayDisplay, resetHUDCustomization, exportHUDLayoutToFile, importHUDLayoutFromPicker, handleHUDLayoutImport } from './modules/hudCustomization.js';
 import { toggleCurrency, addCoach, removeCoach, resetCareerMode, initCareerMode, isAtStop, updateEconomyHUD, toggleEconomyPanelCollapsed, getCareerState } from './modules/careerMode.js';
+import { registerSW } from 'virtual:pwa-register';
 
 const APP_DEBUG = localStorage.getItem('appDebug') === 'true' || new URLSearchParams(window.location.search).get('debug') === '1';
 let memoryMonitorInterval = null;
@@ -415,3 +416,33 @@ if (typeof window !== 'undefined' && window.performance && window.performance.me
         }
     }, { once: true });
 }
+
+window.setPowerSavingMode = setPowerSavingMode;
+
+let showPendingAppUpdate = false;
+let activatePendingAppUpdate = null;
+
+function initAutoUpdateChecks() {
+	window.applyPendingAppUpdate = () => activatePendingAppUpdate?.(true);
+	window.dismissPendingAppUpdate = () => {
+		showPendingAppUpdate = false;
+		document.getElementById('appUpdateBanner')?.setAttribute('hidden', '');
+	};
+	activatePendingAppUpdate = registerSW({
+		immediate: true,
+		onNeedRefresh() {
+			showPendingAppUpdate = true;
+			document.getElementById('appUpdateBanner')?.removeAttribute('hidden');
+		},
+		onOfflineReady() { localStorage.setItem('pwaOfflineReady', 'true'); },
+		onRegistered(registration) {
+			window.setInterval(() => registration?.update?.().catch(() => {}), 15 * 60 * 1000);
+		}
+	});
+	window.addEventListener('appinstalled', () => localStorage.setItem('pwaAppInstalled', 'true'));
+	window.addEventListener('focus', () => {
+		if ('serviceWorker' in navigator) navigator.serviceWorker.ready.then(registration => registration.update()).catch(() => {});
+	});
+}
+
+initAutoUpdateChecks();

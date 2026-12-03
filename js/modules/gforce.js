@@ -692,7 +692,7 @@ function preCalculateJourney(maxSpeedKmh, accelG, decelG, stationDelaySec) {
 
 		const pt = route[i + 1];
 		const ptType = pt.type || 'stop';
-		const isStop = ptType !== 'waypoint' || i === numSegments - 1;
+		const isStop = ptType !== 'waypoint' && ptType !== 'dummy' || i === numSegments - 1;
 
 		const arrivalMs = departureEpoch + cumulativeTime * 1000;
 		const stopDurationSec = isStop ? stationDelaySec : 0;
@@ -771,7 +771,7 @@ function reCalculateFromIndex(fromIndex, currentProgress, currentSpeed, accelG, 
 		const routeIdx = segments[j].routeIndexTo;
 		const pt = route[routeIdx];
 		const ptType = pt.type || 'stop';
-		const isStop = ptType !== 'waypoint' || (routeIdx === route.length - 1);
+		const isStop = ptType !== 'waypoint' && ptType !== 'dummy' || (routeIdx === route.length - 1);
 		const arrMs = now + cumTime * 1000;
 		const stopDur = isStop ? stationDelaySec : 0;
 		const isLast = (routeIdx === route.length - 1);

@@ -28,7 +28,7 @@ export function generateCorridorScenery(path, distance, sparse = false) {
 		if (along >= 0 && along <= path.length) {
 			const center = path.poseAt(along, 1);
 			const position = offsetPosition(center.lng, center.lat, center.bearing + (cell % 4 === 0 ? 90 : -90), 110);
-			buildings.push({ ...position, bearing: center.bearing, height: 4 + random(cell, 90) * 7, variant: Math.abs(cell % 3) });
+			buildings.push({ ...position, bearing: center.bearing, height: 4 + random(cell, 90) * 7, width: 7 + random(cell, 91) * 5, depth: 6 + random(cell, 92) * 6, variant: Math.abs(cell % 3) });
 			for (const side of [-1, 1]) {
 				const field = offsetPosition(center.lng, center.lat, center.bearing + side * 90, 260 + random(cell, side + 95) * 40);
 				fields.push({ ...field, bearing: center.bearing, variant: Math.abs((cell + side) % 2) });

@@ -75,6 +75,7 @@ export function processPassengerArrival(stopIndex) {
 	traffic.passengers = traffic.passengers.filter(passenger => passenger.destIndex !== stopIndex);
 	const waiting = traffic.waiting.get(stopIndex) || [];
 	const available = Math.max(0, traffic.capacity - traffic.passengers.length);
+	waiting.sort((a, b) => (Number(b.remainingKm) || 0) - (Number(a.remainingKm) || 0));
 	const boarding = waiting.splice(0, available);
 	traffic.passengers.push(...boarding);
 	const result = { boarded: boarding.length, alighted: alighting.length };

@@ -159,7 +159,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	let satelliteScenery = null;
 
 	const materials = {
-		grass: new THREE.MeshLambertMaterial({ map: grassTexture }),
+		grass: new THREE.MeshStandardMaterial({ map: grassTexture, color: 0x88a565, roughness: 1 }),
 		ballast: new THREE.MeshLambertMaterial({ color: 0x5b5a50 }),
 		rail: new THREE.MeshStandardMaterial({ color: 0xb7bdbe, metalness: 0.55, roughness: 0.5 }),
 		sleeper: new THREE.MeshLambertMaterial({ color: 0x51483c }),
@@ -188,6 +188,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		furrow: new THREE.MeshLambertMaterial({ color: 0x847b4c }),
 		hill: new THREE.MeshLambertMaterial({ color: 0x7d9d89 }),
 		window: new THREE.MeshStandardMaterial({ color: 0x243b4a, roughness: 0.25, metalness: 0.2 }),
+		buildingWarm: new THREE.MeshStandardMaterial({ color: 0xb98262, roughness: 0.88 }),
+		buildingCool: new THREE.MeshStandardMaterial({ color: 0xaebbc0, roughness: 0.78 }),
+		roofDark: new THREE.MeshStandardMaterial({ color: 0x51463f, roughness: 0.82 }),
 		dark: new THREE.MeshLambertMaterial({ color: 0x303a3e }),
 		white: new THREE.MeshLambertMaterial({ color: 0xe4ded0 })
 	};
@@ -234,6 +237,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	let weatherKey = '';
 	let environmentTime = 0;
 	let groundOpeningCount = 0;
+	let snowDepth = 0;
+	let mistOpacity = 0;
 	const skyColor = new THREE.Color();
 	const precipGeometry = new THREE.BufferGeometry();
 	const precipPositions = new Float32Array(500 * 3);
@@ -615,7 +620,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			}
 		}
 		addInstances(group, new THREE.BoxGeometry(1, 1, 1), materials.wall, buildings);
-		addInstances(group, new THREE.BoxGeometry(1, 1, 1), materials.roof, roofs);
+		addInstances(group, new THREE.BoxGeometry(1, 1, 1), buildings.length % 2 ? materials.buildingWarm : materials.buildingCool, buildings);
+		addInstances(group, new THREE.BoxGeometry(1, 1, 1), materials.roofDark, roofs);
 		group.userData.mappedFeatureCount = mappedCount;
 	}
 
@@ -755,8 +761,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				if (geoScenery?.classify(building).category) continue;
 				const p = local(building, origin);
 				const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -building.bearing * DEG, 0));
-				buildings[building.variant].push({ position: new THREE.Vector3(p.x, building.height / 2, p.z), quaternion: q, scale: new THREE.Vector3(9, building.height, 8) });
-				roofs.push({ position: new THREE.Vector3(p.x, building.height + 0.3, p.z), quaternion: q, scale: new THREE.Vector3(9.7, 0.6, 8.7) });
+				buildings[building.variant].push({ position: new THREE.Vector3(p.x, building.height / 2, p.z), quaternion: q, scale: new THREE.Vector3(building.width || 9, building.height, building.depth || 8) });
+				roofs.push({ position: new THREE.Vector3(p.x, building.height + 0.3, p.z), quaternion: q, scale: new THREE.Vector3((building.width || 9) + 0.7, 0.6, (building.depth || 8) + 0.7) });
 			}
 			for (const field of generated.fields) {
 				if (geoScenery?.classify(field).category) continue;
@@ -778,8 +784,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		addInstances(scenery, new THREE.IcosahedronGeometry(1, 0), materials.tunnel, rocks);
 		for (let i = 0; i < fields.length; i++) addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), [materials.farmland, materials.cropland][i], fields[i]);
 		addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), materials.furrow, furrows);
-		for (let i = 0; i < buildings.length; i++) addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), [materials.wall, materials.white, materials.roof][i], buildings[i]);
-		addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), materials.roof, roofs);
+		for (let i = 0; i < buildings.length; i++) addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), [materials.buildingWarm, materials.buildingCool, materials.wall][i], buildings[i]);
+		addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), materials.roofDark, roofs);
 		scene.add(scenery);
 		for (let i = passengerAnimations.length - 1; i >= 0; i--) {
 			const animation = passengerAnimations[i];
@@ -901,8 +907,22 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			headlight.intensity = underground ? 900 : (daylight < 0.3 ? 650 : 180);
 			headlight.target.updateMatrixWorld();
 			precipitation.visible = !underground && /rain|drizzle|thunder|snow/i.test(weatherKey || '');
-			precipitation.material.size = /snow/i.test(weatherKey || '') ? 0.45 : 0.18;
-			precipitation.position.set(vehicle.x, vehicle.y - (timestamp * 0.012 % 20), vehicle.z);
+			const isSnow = /snow/i.test(weatherKey || '');
+			precipitation.material.size = isSnow ? 0.45 : 0.18;
+			const positions = precipGeometry.attributes.position.array;
+			const fallSpeed = isSnow ? 0.018 : 0.055;
+			for (let i = 1; i < positions.length; i += 3) {
+				positions[i] -= fallSpeed * Math.max(16.7, timestamp - lastTimestamp);
+				if (positions[i] < -4) positions[i] = 34 + ((i * 7.13) % 12);
+			}
+			precipGeometry.attributes.position.needsUpdate = true;
+			precipitation.position.set(vehicle.x, vehicle.y, vehicle.z);
+			const deltaSeconds = Math.max(0, Math.min(0.1, (timestamp - lastTimestamp) / 1000));
+			if (isSnow) snowDepth = Math.min(1, snowDepth + deltaSeconds * 0.0025);
+			else snowDepth = Math.max(0, snowDepth - deltaSeconds * 0.0008);
+			groundSnow.material.opacity = Math.min(0.82, snowDepth * 0.85);
+			groundSnow.position.y = -0.085 + snowDepth * 0.045;
+			groundSnow.material.needsUpdate = true;
 			if (mode === 'cab') {
 				camera.fov = cabFov;
 				camera.updateProjectionMatrix();
@@ -942,6 +962,14 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				camera.position.y += height;
 				camera.lookAt(transformAt(distance + 8, 2).position);
 			}
+			const dampAtmosphere = /fog|mist|rain|drizzle|cloud/i.test(weatherKey || '');
+			const lowSun = daylight > 0.02 && daylight < 0.34;
+			const mistTarget = underground ? 0 : dampAtmosphere ? 0.13 : lowSun ? 0.07 : 0;
+			mistOpacity = THREE.MathUtils.lerp(mistOpacity, mistTarget, Math.min(1, deltaSeconds * 0.8));
+			mist.material.opacity = mistOpacity;
+			mist.position.x = vehicle.x;
+			mist.position.z = vehicle.z;
+			mist.rotation.y += deltaSeconds * 0.002;
 			updatePassengerAnimations(timestamp);
 			renderer.render(scene, camera);
 			frameCount++;
@@ -1022,6 +1050,13 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	renderer.domElement.addEventListener('pointercancel', pointerUp);
 	resize();
 	raf = requestAnimationFrame(render);
+	const mist = new THREE.Mesh(
+		new THREE.CylinderGeometry(520, 620, 110, 24, 1, true),
+		new THREE.MeshBasicMaterial({ color: 0xdce8ec, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.NormalBlending })
+	);
+	mist.position.y = 20;
+	mist.renderOrder = 1;
+	scene.add(mist);
 	return {
 		setMode(value) { mode = value; },
 		setGeoScenery(value) { geoScenery = value; cell = null; },
@@ -1101,7 +1136,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			cab.traverse(object => object.geometry?.dispose());
 			precipGeometry.dispose();
 			precipitation.material.dispose();
-			ground.geometry.dispose();
+					ground.geometry.dispose();
+			groundSnow.geometry.dispose();
+			groundSnow.material.dispose();
+			mist.geometry.dispose();
+			mist.material.dispose();
 			hills.traverse(object => object.geometry?.dispose());
 			hillInstances.dispose();
 			treeModels.forEach(model => { model.bark.dispose(); model.leaves.dispose(); });
