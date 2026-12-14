@@ -1,7 +1,7 @@
 import { SPECIES } from './treeModels.js';
 
-// Illustrative landscape themes. Each route keeps one theme, chosen from its start point and month.
-export const BIOME_IDS = Object.freeze(['pine', 'autumn', 'desert', 'bamboo', 'savanna', 'snow', 'moor', 'coast']);
+export const BIOME_IDS = Object.freeze(['pine', 'autumn', 'desert', 'bamboo', 'savanna', 'snow', 'moor', 'coast', 'jungle', 'city']);
+export const DEFAULT_BIOME_CHUNK_KM = 25;
 
 const S = SPECIES;
 
@@ -83,6 +83,28 @@ export const BIOMES = Object.freeze({
 		mountains: { body: 0x5a6570, snowLine: 0.8, scale: 0.6 },
 		boundary: 'stone', farms: 0.35, castles: 0.12, dust: 0x8a7f66
 	}),
+	jungle: Object.freeze({
+		id: 'jungle', label: 'Jungle', season: 'summer',
+		ground: { base: 0x345a30, patches: [0x426b35, 0x30552b, 0x52773b], grass: 0x365f30, grassLight: 0x66864a, soil: 0x624733, rock: 0x637264, hill: 0x3d6837, underlay: 0x382c25, farmland: 0x798a46, cropland: 0x527f38 },
+		sky: { zenith: 0x397fa7, horizon: 0xb9d1bd, overcastZenith: 0x52695e, overcastHorizon: 0x8da799 },
+		treeMix: [[S.tallBroadleaf, 48], [S.broadleaf, 30], [S.palm, 22]],
+		treeDensity: 3.4, plantations: 0, bambooBands: 0,
+		groundCover: { tufts: [0x3e7334, 0x518642, 0x2d602a], flowers: [0xe4a552, 0xce758e], density: 1, flowerShare: 0.06 },
+		rocks: [0x637264, 0x536358, 0x748071], rockDensity: 0.4,
+		mountains: { body: 0x42665d, snowLine: 2, scale: 0.85 },
+		boundary: 'none', farms: 0, castles: 0, dust: 0x7e7456
+	}),
+	city: Object.freeze({
+		id: 'city', label: 'City', season: null,
+		ground: { base: 0x777d75, patches: [0x81877e, 0x697568, 0x94938a], grass: 0x697e52, grassLight: 0x8b9a6e, soil: 0x807568, rock: 0x858a8c, hill: 0x697b60, underlay: 0x494642, farmland: 0x87877b, cropland: 0x7a8d60 },
+		sky: { zenith: 0x477cad, horizon: 0xd1dce3, overcastZenith: 0x647480, overcastHorizon: 0xa9b5bf },
+		treeMix: [[S.broadleaf, 70], [S.birch, 30]],
+		treeDensity: 0.16, plantations: 0, bambooBands: 0,
+		groundCover: { tufts: [0x6c8b52, 0x7f995c], flowers: [], density: 0.12, flowerShare: 0 },
+		rocks: [0x858a8c, 0x747b80, 0x94999c], rockDensity: 0.1,
+		mountains: { body: 0x697a8b, snowLine: 0.9, scale: 0.6 },
+		boundary: 'none', farms: 0, castles: 0, dust: 0x9a9389
+	}),
 	coast: Object.freeze({
 		id: 'coast', label: 'Coast', season: null,
 		ground: { base: 0x79a852, patches: [0x86b35c, 0x6c9a48, 0x95b866, 0x5f8f42, 0xb5b070], grass: 0x74a24e, grassLight: 0xa6b964, soil: 0xcfb57f, rock: 0x9a958a, hill: 0x77a04f, underlay: 0x6a5a42, farmland: 0xc7ad62, cropland: 0x8aae4f },
@@ -136,7 +158,22 @@ function inRegion(lat, lng, boxes) {
 }
 
 export function normalizeBiomeSetting(value) {
-	return BIOME_IDS.includes(value) ? value : 'auto';
+	return value === 'random' || BIOME_IDS.includes(value) ? value : 'auto';
+}
+
+export function normalizeBiomeChunkKm(value) {
+	const number = Number(value);
+	return Number.isFinite(number) && number > 0 ? Math.max(1, Math.min(100, number)) : DEFAULT_BIOME_CHUNK_KM;
+}
+
+// Adjacent chunks differ without retaining a route-sized array or using mutable random state.
+export function biomeAtDistance(point, distance = 0, chunkKm = DEFAULT_BIOME_CHUNK_KM) {
+	const chunk = Math.floor(Math.max(0, Number(distance) || 0) / (normalizeBiomeChunkKm(chunkKm) * 1000));
+	const seed = Math.round((point?.lat || 0) * 10000) ^ Math.imul(Math.round((point?.lng || 0) * 10000), 73856093);
+	const rotation = Math.floor(hash01(seed) * BIOME_IDS.length);
+	const strides = [1, 3, 7, 9];
+	const stride = strides[Math.floor(hash01(seed + 31) * strides.length)];
+	return BIOME_IDS[(rotation + (chunk % BIOME_IDS.length) * stride) % BIOME_IDS.length];
 }
 
 export function seasonFor(date, lat) {
@@ -145,8 +182,9 @@ export function seasonFor(date, lat) {
 	return SEASONS[lat < 0 ? (month + 6) % 12 : month];
 }
 
-export function selectBiome(point, date, setting = 'auto') {
+export function selectBiome(point, date, setting = 'auto', distance = 0, chunkKm = DEFAULT_BIOME_CHUNK_KM) {
 	const chosen = normalizeBiomeSetting(setting);
+	if (chosen === 'random') return biomeAtDistance(point, distance, chunkKm);
 	if (chosen !== 'auto') return chosen;
 	const lat = Number.isFinite(point?.lat) ? point.lat : 0;
 	const lng = Number.isFinite(point?.lng) ? point.lng : 0;
@@ -163,8 +201,8 @@ export function selectBiome(point, date, setting = 'auto') {
 	return season === 'autumn' ? 'autumn' : 'pine';
 }
 
-export function resolveBiome(point, date, setting = 'auto') {
-	const biome = BIOMES[selectBiome(point, date, setting)];
+export function resolveBiome(point, date, setting = 'auto', distance = 0, chunkKm = DEFAULT_BIOME_CHUNK_KM) {
+	const biome = BIOMES[selectBiome(point, date, setting, distance, chunkKm)];
 	const lat = Number.isFinite(point?.lat) ? point.lat : 0;
 	return { biome, season: biome.season || seasonFor(date, lat) };
 }

@@ -7,6 +7,7 @@ export function createMaterialEffects(THREE) {
 		uWindDirection: { value: new THREE.Vector2(0.8, 0.6) },
 		uTrainPosition: { value: new THREE.Vector3(0, -1e5, 0) },
 		uTrainGust: { value: 0 },
+		uSnowCoverage: { value: 0 },
 		uHeightFogDensity: { value: 0 },
 		uHeightFogFalloff: { value: 0.045 },
 		uFogBase: { value: 0 },
@@ -94,12 +95,13 @@ mvPosition.xz += uWindDirection * swayAmount * swayHeight * uSwayScale;
 mvPosition = modelViewMatrix * mvPosition;
 gl_Position = projectionMatrix * mvPosition;`;
 
-	function install(material, sway) {
+	function install(material, sway, snow) {
 		const previous = material.userData.effectsBase ?? material.onBeforeCompile;
 		const previousKey = material.userData.effectsKeyBase ?? material.customProgramCacheKey;
 		material.userData.effectsBase = previous;
 		material.userData.effectsKeyBase = previousKey;
 		material.userData.effectsSway = sway;
+		material.userData.effectsSnow = snow;
 		const swayUniform = { value: sway };
 		material.onBeforeCompile = (shader, renderer) => {
 			previous.call(material, shader, renderer);
@@ -110,6 +112,14 @@ gl_Position = projectionMatrix * mvPosition;`;
 			shader.fragmentShader = shader.fragmentShader
 				.replace('#include <fog_pars_fragment>', fogFragmentPars)
 				.replace('#include <fog_fragment>', fogFragment);
+			if (snow) {
+				shader.fragmentShader = shader.fragmentShader
+					.replace('#include <common>', '#include <common>\nuniform float uSnowCoverage;')
+					.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+vec3 snowNormal = inverseTransformDirection( normal, viewMatrix );
+float snowMask = smoothstep( 0.25, 0.85, snowNormal.y ) * uSnowCoverage;
+diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.82, 0.89, 0.94 ), snowMask );`);
+			}
 			if (sway > 0) {
 				shader.vertexShader = shader.vertexShader
 					.replace('#include <common>', `#include <common>
@@ -123,14 +133,14 @@ uniform float uSwayScale;`)
 			}
 		};
 		// three.js caches programs by onBeforeCompile.toString() unless a key is supplied.
-		material.customProgramCacheKey = () => `fx-fog-sway${sway > 0 ? 1 : 0}|${previousKey.call(material)}`;
+		material.customProgramCacheKey = () => `fx-fog-sway${sway > 0 ? 1 : 0}-snow${snow ? 1 : 0}|${previousKey.call(material)}`;
 		material.needsUpdate = true;
 	}
 
-	function patch(material, { sway = 0 } = {}) {
+	function patch(material, { sway = 0, snow = false } = {}) {
 		if (!material || material.isShaderMaterial || material.fog === false) return material;
-		if (material.userData.effectsSway === sway) return material;
-		install(material, sway);
+		if (material.userData.effectsSway === sway && material.userData.effectsSnow === snow) return material;
+		install(material, sway, snow);
 		return material;
 	}
 

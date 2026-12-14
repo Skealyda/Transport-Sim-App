@@ -5,6 +5,10 @@ import state from './state.js';
 import { calculateRotationAngle } from './utils.js';
 import { isCareerActive, getPassengersForCoach, getDotColor, getDotColorIndex, removeStationPlatforms, CAREER } from './careerMode.js';
 import { getOnboardPassengers, stopPassengerTraffic } from './passengerTraffic.js';
+import carIcon from '../../assets/images/car.png';
+import trainIcon from '../../assets/images/train.png';
+import airplaneIcon from '../../assets/images/airplane.png';
+import shipIcon from '../../assets/images/ship.png';
 
 function addMarker(lng, lat, iconPath) {
 	let iconStyle = new ol.style.Style({
@@ -253,8 +257,8 @@ function getVehicleZoomScale(currentZoom) {
 	// Use a bounded curve so close zooms stay readable without exploding after auto-zoom.
 	const minZoom = 5;
 	const maxZoom = 16;
-	const minScale = 0.02;
-	const maxScale = 0.048;
+	const minScale = 0.04;
+	const maxScale = 0.056;
 	const normalizedZoom = Math.max(0, Math.min(1, (currentZoom - minZoom) / (maxZoom - minZoom)));
 	const easedZoom = normalizedZoom * normalizedZoom * (3 - 2 * normalizedZoom);
 	return minScale + (maxScale - minScale) * easedZoom;
@@ -414,15 +418,15 @@ function applyTrainZIndex(styleOrStyles, coachIndex = 0) {
 
 function getTransportIcon(mode, rotationAngle = 0, coachType = 'locomotive', coachIndex = 0) {
 	let icons = {
-		car: 'assets/images/car.png',
-		train: 'assets/images/train.png',
-		flight: 'assets/images/airplane.png',
-		ship: 'assets/images/ship.png'
+		car: carIcon,
+		train: trainIcon,
+		flight: airplaneIcon,
+		ship: shipIcon
 	};
 
 	if (!icons[mode]) {
 		console.warn(`⚠️ No icon found for mode: ${mode}, using car.png as fallback`);
-		icons[mode] = 'assets/images/car.png';
+		icons[mode] = carIcon;
 	}
 
 	const currentZoom = state.map ? state.map.getView().getZoom() : 10;
@@ -541,7 +545,7 @@ function getTransportIcon(mode, rotationAngle = 0, coachType = 'locomotive', coa
 		return new ol.style.Style({
 			image: new ol.style.Icon({
 				src: icons[mode],
-				scale: mode === 'flight' ? 0.06 : 0.05,
+				scale: zoomScale * (mode === 'flight' || mode === 'ship' ? 4.25 : 1),
 				rotation: (rotationAngle - 90) * (Math.PI / 180),
 				rotateWithView: true
 			})

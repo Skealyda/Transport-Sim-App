@@ -138,7 +138,7 @@ function pickVoice() {
 
 function splitSentences(text) {
 	// Chrome stops long utterances after ~15 s; speaking sentence by sentence avoids that.
-	return String(text).replace(/\s+/g, ' ').match(/[^.!?]+[.!?]*/g)?.map(s => s.trim()).filter(Boolean) || [];
+	return String(text).replace(/\s+/g, ' ').trim().match(/.+?(?:[.!?](?=\s|$)|$)/g)?.map(s => s.trim()).filter(Boolean) || [];
 }
 
 function finishCurrent() {
@@ -165,7 +165,7 @@ function speakPart(item, i, myToken, triedVoices = new Set()) {
 	utterance.rate = item.priority >= PRIORITY.safety ? 0.92 : 0.98;
 	let advanced = false;
 	const next = () => {
-		if (advanced) return;
+		if (myToken !== token || advanced) return;
 		advanced = true;
 		clearTimeout(watchdog);
 		speakPart(item, i + 1, myToken);
@@ -252,20 +252,18 @@ function enqueue(text, { priority = PRIORITY.normal, interrupt = false, ttlMs = 
 	const item = { text: parts.join(' '), parts, priority, expires: Date.now() + ttlMs };
 
 	if (interrupt || (current && priority > current.priority)) {
-		queue = queue.filter(q => q.priority >= priority);
-		queue.unshift(item);
-		if (current) interruptCurrent();
-	} else {
-		const at = queue.findIndex(q => q.priority < priority);
-		if (at === -1) queue.push(item);
-		else queue.splice(at, 0, item);
-		while (queue.length > MAX_QUEUE) {
-			let drop = queue.length - 1;
-			for (let i = queue.length - 1; i >= 0; i--) {
-				if (queue[i].priority < queue[drop].priority) drop = i;
-			}
-			queue.splice(drop, 1);
+		queue = queue.filter(q => interrupt ? q.priority > priority : q.priority >= priority);
+	}
+	if (current && (priority > current.priority || (interrupt && priority === current.priority))) interruptCurrent();
+	const at = queue.findIndex(q => q.priority < priority);
+	if (at === -1) queue.push(item);
+	else queue.splice(at, 0, item);
+	while (queue.length > MAX_QUEUE) {
+		let drop = queue.length - 1;
+		for (let i = queue.length - 1; i >= 0; i--) {
+			if (queue[i].priority < queue[drop].priority) drop = i;
 		}
+		queue.splice(drop, 1);
 	}
 	pump();
 }
@@ -460,7 +458,7 @@ export function announceArrival(index, { dwellSec = 0, semiAuto = false, loopRet
 	const next = nextStopIndex(index);
 
 	if (!role) {
-		say(isFinal ? `You have arrived at your destination, ${name}.` : `Arrived at ${name}.`);
+		say(isFinal ? `You have arrived at your destination, ${name}.` : `Arrived at ${name}.`, { interrupt: true });
 		return;
 	}
 
@@ -473,7 +471,7 @@ export function announceArrival(index, { dwellSec = 0, semiAuto = false, loopRet
 			`The local time is ${clockIn()}${weather ? `, and it is ${weather}` : ''}.`,
 			covered > 0 ? `We covered ${spokenDistance(covered)} together today.` : '',
 			`On behalf of the entire crew, thank you for travelling with us. We hope to see you again soon.`
-		].filter(Boolean).join(' '), { ttlMs: 90000 });
+		].filter(Boolean).join(' '), { ttlMs: 90000, interrupt: true });
 		return;
 	}
 
@@ -487,7 +485,7 @@ export function announceArrival(index, { dwellSec = 0, semiAuto = false, loopRet
 			? `${continuing}. We will depart shortly.`
 			: `${continuing}, and we will depart in about ${Math.round(dwellSec)} seconds.`);
 	}
-	say(lines.join(' '));
+	say(lines.join(' '), { interrupt: true });
 }
 
 export function announceCruise(speedKmh, remainingKm) {

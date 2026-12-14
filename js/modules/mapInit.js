@@ -48,6 +48,9 @@ export function initMap() {
     });
     state.map = new ol.Map({
         target: 'map',
+        controls: ol.control.defaults({ attribution: false }).extend([
+            new ol.control.Attribution({ target: 'mapTileAttribution', collapsible: false })
+        ]),
         // 3x phone screens would otherwise render ~2.25x the pixels of a 2x canvas for little visible gain.
         ...(mobile ? { pixelRatio: Math.min(window.devicePixelRatio || 1, 2) } : {}),
         layers: [

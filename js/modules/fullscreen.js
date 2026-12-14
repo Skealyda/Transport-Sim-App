@@ -44,10 +44,10 @@ function enterFullscreenMode() {
 	};
 	
 	// Apply fullscreen styles
-	mapElement.classList.add('fullscreen-mode');
+	document.getElementById('mapFrame').classList.add('fullscreen-mode');
 	
 	// Show exit hint
-	showFullscreenExitHint();
+	showFullscreenExitHint(mapElement);
 	
 	// Update button text and icon
 	const fullscreenBtn = document.getElementById('fullscreenBtn');
@@ -82,7 +82,7 @@ function exitFullscreenMode() {
 	}
 	
 	// Remove fullscreen class
-	mapElement.classList.remove('fullscreen-mode');
+	document.getElementById('mapFrame').classList.remove('fullscreen-mode');
 	
 	// Restore original styles
 	Object.keys(state.originalMapStyles).forEach(property => {
@@ -119,7 +119,7 @@ function exitFullscreenMode() {
 }
 
 // Show persistent fullscreen exit button (clickable, stays visible)
-function showFullscreenExitHint() {
+function showFullscreenExitHint(mapElement) {
 	// Remove any existing button
 	const existingBtn = document.querySelector('.fullscreen-exit-btn');
 	if (existingBtn) existingBtn.remove();
@@ -129,7 +129,7 @@ function showFullscreenExitHint() {
 	btn.innerHTML = '✕';
 	btn.title = 'Exit Fullscreen';
 	btn.style.cssText = `
-		position: fixed;
+		position: absolute;
 		bottom: 16px;
 		right: 16px;
 		z-index: 99999;
@@ -160,7 +160,7 @@ function showFullscreenExitHint() {
 	};
 	btn.onclick = () => exitFullscreenMode();
 
-	document.body.appendChild(btn);
+	mapElement.appendChild(btn);
 }
 
 // Handle escape key press

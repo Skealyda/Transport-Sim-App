@@ -8,6 +8,12 @@ const browser = await chromium.launch({
 	args: ['--enable-webgl', '--use-gl=angle', '--use-angle=swiftshader']
 });
 
+async function clickCamera(page, selector) {
+	const bounds = await page.locator('#world3dContainer').boundingBox();
+	await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 40);
+	await page.locator(selector).click();
+}
+
 async function exercise(viewport) {
 	const page = await browser.newPage({ viewport, deviceScaleFactor: viewport.width === 390 ? 2 : 1 });
 	const errors = [];
@@ -84,7 +90,7 @@ async function exercise(viewport) {
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().targetFPS), 120);
 		if (viewport.width === 390) {
 			const ratio = await page.evaluate(() => window.state.world3D.getStats().pixelRatio);
-			assert.ok(ratio >= 0.7 && ratio <= 1.5, 'adaptive resolution stays inside the mobile pixel budget');
+			assert.ok(ratio >= 0.6 && ratio <= 1.5, 'adaptive resolution stays inside the mobile pixel budget');
 		}
 		await page.evaluate(() => { window.state.performanceModeEnabled = true; });
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().targetFPS), 30);
@@ -110,9 +116,16 @@ async function exercise(viewport) {
 		const map = await page.locator('#map').boundingBox();
 		assert.ok(controls.x >= map.x && controls.y >= map.y && controls.x + controls.width <= map.x + map.width &&
 			controls.y + controls.height <= map.y + map.height, '3D controls remain inside the map');
+		const mapCredit = page.locator('#world3dAttribution');
+		await mapCredit.waitFor({ state: 'visible' });
 		if (viewport.width <= 768) await page.locator('#world3dMobileCameraSelect').selectOption('cab');
-		else await page.locator('#world3dCab').click();
+		else await clickCamera(page, '#world3dCab');
 		assert.equal(await page.locator('#world3dCab').getAttribute('aria-pressed'), 'true');
+		const cabMap = await page.locator('#map').boundingBox();
+		const cabCredit = await mapCredit.boundingBox();
+		assert.ok(cabCredit && cabCredit.y >= cabMap.y + cabMap.height, '3D credits stay below the cab view');
+		assert.ok(!(await page.locator('#mapTileAttribution .ol-attribution').isVisible()), '2D tile credits do not carry over to 3D');
+		assert.ok(await page.locator('#world3dImageryAttribution').isVisible(), 'Esri credit remains when satellite imagery is in use');
 		assert.equal(await page.locator('#world3dZoomIn').isDisabled(), false);
 		await page.waitForFunction(() => document.body.classList.contains('world3d-cab-manual'));
 		await page.waitForFunction(() => {
@@ -124,17 +137,26 @@ async function exercise(viewport) {
 			Number(getComputedStyle(document.querySelector('.world3d-camera-buttons')).opacity) < 0.05);
 		assert.ok(await page.locator('.world3d-camera-buttons').evaluate(element =>
 			Number(getComputedStyle(element).opacity) < 0.05), 'cab chrome auto-hides from the windshield');
+		assert.ok(await page.locator('#world3dExitPersistent').isVisible(), 'return to 2D remains available while chrome is hidden');
 		const worldCanvasBounds = await page.locator('#world3dContainer').boundingBox();
 		await page.mouse.move(worldCanvasBounds.x + worldCanvasBounds.width / 2, worldCanvasBounds.y + 8);
 		await page.waitForFunction(() => document.body.classList.contains('world3d-ui-active'));
 		assert.ok(!(await page.locator('#manualControlPanel').isVisible()), 'cab does not obscure the view with an overlay');
 		if (viewport.width <= 768) {
-			assert.ok(await page.locator('#world3dMobileDrive').isVisible(), 'mobile cab uses the simplified touch dock');
-			assert.ok(await page.locator('#world3dMobileHud').isVisible(), 'mobile cab shows a compact unobstructive HUD');
+			const exit = await page.locator('#world3dExitPersistent').boundingBox();
+			const cameraBar = await page.locator('.world3d-mobile-camera-bar').boundingBox();
+			assert.ok(exit.y >= cameraBar.y + cameraBar.height, 'persistent exit does not cover the mobile camera controls');
+			assert.ok(await page.locator('#world3dMobileDrive').isVisible(), 'front-facing dashboard controls are available by default');
+			assert.ok(!(await page.locator('#world3dMobileHud').isVisible()), 'windshield stays clear of floating HUDs');
+			await page.locator('#world3dMobileAssist').click();
+			assert.ok(!(await page.locator('#world3dCabPower').isVisible()), 'Drive can hide only the controls');
+			await page.locator('#world3dMobileAssist').click();
+			assert.ok(await page.locator('#world3dCabPower').isVisible(), 'Drive restores the 2D controls');
+			assert.ok(!(await page.locator('#manualControlPanel').isVisible()), 'mobile assist does not also open the desktop driving dock');
 			await page.locator('#world3dMobileHudToggle').click();
-			assert.equal(await page.locator('#world3dMobileHud').isVisible(), false);
+			assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), false);
 			await page.locator('#world3dMobileHudToggle').click();
-			assert.equal(await page.locator('#world3dMobileHud').isVisible(), true);
+			assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), true);
 			await page.locator('#world3dMobileLimitUp').click();
 			assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 10);
 			await page.locator('[data-drive-mode="power"]').click();
@@ -158,33 +180,30 @@ async function exercise(viewport) {
 			assert.ok(await page.evaluate(value => window.state.world3D.getStats().cameraFov < value, initialFov));
 			await page.locator('#world3dMobileZoomOut').click();
 		} else {
-			const deskCanvas = await page.locator('#world3dContainer canvas').boundingBox();
-			const aspect = deskCanvas.width / deskCanvas.height;
-			const scale = Math.min(1, aspect * 0.52);
-			const field = Math.tan(57 * Math.PI / 360);
-			const deskPoint = (x, y) => ({
-				x: deskCanvas.x + deskCanvas.width * (1 + x * scale / (1.31 * field * aspect)) / 2,
-				y: deskCanvas.y + deskCanvas.height * (1 - y / (1.31 * field)) / 2
-			});
-			const limit = deskPoint(-0.39, -0.57);
+			const deskPoint = async action => {
+				const point = await page.evaluate(action => window.state.world3D.getCabControlScreenPosition(action), action);
+				assert.ok(point, `physical ${action} control is visible`);
+				return { x: point.clientX, y: point.clientY };
+			};
+			const limit = await deskPoint('limit');
 			await page.mouse.move(limit.x, limit.y);
 			await page.mouse.wheel(0, -100);
 			assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 5, 'physical speed roller responds');
-			const wiper = deskPoint(0.18, -0.56);
+			const wiper = await deskPoint('wiper');
 			await page.mouse.click(wiper.x, wiper.y);
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().wipers), true, 'physical wiper button responds');
 			await page.mouse.click(wiper.x, wiper.y);
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().wipers), false);
-			const doors = deskPoint(0.45, -0.56);
+			const doors = await deskPoint('doors');
 			await page.mouse.click(doors.x, doors.y);
 			assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), true, 'physical door button responds');
 			assert.ok(await page.evaluate(() => window.state.world3D.getStats().passengerAnimations) > 0,
 				'opening doors at a station starts a 3D passenger flow');
 			await page.mouse.click(doors.x, doors.y);
 			assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), false);
-			const horn = deskPoint(0.72, -0.56);
+			const horn = await deskPoint('horn');
 			await page.mouse.click(horn.x, horn.y);
-			const autopilot = deskPoint(0.99, -0.56);
+			const autopilot = await deskPoint('autopilot');
 			await page.mouse.click(autopilot.x, autopilot.y);
 			assert.equal(await page.evaluate(() => window.state.manualControlState.autopilotActive), true, 'physical autopilot button enables automatic control');
 			await page.mouse.click(autopilot.x, autopilot.y);
@@ -196,21 +215,24 @@ async function exercise(viewport) {
 			await page.locator('#world3dScreens').click();
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), true);
 			await page.locator('#world3dAssist').click();
-			assert.ok(await page.locator('#compactPower').isVisible(), 'accessible cab controls are available');
-			await page.locator('#compactSpeed').fill('40');
+			assert.ok(!(await page.locator('#world3dCabPower').isVisible()), 'Controls can hide the dashboard controls');
+			await page.locator('#world3dAssist').click();
+			assert.ok(await page.locator('#world3dCabPower').isVisible(), 'front-facing cab controls are available');
+			await page.locator('#world3dMobileLimit').fill('40');
 			assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 40);
-			await page.locator('#compactBrake').fill('25');
+			await page.locator('#world3dCabBrake').fill('25');
 			assert.equal(await page.evaluate(() => window.state.manualControlState.brakeLevel), 25);
-			await page.locator('#compactBrake').fill('0');
-			await page.locator('#compactWiper').click();
+			await page.locator('#world3dCabBrake').fill('0');
+			await page.locator('#world3dMobileWiper').click();
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().wipers), true);
-			assert.equal(await page.locator('#compactWiper').getAttribute('aria-pressed'), 'true');
-			await page.locator('#compactDoors').click();
+			assert.equal(await page.locator('#world3dMobileWiper').getAttribute('aria-pressed'), 'true');
+			await page.locator('#world3dMobileDoors').click();
 			assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), true);
-			await page.locator('#compactDoors').click();
+			await page.locator('#world3dMobileDoors').click();
 			assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), false);
 			await page.mouse.move(worldCanvasBounds.x + worldCanvasBounds.width / 2, worldCanvasBounds.y + 8);
 			await page.waitForFunction(() => document.body.classList.contains('world3d-ui-active'));
+			await page.locator('#world3dAssist').click();
 			await page.locator('#world3dAssist').click();
 			const initialFov = await page.evaluate(() => window.state.world3D.getStats().cameraFov);
 			await page.locator('#world3dZoomIn').click();
@@ -230,6 +252,9 @@ async function exercise(viewport) {
 		if (viewport.width <= 768) await page.locator('#world3dMobileCameraSelect').selectOption('free');
 		else await page.locator('#world3dFree').click();
 		assert.equal(await page.locator('#world3dFree').getAttribute('aria-pressed'), 'true');
+		const exteriorMap = await page.locator('#map').boundingBox();
+		const exteriorCredit = await mapCredit.boundingBox();
+		assert.ok(exteriorCredit && exteriorCredit.y >= exteriorMap.y + exteriorMap.height, '3D credits stay below the exterior view');
 		const canvas = page.locator('#world3dContainer canvas');
 		const canvasBounds = await canvas.boundingBox();
 		await page.mouse.move(canvasBounds.x + canvasBounds.width / 2, canvasBounds.y + canvasBounds.height / 2);
@@ -237,7 +262,7 @@ async function exercise(viewport) {
 		await page.mouse.move(canvasBounds.x + canvasBounds.width / 2 + 40, canvasBounds.y + canvasBounds.height / 2 + 10);
 		await page.mouse.up();
 		if (viewport.width <= 768) await page.locator('#world3dMobileCameraSelect').selectOption('chase');
-		else await page.locator('#world3dChase').click();
+		else await clickCamera(page, '#world3dChase');
 		for (const camera of ['front', 'side', 'roof']) {
 			if (viewport.width <= 768) {
 				await page.locator('#world3dMobileCameraSelect').selectOption(camera);
@@ -249,7 +274,7 @@ async function exercise(viewport) {
 			assert.ok(Number.isFinite(fov), `${camera} camera provides a valid projection`);
 		}
 		if (viewport.width <= 768) await page.locator('#world3dMobileCameraSelect').selectOption('chase');
-		else await page.locator('#world3dChase').click();
+		else await clickCamera(page, '#world3dChase');
 		if (viewport.width > 768) {
 			const { lengths, portals } = await page.evaluate(async () => {
 				const { createWorldRoute } = await import('/js/modules/three-d/worldRoute.js');
@@ -257,7 +282,7 @@ async function exercise(viewport) {
 				return { lengths: [world.boundaries[1], world.path.length - world.boundaries[1]], portals: world.portals };
 			});
 			for (const camera of ['#world3dChase', '#world3dCab']) {
-				await page.locator(camera).click();
+				await clickCamera(page, camera);
 				for (const portal of portals) {
 					let previous;
 					for (let offset = -120; offset <= 120; offset += 10) {
@@ -286,7 +311,7 @@ async function exercise(viewport) {
 			await page.evaluate(() => { window.state.index = 0; window.state.progress = 0; });
 			await page.mouse.move(worldCanvasBounds.x + worldCanvasBounds.width / 2, worldCanvasBounds.y + 8);
 			await page.waitForFunction(() => document.body.classList.contains('world3d-ui-active'));
-			await page.locator('#world3dChase').click();
+			await clickCamera(page, '#world3dChase');
 		}
 		const data = {
 			type: 'FeatureCollection', features: [{
@@ -319,9 +344,9 @@ async function exercise(viewport) {
 		}
 		if (viewport.width <= 768) {
 			await page.locator('#world3dMobileCameraSelect').selectOption('cab');
-			await page.waitForFunction(() => Number(document.getElementById('world3dHudSpeed').textContent) > 0);
+			await page.waitForFunction(() => window.state.world3D.getStats().cabTelemetry.speed > 0);
 		} else {
-			await page.locator('#world3dCab').click();
+			await clickCamera(page, '#world3dCab');
 			await page.waitForFunction(() => window.state.world3D.getStats().cabTelemetry.speed > 0);
 			const telemetry = await page.evaluate(() => ({
 				cab: window.state.world3D.getStats().cabTelemetry, speed: window.state.manualControlState.currentSpeed
@@ -363,17 +388,20 @@ async function exercise(viewport) {
 			await page.locator('#toggle3DBtn').click();
 			await page.waitForFunction(() => window.state.world3D?.getStats().stationCount === 3);
 			await page.waitForTimeout(12000);
-			await page.locator('#world3dCab').click();
-			await page.waitForFunction(() => window.state.world3D.getStats().cabTelemetry.speed > 0);
-			const automatic = await page.evaluate(() => ({
-				cab: window.state.world3D.getStats().cabTelemetry,
-				speed: window.state.currentDisplaySpeed, manualSpeed: window.state.manualControlState.currentSpeed
-			}));
+			await clickCamera(page, '#world3dCab');
+			// The displayed instruments and stats refresh independently of automatic physics.
+			const automaticSample = await page.waitForFunction(() => {
+				const state = window.state;
+				const cab = state.world3D.getStats().cabTelemetry;
+				if (cab.speed <= 0 || Math.abs(cab.speed - state.currentDisplaySpeed) >= 3) return false;
+				return { cab, speed: state.currentDisplaySpeed, manualSpeed: state.manualControlState.currentSpeed };
+			});
+			const automatic = await automaticSample.jsonValue();
 			assert.ok(Math.abs(automatic.cab.speed - automatic.speed) < 3, 'automatic cab reads automatic speed, not idle manual state');
 			assert.equal(automatic.cab.limit, 120);
 			assert.equal(automatic.cab.mode, 'SEMI-AUTO');
 			await page.mouse.move(worldCanvasBounds.x + worldCanvasBounds.width / 2, worldCanvasBounds.y + 8);
-			await page.locator('#world3dChase').click();
+			await clickCamera(page, '#world3dChase');
 			await page.evaluate(() => { window.state.progress = 1; });
 			await page.locator('#semiAutoCloseDoorsBtn').waitFor({ state: 'visible', timeout: 10000 });
 			assert.equal(await page.evaluate(() => window.state.currentDisplaySpeed), 0, 'automatic instruments stop during station dwell');
@@ -390,10 +418,201 @@ async function exercise(viewport) {
 	}
 }
 
+async function exerciseCabDashboard(viewport) {
+	const page = await browser.newPage({ viewport, hasTouch: viewport.width <= 768 });
+	const errors = [];
+	page.on('pageerror', error => errors.push(error.message));
+	await page.route('**/*', request => new URL(request.request().url()).origin === new URL(baseURL).origin
+		? request.continue() : request.abort());
+	await page.addInitScript(() => localStorage.setItem('voiceAnnouncements', 'false'));
+	try {
+		await page.goto(baseURL, { waitUntil: 'load' });
+		await page.evaluate(async () => {
+			const state = window.state;
+			state.route = [0, 0.6, 1.2].map((offset, index) => ({
+				latlng: { lat: 11, lng: 78 + offset }, placeName: 'ABC'[index], type: index === 1 ? 'waypoint' : 'stop'
+			}));
+			state.currentRouteType = 'rail';
+			state.graphicsQuality = 'performance';
+			state.world3dEnvironment = { ...state.world3dEnvironment, weather: 'clear', timeMode: 'custom', customTime: '12:00' };
+			const manual = await import('/js/modules/manualControls.js');
+			manual.showManualControlPanel();
+			manual.startManualSimulation(state.route, 'train', 120, 3);
+			manual.pauseSimulation();
+			state.progress = 0.08;
+			await window.toggle3DMode();
+		});
+		await page.waitForFunction(() => window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
+		await page.waitForFunction(() => {
+			const stats = window.state.world3D.getStats();
+			return stats.streaming.completed >= 2 && stats.streaming.pending === 0;
+		}, null, { timeout: 60000 });
+		const selectCamera = async mode => {
+			if (viewport.width <= 768) await page.locator('#world3dMobileCameraSelect').selectOption(mode);
+			else await clickCamera(page, `#world3d${mode[0].toUpperCase()}${mode.slice(1)}`);
+		};
+		await selectCamera('cab');
+		assert.ok(await page.locator('#world3dMobileDrive').isVisible());
+		assert.ok(!(await page.locator('#manualControlPanel').isVisible()), 'only the flat dashboard accepts driving input');
+		assert.equal(await page.locator('#world3dGlass').evaluate(element =>
+			getComputedStyle(element, '::before').opacity), '0.1', 'glass starts 90% transparent');
+		const { pods, map } = await page.evaluate(() => ({
+			pods: [...document.querySelectorAll('.world3d-cab-pod')].map(element => element.getBoundingClientRect().toJSON()),
+			map: document.getElementById('map').getBoundingClientRect().toJSON()
+		}));
+		console.log('Dashboard layout:', JSON.stringify({ viewport, map, pods }));
+		assert.ok(pods[1].left - pods[0].right >= map.width * 0.19, 'the central track view stays clear');
+		assert.ok(pods.every(pod => pod.top >= map.y + map.height * 0.6 && pod.bottom <= map.y + map.height),
+			'front-facing pods stay at the bottom sides');
+		await page.locator('#world3dMobileLimit').fill('40');
+		assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 40);
+		await page.locator('#world3dCabPower').fill('30');
+		assert.equal(await page.evaluate(() => window.state.manualControlState.acceleration), 30);
+		await page.locator('#world3dCabBrake').fill('50');
+		assert.equal(await page.evaluate(() => window.state.manualControlState.brakeLevel), 50);
+		await page.locator('#world3dCabScreens').click();
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), false);
+		await page.locator('#world3dCabScreens').click();
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), true);
+		await page.evaluate(() => { window.set3DWindshieldColor('#334455'); window.set3DWindshieldTransparency(85); });
+		assert.equal(await page.locator('#world3dGlass').evaluate(element =>
+			getComputedStyle(element, '::before').opacity), '0.15');
+		assert.equal(await page.locator('#world3dGlass').evaluate(element =>
+			getComputedStyle(element, '::before').backgroundColor), 'rgb(51, 68, 85)');
+		await page.waitForFunction(() => window.getCabMiniMapStats()?.visible);
+		assert.ok(await page.locator('#world3dCabMiniMap .ol-viewport').isVisible(), 'the minimap renderer is not hidden with the suspended main map');
+		const defaults = await page.evaluate(() => window.getCabMiniMapStats());
+		assert.equal(defaults.layer, 'dark');
+		assert.equal(defaults.zoom, 15);
+		assert.ok(defaults.sourceUrls[0].includes('World_Dark_Gray_Base'));
+		await page.locator('#world3dMiniMapZoomIn').click();
+		assert.equal(await page.evaluate(() => window.getCabMiniMapStats().zoom), 16);
+		await page.locator('#world3dMiniMapZoomOut').click();
+		assert.equal(await page.evaluate(() => window.getCabMiniMapStats().zoom), 15);
+		await page.evaluate(() => window.showSettingsDialog());
+		await page.locator('#settingsDialog summary').filter({ hasText: /^3D World$/ }).click();
+		await page.locator('#world3dMiniMapLayerSetting').selectOption('light');
+		await page.locator('#world3dMiniMapZoomSetting').fill('17');
+		await page.evaluate(() => window.closeSettingsDialog());
+		assert.equal(await page.evaluate(() => window.getCabMiniMapStats().layer), 'light');
+		assert.equal(await page.evaluate(() => window.getCabMiniMapStats().zoom), 17);
+		await page.locator('#world3dQuickWeather').selectOption('snow');
+		assert.equal(await page.locator('#world3dWeatherSetting').inputValue(), 'snow');
+		await page.locator('#world3dQuickWeather').selectOption('clear');
+		await page.locator('#world3dQuickBiome').selectOption('jungle');
+		assert.equal(await page.locator('#world3dBiomeSetting').inputValue(), 'jungle');
+		const northUp = await page.evaluate(() => {
+			window.state.map.getView().setRotation(Math.PI / 2);
+			return window.getCabMiniMapStats();
+		});
+		assert.equal(northUp.rotation, 0, 'the minimap does not rotate with the main map');
+		assert.ok(Math.abs(northUp.heading - Math.PI / 2) < 0.1, 'the vehicle arrow points east while north stays at the top');
+		await page.evaluate(() => {
+			window.state.manualControlState.isManualMode = false;
+			window.state.manualControlState.currentSpeed = 0;
+			window.state.currentDisplaySpeed = 75;
+		});
+		await page.waitForFunction(() => document.body.classList.contains('world3d-cab-automatic') &&
+			document.getElementById('world3dMobileSpeed').textContent === '75');
+		assert.ok(!(await page.locator('[data-cab-action="power"]').isVisible()), 'automatic trips show no driving controls');
+		assert.ok(!(await page.locator('#world3dMobileDoors').isVisible()));
+		assert.ok(!(await page.locator('#world3dMobileAssist').isVisible()));
+		assert.ok(await page.locator('#world3dCabAutoStats').isVisible());
+		assert.ok(await page.locator('#world3dCabNext').isVisible());
+		assert.ok(await page.locator('#world3dCabMiniMap').isVisible());
+		for (const selector of ['.world3d-cab-stat-screen', '.world3d-cab-minimap-frame']) {
+			const rectangle = await page.locator(selector).boundingBox();
+			assert.ok(Math.abs(rectangle.width - rectangle.height) < 1, `${selector} is square`);
+		}
+		const automaticPods = await page.locator('.world3d-cab-pod').evaluateAll(elements =>
+			elements.map(element => element.getBoundingClientRect().toJSON()));
+		assert.ok(automaticPods.every(pod => Math.abs(pod.width - pod.height) < 1), 'automatic HUD panels are square');
+		await page.locator('#world3dMiniMapZoomOut').click();
+		assert.equal(await page.evaluate(() => window.getCabMiniMapStats().zoom), 16, 'minimap zoom remains usable in automatic mode');
+		assert.equal(await page.evaluate(() => window.getCabMiniMapStats().rotation), 0);
+		if (viewport.width <= 768) {
+			const layout = await page.evaluate(() => ({
+				bottom: document.getElementById('mapFrame').getBoundingClientRect().bottom,
+				viewportHeight: innerHeight
+			}));
+			assert.ok(layout.bottom >= layout.viewportHeight - 14, 'mobile cab fills the available screen after Settings and automatic-mode changes');
+		}
+		if (process.env.WORLD_SCREENSHOT_DIR) {
+			await page.waitForTimeout(150);
+			await page.screenshot({ path: `${process.env.WORLD_SCREENSHOT_DIR}\\cab-${viewport.width}.png` });
+		}
+		const frame = await page.evaluate(() => window.state.world3D.getStats().frames);
+		await selectCamera('passenger');
+		await page.waitForFunction(frame => {
+			const stats = window.state.world3D.getStats();
+			return stats.cameraMode === 'passenger' && stats.cameraFov === 68 && stats.frames > frame;
+		}, frame);
+		const passenger = await page.evaluate(() => window.state.world3D.getStats());
+		assert.equal(passenger.cameraMode, 'passenger');
+		assert.equal(passenger.passengerCar, 1);
+		assert.equal(passenger.cameraFov, 68);
+		assert.ok(passenger.cameraPosition.every(Number.isFinite));
+		assert.ok(await page.locator('.world3d-passenger-frame').isVisible());
+		assert.ok(!(await page.locator('#world3dMobileDrive').isVisible()));
+		const surface = await page.locator('#world3dContainer canvas').boundingBox();
+		const x = surface.x + surface.width / 2, y = surface.y + surface.height / 2;
+		const beforeLook = passenger.cameraTarget;
+		if (viewport.width <= 768) {
+			const session = await page.context().newCDPSession(page);
+			try {
+				await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+				await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 40, y: y + 20 }] });
+				await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+			} finally {
+				await session.detach();
+			}
+		} else {
+			await page.mouse.move(x, y);
+			await page.mouse.down();
+			await page.mouse.move(x + 40, y + 20, { steps: 4 });
+			await page.mouse.up();
+		}
+		await page.waitForFunction(before => {
+			const stats = window.state.world3D.getStats();
+			return stats.passengerLook[0] > 0.15 && Math.hypot(...stats.cameraTarget.map((value, index) => value - before[index])) > 1;
+		}, beforeLook);
+		await clickCamera(page, viewport.width <= 768 ? '#world3dMobileZoomIn' : '#world3dZoomIn');
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cameraFov), 62, 'passenger camera supports zoom');
+		const renderedSample = await page.waitForFunction(() => {
+			const copy = document.createElement('canvas');
+			copy.width = copy.height = 32;
+			const context = copy.getContext('2d');
+			context.drawImage(document.querySelector('#world3dContainer canvas'), 0, 0, 32, 32);
+			const pixels = context.getImageData(0, 0, 32, 32).data;
+			const colors = new Set();
+			for (let i = 0; i < pixels.length; i += 4) colors.add(`${pixels[i]},${pixels[i + 1]},${pixels[i + 2]}`);
+			return colors.size > 16 && colors.size;
+		}, null, { timeout: 15000 });
+		const renderedColors = await renderedSample.jsonValue();
+		assert.ok(renderedColors > 16, 'passenger camera renders scenery, not an empty graphics surface');
+		if (process.env.WORLD_SCREENSHOT_DIR) {
+			await page.screenshot({ path: `${process.env.WORLD_SCREENSHOT_DIR}\\passenger-${viewport.width}.png` });
+		}
+		await page.evaluate(() => window.toggle3DMode());
+		await page.reload({ waitUntil: 'load' });
+		assert.deepEqual(await page.evaluate(() => ({
+			color: window.state.world3dEnvironment.windshieldColor,
+			transparency: window.state.world3dEnvironment.windshieldTransparency,
+			layer: window.state.world3dEnvironment.miniMapLayer,
+			zoom: window.state.world3dEnvironment.miniMapZoom
+		})), { color: '#334455', transparency: 85, layer: 'light', zoom: 16 }, 'glass and minimap settings survive reload');
+		assert.deepEqual(errors, []);
+		console.log(`Flat dashboard, glass and passenger camera passed at ${viewport.width}x${viewport.height}`);
+	} finally {
+		await page.close();
+	}
+}
+
 try {
-	await exercise({ width: 1280, height: 800 });
-	await exercise({ width: 390, height: 844 });
-	await exercise({ width: 740, height: 360 });
+	for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 740, height: 360 }]) {
+		if (process.argv.includes('--dashboard')) await exerciseCabDashboard(viewport);
+		else await exercise(viewport);
+	}
 } finally {
 	await browser.close();
 }

@@ -56,6 +56,8 @@ const GradeShader = {
 		uContrast: { value: 0.22 },
 		uWarmth: { value: 1 },
 		uVignette: { value: 0.18 },
+		uMotionBlur: { value: 0 },
+		uCab: { value: 0 },
 		uAspect: { value: 1 }
 	},
 	vertexShader: FULLSCREEN_VERTEX,
@@ -66,9 +68,20 @@ const GradeShader = {
 		uniform float uWarmth;
 		uniform float uVignette;
 		uniform float uAspect;
+		uniform float uMotionBlur;
+		uniform float uCab;
 		varying vec2 vUv;
 		void main() {
 			vec4 source = texture2D( tDiffuse, vUv );
+			float windshield = mix( 1.0, smoothstep( 0.48, 0.62, vUv.y ), uCab );
+			vec2 blurStep = ( vUv - vec2( 0.5, 0.57 ) ) * uMotionBlur * 0.018 * windshield;
+			if ( uMotionBlur > 0.001 && windshield > 0.001 ) {
+				source = ( source * 2.0
+					+ texture2D( tDiffuse, clamp( vUv - blurStep, 0.0, 1.0 ) )
+					+ texture2D( tDiffuse, clamp( vUv - blurStep * 2.0, 0.0, 1.0 ) )
+					+ texture2D( tDiffuse, clamp( vUv + blurStep, 0.0, 1.0 ) )
+					+ texture2D( tDiffuse, clamp( vUv + blurStep * 2.0, 0.0, 1.0 ) ) ) / 6.0;
+			}
 			vec3 color = clamp( source.rgb, 0.0, 1.0 );
 			float luminance = dot( color, vec3( 0.299, 0.587, 0.114 ) );
 			color = mix( vec3( luminance ), color, uSaturation );
@@ -116,14 +129,15 @@ export function createPostProcessing(THREE, renderer, scene, camera, { width, he
 	setSize(width, height);
 
 	// sun: {x, y} in 0..1 screen UV, or null when behind the camera.
-	function update({ daylight = 1, sunset = 0, lowSun = 0, sun = null, overcast = false, tunnelBlend = 0, cab = false }) {
+	function update({ daylight = 1, sunset = 0, lowSun = 0, sun = null, overcast = false, tunnelBlend = 0, cab = false, motionBlur = 0, highSpeed = false }) {
 		const night = 1 - daylight;
 		bloom.strength = THREE.MathUtils.lerp(0.12 + night * 0.08 + sunset * 0.06, 0.06, tunnelBlend) * (cab ? 0.5 : 1);
 		bloom.radius = 0.25 + sunset * 0.1;
 		bloom.threshold = 1.15;
+		bloom.enabled = !highSpeed;
 		const onScreen = !!sun && sun.x > -0.35 && sun.x < 1.35 && sun.y > -0.35 && sun.y < 1.35;
 		const strength = overcast ? 0 : (1 - tunnelBlend) * lowSun * daylight * (onScreen ? 1 : 0);
-		sunRays.enabled = strength > 0.02;
+		sunRays.enabled = strength > 0.02 && !highSpeed;
 		if (sunRays.enabled) {
 			sunRays.uniforms.uSun.value.set(sun.x, sun.y);
 			sunRays.uniforms.uStrength.value = strength * 1.6;
@@ -132,6 +146,8 @@ export function createPostProcessing(THREE, renderer, scene, camera, { width, he
 		grade.uniforms.uSaturation.value = overcast ? 1.02 : 1.07;
 		grade.uniforms.uContrast.value = THREE.MathUtils.lerp(0.22, 0.1, tunnelBlend);
 		grade.uniforms.uVignette.value = cab ? 0.06 : 0.14;
+		grade.uniforms.uMotionBlur.value = motionBlur;
+		grade.uniforms.uCab.value = cab ? 1 : 0;
 	}
 
 	function render(delta) {

@@ -35,20 +35,20 @@ export function illustrativeSpeedLimit(path, along) {
 	return SPEED_STEPS.reduce((limit, step) => kmh >= step ? step : limit, SPEED_STEPS[0]);
 }
 
-function themedCell(path, cell, sparse, theme, mix, output) {
-	const { trees, buildings, fields, rocks, crossings, signs } = output;
+function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
+	const { trees, buildings, fields, rocks, crossings, signs, roads } = output;
 	const biome = theme.biome;
 	const cellStart = cell * CELL_METRES;
 	const inside = along => along >= 0 && along <= path.length;
 	const forestDensity = Math.min(1, (0.38 + random(cell, 90) * 0.62) * biome.treeDensity);
-	const treeCount = Math.round((sparse ? 16 : 32) * Math.min(1.25, biome.treeDensity));
+	const treeCount = Math.round((sparse ? 16 : 32) * Math.min(4, biome.treeDensity) * density);
 	for (let slot = 0; slot < treeCount; slot++) {
 		if (random(cell, slot * 4 + 5) > forestDensity) continue;
 		const along = cellStart + 8 + random(cell, slot * 4) * 64;
 		if (!inside(along)) continue;
 		const species = pickSpecies(mix, random(cell, slot * 4 + 3));
 		const kind = TREE_SPECIES[species];
-		const offset = 14 + random(cell, slot * 4 + 1) * 165;
+		const offset = 14 + random(cell, slot * 4 + 1) * (biome.id === 'jungle' ? 100 : 165);
 		trees.push({
 			...placed(path, along, slot % 2 ? 1 : -1, offset), along, offset, species,
 			height: between(kind.height, random(cell, slot * 4 + 2)), width: between(kind.width, random(cell, slot * 4 + 6)),
@@ -97,7 +97,25 @@ function themedCell(path, cell, sparse, theme, mix, output) {
 	const along = cellStart + 40;
 	if (inside(along)) {
 		const side = cell % 4 === 0 ? 1 : -1;
-		if (random(cell, 160) < biome.farms) {
+		if (biome.id === 'city') {
+			for (const citySide of [-1, 1]) {
+				roads?.push({ ...placed(path, along, citySide, 32), along, width: 12, length: CELL_METRES + 0.15 });
+				for (let row = 0; row < (sparse ? 2 : 4); row++) {
+					for (let column = 0; column < (density < 0.75 ? 1 : 2); column++) {
+						const slot = 900 + row * 20 + column + (citySide > 0 ? 100 : 0);
+						const at = cellStart + 20 + column * 40;
+						if (!inside(at)) continue;
+						const tower = row >= 1 && random(cell, slot) > 0.35;
+						buildings.push({
+							...placed(path, at, citySide, 64 + row * 48), along: at, side: citySide,
+							kit: tower ? 'skyscraper' : 'block', height: tower ? 45 + random(cell, slot + 3) * 100 : 12 + random(cell, slot + 3) * 22,
+							width: 20 + random(cell, slot + 5) * 10, depth: 22 + random(cell, slot + 7) * 10
+						});
+					}
+				}
+				if (cell % 3 === 0) roads?.push({ ...placed(path, along, citySide, 138), along, width: 10, length: 200, turn: Math.PI / 2 });
+			}
+		} else if (random(cell, 160) < biome.farms) {
 			const offset = 95 + random(cell, 161) * 45;
 			const yard = [
 				{ kit: 'house', shift: 0, out: 0, height: 6.5, width: 9, depth: 7.5 },
@@ -108,7 +126,7 @@ function themedCell(path, cell, sparse, theme, mix, output) {
 				const at = Math.max(0, Math.min(path.length, along + part.shift - 16));
 				buildings.push({ ...placed(path, at, side, offset + part.out), along: at, side, kit: part.kit, height: part.height, width: part.width, depth: part.depth, variant: 0, farmyard: cell });
 			}
-		} else {
+		} else if (biome.id !== 'jungle') {
 			const kit = random(cell, 163) < 0.6 ? 'house' : 'block';
 			buildings.push({
 				...placed(path, along, side, 110), along, side, kit, variant: Math.abs(cell % 3),
@@ -132,6 +150,7 @@ function themedCell(path, cell, sparse, theme, mix, output) {
 			}
 		}
 		for (const fieldSide of [-1, 1]) {
+			if (biome.id === 'city' || biome.id === 'jungle') continue;
 			const boundary = biome.boundary === 'mixed' ? (random(cell, fieldSide + 97) < 0.5 ? 'stone' : 'fence') : biome.boundary;
 			fields.push({
 				...placed(path, along, fieldSide, 260 + random(cell, fieldSide + 95) * 40), along, variant: Math.abs((cell + fieldSide) % 2),
@@ -162,18 +181,18 @@ function themedCell(path, cell, sparse, theme, mix, output) {
 }
 
 // Decorative scenery, not a land-cover or building dataset. `theme` comes from biomes.resolveBiome().
-export function generateCorridorSceneryRange(path, start, end, sparse, theme) {
-	const output = { trees: [], buildings: [], fields: [], rocks: [], crossings: [], signs: [] };
-	const mix = treeMixFor(theme.biome, theme.season);
+export function generateCorridorSceneryRange(path, start, end, sparse, theme, density = 1) {
+	const output = { trees: [], buildings: [], fields: [], rocks: [], crossings: [], signs: [], roads: [] };
 	for (let cell = Math.floor(Math.max(0, start) / CELL_METRES); cell <= Math.floor(Math.min(path.length, end) / CELL_METRES); cell++) {
-		themedCell(path, cell, sparse, theme, mix, output);
+		const current = typeof theme === 'function' ? theme(cell * CELL_METRES + 40) : theme;
+		themedCell(path, cell, sparse, current, treeMixFor(current.biome, current.season), output, density);
 	}
 	return output;
 }
 
 export function generateCorridorScenery(path, distance, sparse = false, stylized = false, theme = null) {
 	if (theme?.biome) {
-		const output = { trees: [], buildings: [], fields: [], rocks: [], crossings: [], signs: [] };
+		const output = { trees: [], buildings: [], fields: [], rocks: [], crossings: [], signs: [], roads: [] };
 		const mix = treeMixFor(theme.biome, theme.season);
 		const currentCell = Math.floor(distance / CELL_METRES);
 		for (let cell = currentCell - 1; cell <= currentCell + 3; cell++) themedCell(path, cell, sparse, theme, mix, output);

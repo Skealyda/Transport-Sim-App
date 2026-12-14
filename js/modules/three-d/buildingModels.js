@@ -1,4 +1,4 @@
-export const BUILDING_KITS = Object.freeze(['house', 'barn', 'silo', 'castleTower', 'castleWall', 'block']);
+export const BUILDING_KITS = Object.freeze(['house', 'barn', 'silo', 'castleTower', 'castleWall', 'block', 'skyscraper']);
 
 const TINTS = Object.freeze({
 	house: [0xf4ead2, 0xffffff, 0xf2dfb4, 0xecd0c0, 0xdde2e4, 0xf7f0e2],
@@ -19,6 +19,7 @@ export function kitForOsmBuilding({ buildingType = null, historic = null, height
 	if (CASTLE_TYPES.has(historic) || CASTLE_TYPES.has(buildingType)) return 'castleTower';
 	if (SILO_TYPES.has(buildingType)) return 'silo';
 	if (BARN_TYPES.has(buildingType)) return 'barn';
+	if (height >= 40) return 'skyscraper';
 	if (HOUSE_TYPES.has(buildingType)) return height <= 14 ? 'house' : 'block';
 	if (!buildingType || buildingType === 'yes') return height <= 9 && footprint <= 260 ? 'house' : 'block';
 	return 'block';
@@ -193,7 +194,21 @@ export function createBuildingKits(THREE) {
 		return geometry;
 	}
 
-	const builders = { house, barn, silo, castleTower, castleWall, block };
+	function skyscraper(parts) {
+		box(parts, 0x92a8b4, 0, 0.44, 0, 1, 0.88, 1);
+		box(parts, 0x547788, 0, 0.93, 0, 0.72, 0.1, 0.72);
+		for (const side of [-1, 1]) {
+			box(parts, 0x284958, 0, 0.46, side * 0.504, 0.92, 0.82, 0.01);
+			box(parts, 0x284958, side * 0.504, 0.46, 0, 0.01, 0.82, 0.92);
+			for (let floor = 1; floor < 17; floor++) {
+				const y = floor * 0.05;
+				box(parts, 0xaec4cd, 0, y, side * 0.512, 0.94, 0.004, 0.015);
+				box(parts, 0xaec4cd, side * 0.512, y, 0, 0.015, 0.004, 0.94);
+			}
+		}
+	}
+
+	const builders = { house, barn, silo, castleTower, castleWall, block, skyscraper };
 	return Object.fromEntries(BUILDING_KITS.map(kit => {
 		const parts = [];
 		builders[kit](parts);

@@ -1506,11 +1506,7 @@ export function initPlatformTooltip() {
                     const capacity = CAREER.MAX_PAX_PER_COACH;
 
                     // Compute actual rendered icon half-dimensions (matches vehicle.js career icon scale)
-                    const currentZoom = state.map.getView().getZoom();
-                    const nz = Math.max(0, Math.min(1, (currentZoom - 5) / 11));
-                    const ez = nz * nz * (3 - 2 * nz);
-                    const zs = (0.02 + 0.028 * ez) * (state.vehicleSizeMultiplier || 1.0);
-                    const iconScale = zs * 12;
+                    const iconScale = coachFeature.getStyle().getImage().getScale();
                     const halfW = (CANVAS_W / 2) * iconScale; // icon half-width in screen px
                     const halfH = (CANVAS_H / 2) * iconScale; // icon half-height in screen px
 

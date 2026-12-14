@@ -20,7 +20,7 @@ export const TREE_SPECIES = Object.freeze([
 ].map(Object.freeze));
 
 // The models are one metre tall; instances scale them to their chosen height.
-export function createTreeModels(THREE) {
+export function createTreeModels(THREE, { lowDetail = false } = {}) {
 	const up = new THREE.Vector3(0, 1, 0);
 
 	function addPart(parts, geometry, position, scale, quaternion = new THREE.Quaternion(), flat = false) {
@@ -60,7 +60,7 @@ export function createTreeModels(THREE) {
 	function broadleaf(bark, leaves, species) {
 		const tall = species === 1;
 		branch(bark, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.012, 0.86, 0), 0.035, 0.009);
-		for (let i = 0; i < 12; i++) {
+		for (let i = 0; i < (lowDetail ? 3 : 12); i++) {
 			const angle = i * 2.399 + species * 0.6;
 			const y = 0.40 + (i % 4) * 0.075;
 			const length = (tall ? 0.19 : 0.26) * (0.78 + (i % 5) * 0.055);
@@ -69,17 +69,17 @@ export function createTreeModels(THREE) {
 			const tip = new THREE.Vector3(x, y + 0.23, z);
 			branch(bark, new THREE.Vector3(0, y, 0), tip, 0.013, 0.004);
 			foliage(leaves, x, tip.y, z, length * 0.63, 0.12, i);
-			foliage(leaves, x * 0.65, tip.y + 0.09, z * 0.65, length * 0.58, 0.115, i + 13);
+			if (!lowDetail) foliage(leaves, x * 0.65, tip.y + 0.09, z * 0.65, length * 0.58, 0.115, i + 13);
 		}
 		foliage(leaves, 0, 0.87, 0, tall ? 0.15 : 0.19, 0.13, species);
 	}
 
 	function conifer(bark, leaves) {
 		branch(bark, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.98, 0), 0.028, 0.004);
-		for (let level = 0; level < 5; level++) {
-			const y = 0.34 + level * 0.12;
+		for (let level = 0; level < (lowDetail ? 3 : 5); level++) {
+			const y = 0.34 + level * (lowDetail ? 0.2 : 0.12);
 			const length = 0.28 * (1 - level * 0.15);
-			for (let i = 0; i < 6; i++) {
+			for (let i = 0; i < (lowDetail ? 3 : 6); i++) {
 				const angle = i * Math.PI / 3 + level * 0.45;
 				const x = Math.cos(angle) * length;
 				const z = Math.sin(angle) * length;
@@ -98,13 +98,14 @@ export function createTreeModels(THREE) {
 		}
 		const vertices = [];
 		const crown = new THREE.Vector3(0.015, 0.85, 0);
-		for (let i = 0; i < 10; i++) {
-			const angle = i * Math.PI * 2 / 10;
+		for (let i = 0; i < (lowDetail ? 5 : 10); i++) {
+			const angle = i * Math.PI * 2 / (lowDetail ? 5 : 10);
 			const radial = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
 			const side = new THREE.Vector3(-radial.z, 0, radial.x);
 			const point = t => crown.clone().addScaledVector(radial, 0.39 * t).add(new THREE.Vector3(0, 0.12 * Math.sin(Math.PI * t) - 0.14 * t * t, 0));
-			for (let j = 0; j < 5; j++) {
-				const a = point(j / 5), b = point((j + 1) / 5);
+			const steps = lowDetail ? 2 : 5;
+			for (let j = 0; j < steps; j++) {
+				const a = point(j / steps), b = point((j + 1) / steps);
 				branch(bark, a, b, 0.003, 0.0015);
 				for (const sign of [-1, 1]) {
 					const tip = a.clone().lerp(b, 0.65).addScaledVector(side, sign * 0.075 * (1 - j / 6));

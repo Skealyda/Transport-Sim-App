@@ -95,4 +95,35 @@ describe('announcements', () => {
 		expect(synth.speak.mock.lastCall[0].text).toBe('Second.');
 		expect(status.textContent).toContain('timed out');
 	});
+
+	it('keeps decimal distances within a single spoken sentence', () => {
+		announcer.say('The next stop is 1.5 kilometres away. Please remain seated.');
+		expect(synth.speak.mock.lastCall[0].text).toBe('The next stop is 1.5 kilometres away.');
+		synth.speak.mock.lastCall[0].onend();
+		expect(synth.speak.mock.lastCall[0].text).toBe('Please remain seated.');
+	});
+
+	it('ignores late completion events from interrupted speech without cancelling the new watchdog', () => {
+		announcer.say('Old announcement.');
+		const old = synth.speak.mock.lastCall[0];
+		announcer.announceSafety('Safety. Next.');
+		old.onend();
+		vi.advanceTimersByTime(6000);
+		expect(synth.speak.mock.lastCall[0].text).toBe('Next.');
+	});
+
+	it('replaces stale route messages on arrival without interrupting a safety announcement', async () => {
+		const { default: state } = await import('../js/modules/state.js');
+		state.route = [0, 1].map(i => ({ placeName: `Station ${i}`, type: 'stop', latlng: { lat: 11, lng: 78 + i } }));
+		announcer.announceSafety('Emergency braking.');
+		const safety = synth.speak.mock.lastCall[0];
+		announcer.say('Departing the previous station.');
+		const cancelled = synth.cancel.mock.calls.length;
+		announcer.announceArrival(1);
+		expect(synth.cancel.mock.calls.length).toBe(cancelled);
+		safety.onend();
+		expect(synth.speak.mock.lastCall[0].text).toContain('welcome to Station 1');
+		for (let i = 0; i < 10; i++) synth.speak.mock.lastCall[0].onend();
+		expect(synth.speak.mock.calls.some(([utterance]) => utterance.text.includes('Departing the previous'))).toBe(false);
+	});
 });

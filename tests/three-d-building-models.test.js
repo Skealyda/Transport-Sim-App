@@ -43,6 +43,7 @@ describe('low-poly building kits', () => {
 		expect(kitForOsmBuilding({ buildingType: 'yes', height: 6, footprint: 120 })).toBe('house');
 		expect(kitForOsmBuilding({ buildingType: 'yes', height: 18, footprint: 900 })).toBe('block');
 		expect(kitForOsmBuilding({ buildingType: 'apartments', height: 30 })).toBe('block');
+		expect(kitForOsmBuilding({ buildingType: 'commercial', height: 120 })).toBe('skyscraper');
 		expect(kitTint('house', 4)).toBe(kitTint('house', 4));
 	});
 });

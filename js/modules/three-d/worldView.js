@@ -11,7 +11,7 @@ import { createCabControls } from './cabControls.js';
 import { createFramePacer } from '../framePacing.js';
 import { createProceduralTrain, disposeProceduralTrain } from './trainModel.js';
 import { readGraphicsTelemetry, resolveGraphicsQuality } from '../graphicsQuality.js';
-import { BIOMES, foliagePalette, resolveBiome, variedColour } from './biomes.js';
+import { BIOMES, foliagePalette, normalizeBiomeChunkKm, resolveBiome, variedColour } from './biomes.js';
 import { createBuildingKits, kitForOsmBuilding, kitTint } from './buildingModels.js';
 import { celestialToScene, lunarDirection, moonIllumination } from './celestial.js';
 import { createMaterialEffects } from './materialEffects.js';
@@ -21,6 +21,8 @@ import { boundaryVariation, createRockGeometries, fieldBoundaryLayout, keepRockC
 import { createBirds } from './birds.js';
 import { createDustEmitter, dustEmissionRate, shouldRaiseDust } from './dust.js';
 import { drawSignFace, spectatorLayout, spectatorSpots, waveAngle } from './trackside.js';
+import { createStreamingQueue } from './streaming.js';
+import { createSpeedBlur, highSpeedDetail, speedBlurStrength } from './motionBlur.js';
 
 const DEG = Math.PI / 180;
 const METRES = 111195;
@@ -436,7 +438,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	// Shared shader patches: valley height fog with a sun-side tint, plus wind sway for plants.
 	const effects = createMaterialEffects(THREE);
 	const SWAY = { trunk: 0.012, leaf: 0.012, birchBark: 0.012, palmLeaf: 0.016, bamboo: 0.016, groundCover: 0.35 };
-	for (const [name, material] of Object.entries(materials)) effects.patch(material, { sway: SWAY[name] || 0 });
+	const snowSurfaces = new Set(['leaf', 'palmLeaf', 'rock', 'building', 'stoneWall', 'roof', 'hill']);
+	for (const [name, material] of Object.entries(materials)) effects.patch(material, { sway: SWAY[name] || 0, snow: snowSurfaces.has(name) });
 	// Rain darkens these surfaces and lowers their roughness; base values are kept to restore dry weather.
 	const wetSurfaces = [[materials.grass, 0.55], [materials.terrain, 0.55], [materials.ballast, 0.42],
 		[materials.sleeper, 0.5], [materials.rail, 0.22], [materials.road, 0.35]]
@@ -454,6 +457,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	const terrain = new THREE.Mesh(new THREE.BufferGeometry(), materials.terrain);
 	const terrainSnow = new THREE.Mesh(new THREE.BufferGeometry(), groundSnow.material);
 	const treeModels = createTreeModels(THREE);
+	const distantTreeModels = createTreeModels(THREE, { lowDetail: true });
 	const buildingKits = createBuildingKits(THREE);
 	const rockGeometries = createRockGeometries(THREE, 2);
 	const groundCoverModels = createGroundCoverModels(THREE);
@@ -537,6 +541,20 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	let terrainField = null;
 	let routeSnapshot = null;
 	let scenery = null;
+	const streaming = createStreamingQueue();
+	let sceneryBuild = null;
+	let sceneryRevision = 0;
+	let renderedSceneryRevision = -1;
+	let terrainRevision = 0;
+	let renderedTerrainRevision = -1;
+	let terrainBuildKey = '';
+	let scenerySettingKey = '';
+	let highSpeed = false;
+	let motionBlur = 0;
+	let directMotionBlur = null;
+	let sceneDate = new Date();
+	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+	const sceneryCellCache = new Map();
 	let train = null;
 	let origin = null;
 	let cell = null;
@@ -547,6 +565,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	let mode = 'chase';
 	let zoom = 1;
 	let cabFov = 57;
+	let passengerFov = 68;
 	let raf = 0;
 	let disposed = false;
 	let trainKey = '';
@@ -563,6 +582,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	let geoScenery = null;
 	let orbitYaw = 0;
 	let orbitPitch = 0;
+	let passengerYaw = 0;
+	let passengerPitch = 0;
 	let pointer = null;
 	const frameReady = createFramePacer();
 	let weatherKey = '';
@@ -619,7 +640,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	const cab = new THREE.Group();
 	camera.add(cab);
 	scene.add(camera);
-	const cabControls = createCabControls(THREE, camera, renderer.domElement, state, cabActions);
+	const cabControls = createCabControls(THREE, camera, renderer.domElement, state, cabActions, { flatDashboard: true });
 	const passengerBodyGeometry = new THREE.CylinderGeometry(0.24, 0.3, 0.95, 6);
 	const passengerHeadGeometry = new THREE.SphereGeometry(0.2, 8, 6);
 	const passengerBodyMaterials = [0x2563a6, 0x9b3f52, 0xd28a31, 0x47724b]
@@ -683,6 +704,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		groundCoverKey = '';
 		cell = null;
 		terrainCell = null;
+		sceneryRevision++;
+		terrainRevision++;
+		sceneryCellCache.clear();
 	}
 	applyGraphicsQuality();
 
@@ -694,14 +718,18 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		return mesh;
 	}
 
-	// Cab framing is camera-relative; functional controls are overlaid on its console.
-	box(cab, 4.8, 0.8, 0.8, materials.dark, 0, -1.05, -2.0);
-	box(cab, 0.18, 3.2, 0.25, materials.dark, -1.8, 0, -2.1);
-	box(cab, 0.18, 3.2, 0.25, materials.dark, 1.8, 0, -2.1);
-	box(cab, 4.0, 0.2, 0.25, materials.dark, 0, 1.05, -2.1);
-	for (const x of [-1.4, 1.4]) {
-		box(cab, 0.7, 0.32, 0.04, materials.window, x, -0.72, -1.57);
-		box(cab, 0.38, 0.04, 0.05, materials.edge, x, -0.7, -1.54);
+	const cabLeftFrame = box(cab, 1, 1, 0.06, materials.dark, 0, 0, -2.1);
+	const cabRightFrame = box(cab, 1, 1, 0.06, materials.dark, 0, 0, -2.1);
+	const cabTopFrame = box(cab, 1, 1, 0.06, materials.dark, 0, 0, -2.1);
+	function fitCabFrame() {
+		const halfHeight = 2.1 * Math.tan(camera.fov * DEG / 2);
+		const halfWidth = halfHeight * camera.aspect;
+		for (const [frame, side] of [[cabLeftFrame, -1], [cabRightFrame, 1]]) {
+			frame.position.x = side * halfWidth;
+			frame.scale.set(0.025, halfHeight * 2, 1);
+		}
+		cabTopFrame.position.y = halfHeight;
+		cabTopFrame.scale.set(halfWidth * 2, 0.025, 1);
 	}
 	cab.visible = false;
 
@@ -952,7 +980,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		return false;
 	}
 
-	function makeTerrainGeometry(center, openings) {
+	function* makeTerrainGeometry(center, openings) {
 		const size = 5000;
 		const segments = terrainSegments();
 		const stride = segments + 1;
@@ -961,11 +989,16 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		const uvs = new Float32Array(stride * stride * 2);
 		const colors = new Float32Array(stride * stride * 3);
 		const indices = [];
-		const palette = theme.biome.ground;
-		const grass = new THREE.Color(palette.grass);
-		const grassLight = new THREE.Color(palette.grassLight);
-		const soil = new THREE.Color(palette.soil);
-		const rock = new THREE.Color(palette.rock);
+		const paletteCache = new Map();
+		function coloursAt(along) {
+			const id = Number.isFinite(along) ? themeAt(along).biome.id : theme.biome.id;
+			if (!paletteCache.has(id)) {
+				const palette = BIOMES[id].ground;
+				paletteCache.set(id, { grass: new THREE.Color(palette.grass), grassLight: new THREE.Color(palette.grassLight),
+					soil: new THREE.Color(palette.soil), rock: new THREE.Color(palette.rock) });
+			}
+			return paletteCache.get(id);
+		}
 		const color = new THREE.Color();
 		for (let row = 0; row <= segments; row++) {
 			const z = (row / segments - 0.5) * size;
@@ -974,6 +1007,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const index = row * stride + column;
 				const offset = index * 3;
 				const sample = terrainField.sample(centerWorld.x + x, centerWorld.z + z);
+				const { grass, grassLight, soil, rock } = coloursAt(sample.routeDistance);
 				positions[offset] = x;
 				positions[offset + 1] = -0.12 + sample.height;
 				positions[offset + 2] = z;
@@ -990,6 +1024,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				colors[offset + 1] = color.g;
 				colors[offset + 2] = color.b;
 			}
+			yield;
 		}
 		for (let row = 0; row < segments; row++) {
 			const z0 = (row / segments - 0.5) * size;
@@ -1006,6 +1041,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const d = c + 1;
 				indices.push(a, c, b, b, c, d);
 			}
+			if (row % 8 === 0) yield;
 		}
 		const geometry = new THREE.BufferGeometry();
 		geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -1018,7 +1054,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	}
 
 	function terrainSegments() {
-		return graphics.sceneDetail < 0.8 ? 128 : graphics.sceneDetail > 1.1 ? 256 : 192;
+		return graphics.sceneDetail < 0.8 ? 128 : 192;
 	}
 
 	function rebuildGround(distance) {
@@ -1042,27 +1078,32 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		groundOpeningCount = shape.holes.length;
 		const uv = geometry.attributes.uv;
 		for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 5000 + 0.5, uv.getY(i) / 5000 + 0.5);
+		if (groundSnow.geometry !== ground.geometry) groundSnow.geometry.dispose();
 		ground.geometry.dispose();
 		ground.geometry = geometry;
+		// Snow uses the same cut surface rather than bridging the open tunnel portals.
+		groundSnow.geometry = geometry;
 	}
 
-	function rebuildTerrain(distance) {
+	function* rebuildTerrain(distance, revision) {
 		if (!terrainField) return;
 		const centerDistance = Math.max(0, Math.min(world.path.length, Math.round(distance / 2000) * 2000));
 		const routeCenter = terrainField.toWorld(world.path.pointAt(centerDistance));
 		const gridStep = 5000 / terrainSegments();
-		terrainCenter = terrainField.fromWorld(
+		const center = terrainField.fromWorld(
 			Math.round(routeCenter.x / gridStep) * gridStep,
 			Math.round(routeCenter.z / gridStep) * gridStep
 		);
-		const openings = portalOpeningPolygons(centerDistance, terrainCenter, 3420, 18);
+		const openings = portalOpeningPolygons(centerDistance, center, 3420, 18);
+		const geometry = yield* makeTerrainGeometry(center, openings);
+		terrainCenter = center;
 		terrainOpeningCount = openings.length;
-		const geometry = makeTerrainGeometry(terrainCenter, openings);
+		if (terrainSnow.geometry !== terrain.geometry) terrainSnow.geometry.dispose();
 		terrain.geometry.dispose();
 		terrain.geometry = geometry;
-		terrainSnow.geometry.dispose();
-		terrainSnow.geometry = geometry.clone();
+		terrainSnow.geometry = geometry;
 		terrainCell = Math.round(distance / 2000);
+		renderedTerrainRevision = revision;
 	}
 
 	function pushKit(kits, kit, transform) {
@@ -1089,10 +1130,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		return { x: u * ux - v * uz, z: u * uz + v * ux, yaw: -angle, width: uMax - uMin, depth: vMax - vMin };
 	}
 
-	function addMappedFeatures(group, kits) {
+	function* addMappedFeatures(group, kits) {
 		if (!geoScenery) return;
 		let mappedCount = 0;
 		for (const record of geoScenery.records) {
+			yield;
 			const kind = record.categories.includes('building') ? 'building'
 				: record.categories.includes('water') ? 'water'
 					: record.categories.includes('farmland') ? 'farmland' : null;
@@ -1125,7 +1167,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const terrainOffset = terrainStyle && polygon.outer.length
 					? terrainField.heightAtPoint(polygon.outer[Math.floor(polygon.outer.length / 2)]) - 0.12
 					: 0;
-				const height = Math.min(60, record.heightMetres || (record.levels ? record.levels * 3 : 6));
+				const height = Math.min(180, record.heightMetres || (record.levels ? record.levels * 3 : 6));
 				if (kind === 'building') {
 					const frame = footprintFrame(coords);
 					const width = Math.max(4, frame.width), depth = Math.max(4, frame.depth);
@@ -1192,10 +1234,14 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		return world.heightAt(along) < -0.05 && offset < (terrainStyle ? 19 : 10.5);
 	}
 
-	function addThemedTrees(list, nearCrossing) {
+	function* addThemedTrees(list, nearCrossing) {
 		const buckets = TREE_SPECIES.map(() => []);
+		const distantBuckets = TREE_SPECIES.map(() => []);
+		const distance = world.distanceAt(state.index, state.progress);
 		const shrubs = [];
-		for (const tree of list) {
+		for (let index = 0; index < list.length; index++) {
+			if (index % 32 === 0) yield;
+			const tree = list[index];
 			const kind = geoScenery?.classify(tree).category;
 			if (kind && kind !== 'forest') continue;
 			if (inCutting(tree.along, tree.offset) || (tree.offset < 24 && nearCrossing(tree.along, 5))) continue;
@@ -1205,9 +1251,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			const angle = (Math.sin(tree.lat * 1263.1 + tree.lng * 831.7) * 43758.5453) % (2 * Math.PI);
 			const quaternion = yawQuaternion(angle);
 			const spec = TREE_SPECIES[tree.species];
-			const colour = variedColour(foliagePalette(spec.foliage, theme.season), tree.seed);
+			const treeTheme = themeAt(tree.along);
+			const colour = variedColour(foliagePalette(spec.foliage, treeTheme.season), tree.seed);
 			const spread = tree.height * tree.width;
-			buckets[tree.species].push({ position, quaternion, scale: new THREE.Vector3(spread, tree.height, spread), colour });
+			const near = !highSpeed && Math.hypot(tree.along - distance, tree.offset) < (graphics.sceneDetail < 0.9 || treeTheme.biome.id === 'jungle' ? 100 : 180);
+			(near ? buckets : distantBuckets)[tree.species].push({ position, quaternion, scale: new THREE.Vector3(spread, tree.height, spread), colour });
 			if (tree.species === SPECIES.tallBroadleaf) {
 				shrubs.push({
 					position: position.clone().add(new THREE.Vector3(4, 0.45, -3)), quaternion,
@@ -1216,12 +1264,18 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			}
 		}
 		let count = 0;
-		TREE_SPECIES.forEach((spec, index) => {
+		for (let index = 0; index < TREE_SPECIES.length; index++) {
+			const spec = TREE_SPECIES[index];
 			const model = treeModels[index];
 			if (model.bark) addInstances(scenery, model.bark, materials[spec.bark], buckets[index], true, false);
 			addInstances(scenery, model.leaves, materials[spec.leaves], buckets[index], true);
-			count += buckets[index].length;
-		});
+			yield;
+			const distant = distantTreeModels[index];
+			if (distant.bark) addInstances(scenery, distant.bark, materials[spec.bark], distantBuckets[index], true, false);
+			addInstances(scenery, distant.leaves, materials[spec.leaves], distantBuckets[index], true);
+			count += buckets[index].length + distantBuckets[index].length;
+			yield;
+		}
 		addInstances(scenery, shrubGeometry, materials.leaf, shrubs, true);
 		scenery.userData.treeCount = count;
 	}
@@ -1237,11 +1291,13 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	}
 
 	// Outcrops grow where the ground is steep; cuttings get rubble at the wall foot and boulders on the lip.
-	function addRocks(candidates, distance) {
+	function* addRocks(candidates, distance) {
 		const buckets = rockGeometries.map(() => []);
 		const palette = theme.biome.rocks;
 		const terrainHeight = (x, z) => terrainField.sample(x, z).height;
-		for (const candidate of candidates) {
+		for (let index = 0; index < candidates.length; index++) {
+			if (index % 24 === 0) yield;
+			const candidate = candidates[index];
 			const category = geoScenery?.classify(candidate).category;
 			if (category && category !== 'forest' && category !== 'grass') continue;
 			const p = local(candidate, origin);
@@ -1254,6 +1310,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			}
 		}
 		for (const portal of world.portals) {
+			yield;
 			if (Math.abs(portal.distance - distance) > 1100) continue;
 			const from = Math.min(portal.distance, portal.coverDistance);
 			const to = Math.max(portal.distance, portal.coverDistance);
@@ -1286,8 +1343,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		});
 	}
 
-	function addThemedBuildings(list, kits) {
-		for (const building of list) {
+	function* addThemedBuildings(list, kits) {
+		for (let index = 0; index < list.length; index++) {
+			if (index % 32 === 0) yield;
+			const building = list[index];
 			if (geoScenery?.classify(building).category) continue;
 			const p = local(building, origin);
 			const y = terrainStyle ? terrainField.heightAtPoint(building) - 0.15 : -0.15;
@@ -1318,9 +1377,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		lists.rails.push({ position: position.clone(), quaternion: tilted, scale: new THREE.Vector3(length, variation.height, 1) });
 	}
 
-	function addFields(list, distance, boundaries) {
+	function* addFields(list, distance, boundaries) {
 		const parts = [[], []], furrows = [];
 		for (const field of list) {
+			yield;
 			if (geoScenery?.classify(field).category) continue;
 			const p = local(field, origin);
 			const q = yawQuaternion(-field.bearing * DEG);
@@ -1350,7 +1410,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	}
 
 	// Walls or fences about 9 m either side of the line, broken at crossings, cuttings and stations.
-	function addTracksideBoundary(distance, nearCrossing, boundaries) {
+	function* addTracksideBoundary(distance, nearCrossing, boundaries) {
 		const style = theme.biome.boundary;
 		if (style === 'none') return;
 		const step = 2.5;
@@ -1366,6 +1426,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		const first = Math.max(0, Math.ceil((distance - 120) / step));
 		const last = Math.floor(Math.min(world.path.length, distance + 600) / step);
 		for (let index = first; index <= last; index++) {
+			if (index % 16 === 0) yield;
 			const d = index * step;
 			if (world.heightAt(d - 4) < -0.05 || world.heightAt(d + 4) < -0.05 || nearCrossing(d, 8) || isBlocked(d)) continue;
 			const kind = style === 'mixed' ? (Math.floor(d / 400) % 2 ? 'stone' : 'fence') : style;
@@ -1549,11 +1610,22 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		groundCoverCache.clear();
 		cell = null;
 		terrainCell = null;
+		// Random landscapes are resolved per cell, so crossing a biome boundary need not regenerate objects.
+		if (state.world3dEnvironment?.biome !== 'random') {
+			sceneryRevision++;
+			sceneryCellCache.clear();
+		}
+		terrainRevision++;
+	}
+
+	function themeAt(distance) {
+		return resolveBiome(world.path.pointAt(0), sceneDate,
+			state.world3dEnvironment?.biome, distance, state.world3dEnvironment?.biomeChunkKm);
 	}
 
 	// Tufts and flowers within about 80 m of the train, regenerated per 80 m cell so they never shuffle.
 	function updateGroundCover(distance, underground) {
-		const density = graphics.groundCoverDensity || 0;
+		const density = highSpeed ? 0 : graphics.groundCoverDensity || 0;
 		const hidden = underground || density <= 0 || !origin;
 		groundCoverLayer.visible = !hidden;
 		if (hidden) {
@@ -1570,7 +1642,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		for (const index of cells) {
 			const cacheKey = `${index}:${density}`;
 			if (!groundCoverCache.has(cacheKey)) {
-				groundCoverCache.set(cacheKey, generateGroundCover(world.path, index, theme.biome.groundCover, density));
+				groundCoverCache.set(cacheKey, generateGroundCover(world.path, index, themeAt(index * 80 + 40).biome.groundCover, density));
 			}
 			for (const item of groundCoverCache.get(cacheKey)) {
 				if (Math.abs(item.along - distance) > 100 || inCutting(item.along, item.offset)) continue;
@@ -1595,51 +1667,18 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		}
 	}
 
-	function rebuildScenery(distance) {
-		for (const animation of passengerAnimations) animation.stationGroup.remove(animation.person);
-		disposeGroup(scenery);
-		scenery = new THREE.Group();
-		const previousOrigin = origin;
-		origin = world.path.pointAt(distance);
-		originTerrain = terrainField ? terrainField.toWorld(origin) : { x: 0, z: 0 };
-		groundCoverKey = '';
-		if (previousOrigin) {
-			const shift = local(previousOrigin, origin);
-			dust.shift(shift.x, 0, shift.z);
-			if (cameraPoseReady) {
-				// Keep the smoothed camera continuous across the local-origin change so chunk swaps stay invisible.
-				smoothedCameraPosition.x += shift.x;
-				smoothedCameraPosition.z += shift.z;
-				smoothedCameraTarget.x += shift.x;
-				smoothedCameraTarget.z += shift.z;
-			}
-		}
-		updateSatelliteMapping();
-		if (materials.grass.map === grassTexture) {
-			// Anchor the meadow pattern to the route start so origin changes never shift the ground.
-			const anchorOffset = local(origin, world.path.pointAt(0));
-			const tile = 5000 / grassTexture.repeat.x;
-			grassTexture.offset.set(((anchorOffset.x / tile) % 1 + 1) % 1, ((-anchorOffset.z / tile) % 1 + 1) % 1);
-		}
-		const hillSamples = hillField(origin);
-		hillInstances.count = hillSamples.length;
-		hillSamples.forEach((hill, index) => {
-			const point = local(hill, origin);
-			setInstance(hillInstances, index, new THREE.Vector3(point.x, -65, point.z),
-				new THREE.Quaternion(), new THREE.Vector3(hill.width, hill.height, hill.length));
-		});
-		hillInstances.instanceMatrix.needsUpdate = true;
-		hillInstances.computeBoundingSphere();
-		ground.position.set(0, -0.12, 0);
-		rebuildGround(distance);
+	function* rebuildScenery(distance, build) {
+		build.phase = 'track';
 		const rails = [], railBases = [], ballast = [], sleepers = [], cutWalls = [], cutFloors = [], fixtures = [], poles = [], wires = [];
 		const tunnelRibs = [], tunnelServices = [], tunnelMarkers = [];
 		const rearExtent = Math.max(220, (state.trainCoaches?.length || 1) * 23 + 80);
-		const routeStep = graphics.sceneDetail < 0.8 ? 12 : 8;
+		const sparse = highSpeed || graphics.sceneDetail < 0.9;
+		const routeStep = sparse ? 12 : 8;
 		const sectionLength = routeStep + 0.15;
 		const start = Math.floor((distance - rearExtent) / routeStep) * routeStep;
 		const end = Math.min(world.path.length + 100, distance + Math.min(900, graphics.maxViewDistance));
 		for (let d = start; d <= end; d += routeStep) {
+			if (Math.round((d - start) / routeStep) % 12 === 0) yield;
 			const t = transformAt(d, 0.06);
 			ballast.push({ ...t, scale: new THREE.Vector3(4.5, 0.22, sectionLength) });
 			for (const side of [-1, 1]) {
@@ -1682,6 +1721,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			}
 		}
 		for (let lampCell = Math.max(0, Math.floor(start / 32)); lampCell <= Math.ceil(end / 32); lampCell++) {
+			if (lampCell % 16 === 0) yield;
 			const d = tunnelLampDistance(lampCell);
 			if (d < start || d > end || d > world.path.length || !world.isTunnelAt(d)) continue;
 			const fixture = tunnelFixture(d, world.stations);
@@ -1692,46 +1732,133 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			tunnelRibs.push({ ...t, position: position.clone().add(new THREE.Vector3(0, 0.08, 0)),
 				scale: new THREE.Vector3(0.44, 0.12, fixture.length + 0.18) });
 		}
-		const sleeperStep = graphics.sceneDetail < 0.8 ? 1.05 : 0.65;
+		const sleeperStep = highSpeed ? 1.3 : graphics.sceneDetail < 0.8 ? 1.05 : 0.65;
 		for (let d = Math.floor((distance - rearExtent) / sleeperStep) * sleeperStep;
 			d <= Math.min(world.path.length + 100, distance + Math.min(500, graphics.maxViewDistance)); d += sleeperStep) {
 			sleepers.push({ ...transformAt(d, 0.16), scale: new THREE.Vector3(2.8, 0.14, 0.24) });
+			if (sleepers.length % 48 === 0) yield;
 		}
 		for (const [list, material] of [[ballast, materials.ballast], [rails, materials.rail], [railBases, materials.rail], [sleepers, materials.sleeper], [cutWalls, materials.tunnel], [cutFloors, materials.tunnel], [fixtures, materials.lamp], [poles, materials.dark], [wires, materials.dark], [tunnelRibs, materials.dark], [tunnelServices, materials.rail], [tunnelMarkers, materials.edge]]) {
 			addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), material, list);
+			yield;
 		}
 		const lining = new THREE.Mesh(createTunnelLining(THREE, world, start - routeStep / 2, end + routeStep / 2, transformAt), materials.tunnelLining);
 		scenery.add(lining);
+		yield;
 		for (const station of world.stations) {
-			if (Math.abs(station.distance - distance) < 1100) addStation(scenery, station);
+			if (Math.abs(station.distance - distance) < 1100) { addStation(scenery, station); yield; }
 		}
 		for (const portal of world.portals) {
 			if (Math.abs(portal.distance - distance) < 1100) addPortal(scenery, portal);
 		}
 		const kits = new Map();
-		addMappedFeatures(scenery, kits);
-		const generated = generateCorridorSceneryRange(world.path, distance - rearExtent - SCENERY_CHUNK_METRES,
-			distance + 1000, graphics.sceneDetail < 0.9, theme);
+		build.phase = 'mapped-features';
+		yield* addMappedFeatures(scenery, kits);
+		yield;
+		const generated = { trees: [], buildings: [], fields: [], rocks: [], crossings: [], signs: [], roads: [] };
+		build.phase = 'scenery-cells';
+		const first = Math.floor(Math.max(0, distance - rearExtent - SCENERY_CHUNK_METRES) / 80);
+		const last = Math.floor(Math.min(world.path.length, distance + 1000) / 80);
+		for (const index of sceneryCellCache.keys()) if (index < first || index > last) sceneryCellCache.delete(index);
+		for (let index = first; index <= last; index++) {
+			if (!sceneryCellCache.has(index)) sceneryCellCache.set(index,
+				generateCorridorSceneryRange(world.path, index * 80, index * 80 + 79.99, sparse, themeAt, highSpeed ? 0.55 : 1));
+			const chunk = sceneryCellCache.get(index);
+			for (const kind of Object.keys(generated)) generated[kind].push(...chunk[kind]);
+			yield;
+		}
 		const surfaceAt = along => world.heightAt(along) > -0.05;
 		const crossings = generated.crossings.filter(crossing => surfaceAt(crossing.along - 30) && surfaceAt(crossing.along + 30)
 			&& !['building', 'water'].includes(geoScenery?.classify(world.path.pointAt(crossing.along)).category));
 		const nearCrossing = (along, range) => crossings.some(crossing => Math.abs(crossing.along - along) < range);
-		activeCrossings = crossings;
+		build.crossings = crossings;
 		const boundaries = { walls: [], posts: [], rails: [], gates: [] };
-		addThemedTrees(generated.trees, nearCrossing);
-		addRocks(generated.rocks, distance);
-		addThemedBuildings(generated.buildings, kits);
-		for (const [kit, transforms] of kits) addInstances(scenery, buildingKits[kit], materials.building, transforms, true);
-		addFields(generated.fields, distance, boundaries);
-		addTracksideBoundary(distance, nearCrossing, boundaries);
+		build.phase = 'trees';
+		yield* addThemedTrees(generated.trees, nearCrossing);
+		yield;
+		build.phase = 'rocks';
+		yield* addRocks(generated.rocks, distance);
+		build.rocks = rockCount;
+		yield;
+		build.phase = 'buildings';
+		yield* addThemedBuildings(generated.buildings, kits);
+		for (const [kit, transforms] of kits) { addInstances(scenery, buildingKits[kit], materials.building, transforms, true); yield; }
+		scenery.userData.buildingCount = generated.buildings.length;
+		addCityRoads(generated.roads);
+		yield;
+		build.phase = 'fields';
+		yield* addFields(generated.fields, distance, boundaries);
+		yield;
+		build.phase = 'boundaries';
+		yield* addTracksideBoundary(distance, nearCrossing, boundaries);
+		yield;
 		addInstances(scenery, unitBox, materials.stoneWall, boundaries.walls, true);
 		addInstances(scenery, fencePostGeometry, materials.fence, boundaries.posts, true);
 		addInstances(scenery, fenceRailGeometry, materials.fence, boundaries.rails, true);
 		addInstances(scenery, gateGeometry, materials.white, boundaries.gates, true);
 		addCrossings(crossings);
 		addSigns(generated.signs);
-		layoutSpectators(distance, crossings);
+		build.phase = 'signs';
 		effects.patchScene(scenery);
+		yield;
+	}
+
+	function addCityRoads(roads) {
+		const surfaces = [], markings = [];
+		for (const road of roads) {
+			const p = local(road, origin);
+			const y = terrainStyle ? terrainField.heightAtPoint(road) : 0;
+			const quaternion = yawQuaternion(-road.bearing * DEG + (road.turn || 0));
+			surfaces.push({ position: new THREE.Vector3(p.x, y, p.z), quaternion, scale: new THREE.Vector3(road.width, 0.08, road.length) });
+			if (!road.turn) for (let z = -30; z <= 30; z += 12) {
+				markings.push({ position: new THREE.Vector3(0, 0.05, z).applyQuaternion(quaternion).add(new THREE.Vector3(p.x, y, p.z)),
+					quaternion, scale: new THREE.Vector3(0.15, 0.02, 5) });
+			}
+		}
+		addInstances(scenery, unitBox, materials.road, surfaces, true);
+		addInstances(scenery, unitBox, materials.white, markings, true);
+		scenery.userData.roadCount = roads.length;
+	}
+
+	function commitScenery(build) {
+		const previousOrigin = origin;
+		for (const animation of passengerAnimations) animation.stationGroup.remove(animation.person);
+		disposeGroup(scenery);
+		scenery = build.group;
+		origin = build.origin;
+		originTerrain = build.terrainOrigin;
+		activeCrossings = build.crossings;
+		rockCount = build.rocks;
+		cell = build.cell;
+		renderedSceneryRevision = build.revision;
+		groundCoverKey = '';
+		if (previousOrigin) {
+			const shift = local(previousOrigin, origin);
+			dust.shift(shift.x, 0, shift.z);
+			if (cameraPoseReady) {
+				smoothedCameraPosition.x += shift.x;
+				smoothedCameraPosition.z += shift.z;
+				smoothedCameraTarget.x += shift.x;
+				smoothedCameraTarget.z += shift.z;
+			}
+		}
+		updateSatelliteMapping();
+		if (materials.grass.map === grassTexture) {
+			const anchorOffset = local(origin, world.path.pointAt(0));
+			const tile = 5000 / grassTexture.repeat.x;
+			grassTexture.offset.set(((anchorOffset.x / tile) % 1 + 1) % 1, ((-anchorOffset.z / tile) % 1 + 1) % 1);
+		}
+		const hillSamples = hillField(origin);
+		hillInstances.count = hillSamples.length;
+		hillSamples.forEach((hill, index) => {
+			const point = local(hill, origin);
+			setInstance(hillInstances, index, new THREE.Vector3(point.x, -65, point.z),
+				new THREE.Quaternion(), new THREE.Vector3(hill.width, hill.height, hill.length));
+		});
+		hillInstances.instanceMatrix.needsUpdate = true;
+		hillInstances.computeBoundingSphere();
+		rebuildGround(build.distance);
+		layoutSpectators(build.distance, activeCrossings);
 		scene.add(scenery);
 		for (let i = passengerAnimations.length - 1; i >= 0; i--) {
 			const animation = passengerAnimations[i];
@@ -1746,13 +1873,45 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		flushPendingPassengerFlows();
 	}
 
+	function scheduleScenery(nextCell) {
+		const distance = nextCell * SCENERY_CHUNK_METRES;
+		const nextOrigin = world.path.pointAt(distance);
+		const build = { cell: nextCell, distance, revision: sceneryRevision, group: new THREE.Group(), origin: nextOrigin,
+			terrainOrigin: terrainField.toWorld(nextOrigin), crossings: [], rocks: 0 };
+		const iterator = rebuildScenery(distance, build);
+		streaming.set('scenery', {
+			get phase() { return build.phase; },
+			next() {
+				const previous = { scenery, origin, originTerrain, rockCount };
+				scenery = build.group;
+				origin = build.origin;
+				originTerrain = build.terrainOrigin;
+				let result;
+				try { result = iterator.next(); }
+				finally { ({ scenery, origin, originTerrain, rockCount } = previous); }
+				if (result.done) { build.phase = 'commit'; commitScenery(build); sceneryBuild = null; }
+				return result;
+			}
+		}, () => { iterator.return(); disposeGroup(build.group); sceneryBuild = null; });
+		sceneryBuild = build;
+	}
+
 	function updateRoute() {
 		const manual = !!state.manualControlState?.isManualMode;
 		if (routeSnapshot && routeSnapshot.route === state.route && routeSnapshot.smooth === state.smoothRoute &&
 			(routeSnapshot.manual === manual || (!manual && state.index >= state.route.length - 1))) return;
 		world = createWorldRoute(state.route, state.smoothRoute, manual && !state.manualUsesSmoothRoute);
+		streaming.clear();
+		sceneryCellCache.clear();
+		sceneryRevision++;
+		terrainRevision++;
 		hillField = createHillField(world.path);
 		terrainField = createTerrainField(world.path);
+		if (!origin) {
+			origin = world.path.pointAt(world.distanceAt(state.index, state.progress));
+			originTerrain = terrainField.toWorld(origin);
+		}
+		terrainBuildKey = '';
 		routeSnapshot = { route: state.route, smooth: state.smoothRoute, manual };
 		cell = null;
 		terrainCell = null;
@@ -1784,8 +1943,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				surface.material.roughness = THREE.MathUtils.lerp(surface.roughness, surface.wetRoughness, wetness);
 			}
 		}
-		const wantReflections = graphics.reflections && !underground && wetness > (envActive ? 0.1 : 0.2);
-		if (wantReflections && timestamp - envUpdatedAt > 10000) {
+		const wantReflections = graphics.reflections && !highSpeed && !underground && wetness > (envActive ? 0.1 : 0.2);
+		// A sky probe is expensive: reuse it for ten minutes rather than allocating one every ten seconds.
+		if (wantReflections && timestamp - envUpdatedAt > 600000) {
 			if (!pmremGenerator) pmremGenerator = new THREE.PMREMGenerator(renderer);
 			if (!envScene) {
 				// The probe shares the live sky material, so reflections follow the time of day.
@@ -1800,7 +1960,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			envActive = true;
 			for (const surface of wetSurfaces) {
 				surface.material.envMap = envTarget.texture;
-				surface.material.needsUpdate = true;
+				if (!previous) surface.material.needsUpdate = true;
 			}
 			previous?.dispose();
 		} else if (!wantReflections && envActive) {
@@ -1865,28 +2025,55 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				resize();
 			}
 			updateRoute();
+			const speedKmh = Math.max(0, Number(state.manualControlState?.isManualMode
+				? state.manualControlState.currentSpeed : state.currentDisplaySpeed) || 0);
+			const nextHighSpeed = highSpeedDetail(speedKmh, highSpeed);
+			if (nextHighSpeed !== highSpeed) {
+				highSpeed = nextHighSpeed;
+				sceneryCellCache.clear();
+				sceneryRevision++;
+				groundCoverKey = '';
+				if (highSpeed) qualityScale = Math.min(qualityScale, 0.85);
+				renderer.setPixelRatio(qualityScale);
+				resize();
+			}
+			motionBlur = speedBlurStrength(speedKmh, reducedMotion.matches);
 			const distance = world.distanceAt(state.index, state.progress);
 			const tunnelDepth = Math.max(0, -world.heightAt(distance));
 			state.currentTunnelDepth = tunnelDepth;
 			state.currentTrackGrade = world.gradeAt(distance) * 100;
 			state.currentTrackSection = world.isTunnelAt(distance) ? 'Tunnel' : world.isRampAt(distance) ? 'Ramp' : 'Surface';
 			const key = `${state.trainCoaches?.length || 1}:${window.trainColors?.locomotive}:${window.trainColors?.coach}`;
-			if (key !== trainKey) { trainKey = key; rebuildTrain(); effects.patchScene(train); cell = null; }
+			if (key !== trainKey) { trainKey = key; rebuildTrain(); effects.patchScene(train); cell = null; sceneryRevision++; }
 			const pose = world.path.poseAt(distance);
 			const environmentDate = resolveEnvironmentDate(new Date(), pose.lng, state.world3dEnvironment);
-			const nextTheme = resolveBiome(world.path.pointAt(0), environmentDate, state.world3dEnvironment?.biome);
+			sceneDate = environmentDate;
+			const environment = state.world3dEnvironment || {};
+			const settingKey = `${environment.biome}:${environment.biomeChunkKm}`;
+			if (settingKey !== scenerySettingKey) {
+				scenerySettingKey = settingKey;
+				sceneryCellCache.clear();
+				sceneryRevision++;
+				terrainRevision++;
+			}
+			const nextTheme = resolveBiome(world.path.pointAt(0), environmentDate, environment.biome, distance, environment.biomeChunkKm);
 			const nextBiomeKey = `${nextTheme.biome.id}:${nextTheme.season}`;
 			if (nextBiomeKey !== biomeKey) {
 				biomeKey = nextBiomeKey;
 				applyTheme(nextTheme);
 			}
 			const nextCell = Math.floor(distance / SCENERY_CHUNK_METRES);
-			if (nextCell !== cell) {
-				cell = nextCell;
-				rebuildScenery(nextCell * SCENERY_CHUNK_METRES);
+			if ((nextCell !== cell || renderedSceneryRevision !== sceneryRevision)
+				&& (!sceneryBuild || sceneryBuild.cell !== nextCell || sceneryBuild.revision !== sceneryRevision)) {
+				scheduleScenery(nextCell);
 			}
 			const nextTerrainCell = Math.round(distance / 2000);
-			if (terrainStyle && nextTerrainCell !== terrainCell) rebuildTerrain(distance);
+			const terrainKey = `${nextTerrainCell}:${terrainRevision}`;
+			if (terrainStyle && (nextTerrainCell !== terrainCell || renderedTerrainRevision !== terrainRevision) && terrainBuildKey !== terrainKey) {
+				terrainBuildKey = terrainKey;
+				streaming.set('terrain', rebuildTerrain(distance, terrainRevision));
+			}
+			streaming.step(graphics.sceneDetail < 0.9 ? 2 : 3);
 			if (terrainCenter && origin) {
 				const offset = local(terrainCenter, origin);
 				terrain.position.set(offset.x, 0, offset.z);
@@ -1896,7 +2083,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const t = transformAt(distance - (i ? 20 + (i - 1) * 23 : 0));
 				train.children[i].position.copy(t.position);
 				train.children[i].quaternion.copy(t.quaternion);
-				train.children[i].visible = mode !== 'cab' || i !== 0;
+				train.children[i].visible = (mode !== 'cab' || i !== 0) && (mode !== 'passenger' || i !== Math.min(1, train.children.length - 1));
 			}
 			const heading = pose.bearing * DEG;
 			const forward = new THREE.Vector3(Math.sin(heading), 0, -Math.cos(heading));
@@ -1904,24 +2091,26 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			const vehicle = vehicleTransform.position;
 			const underground = world.isTunnelAt(distance);
 			const trainLength = train.children.length > 1 ? 35 + (train.children.length - 2) * 23 : 12;
-			const cameraDistance = mode === 'cab' ? distance + 7 : mode === 'front' ? distance + 45 / zoom
+			const cameraDistance = mode === 'passenger' ? distance - (train.children.length > 1 ? 22 : 2)
+				: mode === 'cab' ? distance + 7 : mode === 'front' ? distance + 45 / zoom
 				: ['chase', 'free'].includes(mode) ? distance - Math.max(32 * zoom, trainLength + 22) : distance;
 			tunnelBlend = world.tunnelBlendAt(cameraDistance);
 			if ((mode === 'roof' && world.heightAt(distance) + 16 * zoom > 0) ||
 				(mode === 'side' && world.heightAt(distance) + 8 * zoom > 0)) tunnelBlend = 0;
-			const shadows = graphics.shadows;
+			const shadows = graphics.shadows && !highSpeed;
 			renderer.shadowMap.enabled = shadows;
 			const cabManual = mode === 'cab' && !!state.manualControlState?.isManualMode;
 			document.body.classList.toggle('world3d-cab-view', mode === 'cab');
+			document.body.classList.toggle('world3d-passenger-view', mode === 'passenger');
 			document.body.classList.toggle('world3d-cab-manual', cabManual);
 			if (cabAssistButton.hidden === cabManual) cabAssistButton.hidden = !cabManual;
 			cab.visible = mode === 'cab';
 			cabControls.update(timestamp, mode === 'cab');
-			if (timestamp - environmentTime > 5000 || !environmentTime) {
+			const weather = state.weatherCardState?.currentWeatherData;
+			const automaticCondition = weather && !weather.unavailable ? weather.condition : null;
+			const condition = resolveEnvironmentWeather(automaticCondition, state.world3dEnvironment);
+			if (condition !== weatherKey || !environmentTime) {
 				environmentTime = timestamp;
-				const weather = state.weatherCardState?.currentWeatherData;
-				const automaticCondition = weather && !weather.unavailable ? weather.condition : null;
-				const condition = resolveEnvironmentWeather(automaticCondition, state.world3dEnvironment);
 				if (condition !== weatherKey) {
 					weatherKey = condition;
 					showWorldNotice('world3dWeather', condition ? `Weather: ${condition}` : 'Weather unavailable');
@@ -1986,11 +2175,17 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			precipGeometry.attributes.position.needsUpdate = true;
 			precipitation.position.set(vehicle.x, vehicle.y, vehicle.z);
 			const deltaSeconds = Math.max(0, Math.min(0.1, (timestamp - lastTimestamp) / 1000));
-			if (isSnow) snowDepth = Math.min(1, snowDepth + deltaSeconds * 0.0025);
-			else snowDepth = Math.max(0, snowDepth - deltaSeconds * 0.0008);
+			const snowMode = environment.snowCover || 'auto';
+			if (snowMode === 'off') snowDepth = 0;
+			else if (snowMode === 'light') snowDepth = 0.35;
+			else if (snowMode === 'deep') snowDepth = 1;
+			else if (theme.biome.id === 'snow') snowDepth = 0.8;
+			else if (isSnow) snowDepth = Math.min(1, snowDepth + deltaSeconds * 0.02);
+			else snowDepth = Math.max(0, snowDepth - deltaSeconds * 0.08);
 			groundSnow.material.opacity = Math.min(0.82, snowDepth * 0.85);
+			groundSnow.visible = !terrainStyle && snowDepth > 0;
+			terrainSnow.visible = terrainStyle && snowDepth > 0;
 			groundSnow.position.y = -0.085 + snowDepth * 0.045;
-			groundSnow.material.needsUpdate = true;
 			terrainSnow.position.y = 0.035 + snowDepth * 0.045;
 			cloudLayer.visible = true;
 			cloudLayer.rotation.y += deltaSeconds * 0.004;
@@ -1999,11 +2194,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			cloudMaterial.emissive.setHex(overcast ? 0x59646b : 0x97a2ac).multiplyScalar(0.06 + daylight * 0.94)
 				.lerp(cloudWarm.setHex(0xffb07a).multiplyScalar(warmLight), sunset * 0.6);
 			cloudUnderside.value.setRGB(1, 0.62, 0.3).multiplyScalar(sunset * Math.min(1, daylight * 3) * (overcast ? 0.3 : 0.85));
-			const speedKmh = Math.max(0, Number(state.manualControlState?.isManualMode
-				? state.manualControlState.currentSpeed : state.currentDisplaySpeed) || 0);
 			effectsTime += deltaSeconds;
 			const effectUniforms = effects.uniforms;
 			effectUniforms.uTime.value = effectsTime;
+			effectUniforms.uSnowCoverage.value = snowDepth;
 			const windTarget = windStrength(state.weatherCardState?.currentWeatherData?.windSpeed, weatherKey);
 			effectUniforms.uWind.value = THREE.MathUtils.lerp(effectUniforms.uWind.value, windTarget, Math.min(1, deltaSeconds * 0.5));
 			effectUniforms.uTrainPosition.value.copy(vehicle);
@@ -2019,6 +2213,17 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				camera.updateProjectionMatrix();
 				camera.position.copy(vehicle).add(new THREE.Vector3(0, 3.7, -7).applyQuaternion(vehicleTransform.quaternion));
 				cameraGoalTarget.copy(transformAt(distance + 60, 3.3).position);
+			} else if (mode === 'passenger') {
+				camera.fov = passengerFov;
+				camera.updateProjectionMatrix();
+				const carDistance = distance - (train.children.length > 1 ? 20 : 0);
+				const car = transformAt(carDistance);
+				camera.position.copy(car.position).add(new THREE.Vector3(1.05, 2.4, 2).applyQuaternion(car.quaternion));
+				const yaw = Math.atan2(63.95, 22) + passengerYaw;
+				const pitch = Math.atan2(-0.2, Math.hypot(63.95, 22)) + passengerPitch;
+				cameraGoalTarget.copy(camera.position).add(new THREE.Vector3(
+					Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)
+				).multiplyScalar(65).applyQuaternion(car.quaternion));
 			} else if (mode === 'front') {
 				camera.fov = 57;
 				camera.updateProjectionMatrix();
@@ -2059,6 +2264,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			smoothedCameraTarget.lerp(cameraGoalTarget, cameraBlend);
 			camera.position.copy(smoothedCameraPosition);
 			camera.lookAt(smoothedCameraTarget);
+			if (mode === 'cab') fitCabFrame();
 			cameraPoseReady = true;
 			sky.position.copy(camera.position);
 			cloudLayer.position.x = camera.position.x;
@@ -2124,11 +2330,20 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			ensurePostProcessing();
 			renderer.info.reset();
 			if (postProcessing) {
-				postProcessing.update({ daylight, sunset, lowSun, sun: projectedSun(sunDirection), overcast, tunnelBlend, cab: mode === 'cab' });
+				directMotionBlur?.dispose();
+				directMotionBlur = null;
+				postProcessing.update({ daylight, sunset, lowSun, sun: projectedSun(sunDirection), overcast, tunnelBlend, cab: mode === 'cab', motionBlur, highSpeed });
 				postInfo = postProcessing.render(deltaSeconds);
 			} else {
 				postInfo = null;
-				renderer.render(scene, camera);
+				if (motionBlur > 0.001) {
+					if (!directMotionBlur) directMotionBlur = createSpeedBlur(THREE, renderer);
+					directMotionBlur.render(scene, camera, motionBlur, mode === 'cab');
+				} else {
+					directMotionBlur?.dispose();
+					directMotionBlur = null;
+					renderer.render(scene, camera);
+				}
 			}
 			frameCount++;
 			if (!fpsStart) fpsStart = timestamp;
@@ -2142,13 +2357,19 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			if (lastTimestamp) {
 				frameAverage = frameAverage * 0.97 + Math.min(100, timestamp - lastTimestamp) * 0.03;
 				const targetFrameTime = 1000 / Math.max(1, targetFPS);
-				const canLowerResolution = adaptiveReductions < (state.isMobileDevice ? 3 : 1)
-					&& timestamp - lastAdaptiveChangeAt >= (state.isMobileDevice ? 3000 : 12000)
-					&& frameAverage > targetFrameTime * (state.isMobileDevice ? 1.55 : 2);
+				const canLowerResolution = qualityScale > graphics.minPixelRatio
+					&& timestamp - lastAdaptiveChangeAt >= (highSpeed ? 1500 : 3000)
+					&& frameAverage > targetFrameTime * 1.5;
 				if (canLowerResolution) {
 					qualityScale = Math.max(graphics.minPixelRatio, qualityScale - 0.15);
 					lastAdaptiveChangeAt = timestamp;
 					adaptiveReductions++;
+					renderer.setPixelRatio(highSpeed ? Math.min(qualityScale, 0.85) : qualityScale);
+					resize();
+				} else if (!highSpeed && qualityScale < graphics.pixelRatio && timestamp - lastAdaptiveChangeAt > 6000
+					&& frameAverage < targetFrameTime * 1.1) {
+					qualityScale = Math.min(graphics.pixelRatio, qualityScale + 0.05);
+					lastAdaptiveChangeAt = timestamp;
 					renderer.setPixelRatio(qualityScale);
 					resize();
 				}
@@ -2179,15 +2400,21 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			event.preventDefault();
 			return;
 		}
-		if (mode !== 'free') return;
-		pointer = { x: event.clientX, y: event.clientY, id: event.pointerId };
+		if (!['free', 'passenger'].includes(mode) || event.button !== 0) return;
+		pointer = { x: event.clientX, y: event.clientY, id: event.pointerId, passenger: mode === 'passenger' };
 		renderer.domElement.setPointerCapture(event.pointerId);
+		event.preventDefault();
 	}
 	function pointerMove(event) {
 		if (!pointer || pointer.id !== event.pointerId) return;
 		if (pointer.cab) { cabControls.pointerMove(event); return; }
-		orbitYaw += (event.clientX - pointer.x) * 0.008;
-		orbitPitch = Math.max(-0.8, Math.min(2, orbitPitch + (event.clientY - pointer.y) * 0.01));
+		if (pointer.passenger) {
+			passengerYaw = Math.max(-1.1, Math.min(1.1, passengerYaw + (event.clientX - pointer.x) * 0.006));
+			passengerPitch = Math.max(-0.7, Math.min(0.7, passengerPitch - (event.clientY - pointer.y) * 0.006));
+		} else {
+			orbitYaw += (event.clientX - pointer.x) * 0.008;
+			orbitPitch = Math.max(-0.8, Math.min(2, orbitPitch + (event.clientY - pointer.y) * 0.01));
+		}
 		pointer.x = event.clientX;
 		pointer.y = event.clientY;
 	}
@@ -2211,8 +2438,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	resize();
 	raf = requestAnimationFrame(render);
 	return {
-		setMode(value) { mode = value; },
-		setGeoScenery(value) { geoScenery = value; cell = null; },
+		setMode(value) { mode = value; pointer = null; },
+		setGeoScenery(value) { geoScenery = value; cell = null; sceneryRevision++; },
 		setTerrainStyle(enabled) {
 			terrainStyle = !!enabled;
 			ground.visible = !terrainStyle;
@@ -2222,6 +2449,12 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			hills.visible = !terrainStyle;
 			cell = null;
 			terrainCell = null;
+			sceneryRevision++;
+			terrainRevision++;
+			if (!terrainStyle) {
+				// A cancelled terrain job must be rescheduled if Terrain is enabled again.
+				terrainBuildKey = '';
+			}
 		},
 		setSatelliteScenery(imagery) {
 			satelliteTexture?.dispose();
@@ -2241,6 +2474,12 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			resize();
 		},
 		zoom(inward) {
+			if (mode === 'passenger') {
+				passengerFov = Math.max(36, Math.min(84, passengerFov + (inward ? -6 : 6)));
+				camera.fov = passengerFov;
+				camera.updateProjectionMatrix();
+				return;
+			}
 			if (mode === 'cab') {
 				cabFov = Math.max(36, Math.min(68, cabFov + (inward ? -6 : 6)));
 				camera.fov = cabFov;
@@ -2252,7 +2491,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		cabWheel(event) { return mode === 'cab' && state.manualControlState?.isManualMode && cabControls.wheel(event); },
 		toggleWipers() { return cabControls.toggleWipers(); },
 		toggleCabDisplays(visible) { return cabControls.toggleDisplays(visible); },
-		getStats() { return { frames: frameCount, distance: world?.distanceAt(state.index, state.progress), stationCount: world?.stations.length, portalCount: world?.portals.length,
+		getCabControlScreenPosition(action) { return cabControls.getControlScreenPosition(action); },
+		resetStreamingStats() { streaming.resetStats(); },
+		getStats() { return { frames: frameCount, cameraMode: mode, passengerCar: mode === 'passenger' ? Math.min(1, (train?.children.length || 1) - 1) : null, distance: world?.distanceAt(state.index, state.progress), stationCount: world?.stations.length, portalCount: world?.portals.length,
 			underground: world?.isTunnelAt(world.distanceAt(state.index, state.progress)), weather: weatherKey || null, groundOpenings: groundOpeningCount,
 			terrainStyle, terrainTriangles: terrain.geometry.index?.count / 3 || 0,
 			terrainVertices: terrain.geometry.attributes.position?.count || 0,
@@ -2261,6 +2502,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			cameraFov: camera.fov,
 			cameraPosition: camera.position.toArray(),
 			cameraTarget: smoothedCameraTarget.toArray(),
+			passengerLook: [passengerYaw, passengerPitch],
 			origin: origin && { ...origin },
 			tunnelBlend,
 			exposure: renderer.toneMappingExposure,
@@ -2280,6 +2522,16 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			postProcessing: !!postProcessing,
 			sunRays: !!postProcessing?.sunRaysEnabled,
 			biome: theme.biome.id,
+			biomeChunkKm: normalizeBiomeChunkKm(state.world3dEnvironment?.biomeChunkKm),
+			highSpeedDetail: highSpeed,
+			motionBlur,
+			snowDepth,
+			buildings: scenery?.userData.buildingCount || 0,
+			roads: scenery?.userData.roadCount || 0,
+			streaming: streaming.stats(),
+			sceneryCachedCells: sceneryCellCache.size,
+			geometries: renderer.info.memory.geometries,
+			textures: renderer.info.memory.textures,
 			season: theme.season,
 			groundCover: groundCoverCount,
 			rocks: rockCount,
@@ -2308,6 +2560,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			mappedFeatures: scenery?.userData.mappedFeatureCount || 0 }; },
 		dispose() {
 			disposed = true;
+			streaming.clear();
 			if (raf) cancelAnimationFrame(raf);
 			window.removeEventListener('resize', resize);
 			resizeObserver.disconnect();
@@ -2334,16 +2587,17 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			precipGeometry.dispose();
 			precipitation.material.dispose();
 					ground.geometry.dispose();
-			groundSnow.geometry.dispose();
+			if (groundSnow.geometry !== ground.geometry) groundSnow.geometry.dispose();
 			groundSnow.material.dispose();
 					terrain.geometry.dispose();
-					terrainSnow.geometry.dispose();
+					if (terrainSnow.geometry !== terrain.geometry) terrainSnow.geometry.dispose();
 					terrain.material.dispose();
 			underlay.geometry.dispose();
 			underlay.material.dispose();
 			hills.traverse(object => object.geometry?.dispose());
 			hillInstances.dispose();
 			treeModels.forEach(model => { model.bark?.dispose(); model.leaves?.dispose(); });
+			distantTreeModels.forEach(model => { model.bark?.dispose(); model.leaves?.dispose(); });
 			stars.geometry.dispose();
 			stars.material.dispose();
 			moon.geometry.dispose();
@@ -2359,6 +2613,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			rockGeometries.forEach(geometry => geometry.dispose());
 			Object.values(buildingKits).forEach(geometry => geometry.dispose());
 			releasePostProcessing();
+			directMotionBlur?.dispose();
 			envTarget?.dispose();
 			pmremGenerator?.dispose();
 			birchTexture.dispose();

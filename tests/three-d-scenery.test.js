@@ -44,6 +44,29 @@ describe('landscape-themed corridor scenery', () => {
 	const path = createRoutePath([{ lng: 8, lat: 46.8 }, { lng: 8.12, lat: 46.8 }]);
 	const theme = (id, season = 'summer', overrides = {}) => ({ biome: { ...BIOMES[id], ...overrides }, season });
 	const species = scene => new Set(scene.trees.map(tree => tree.species));
+	it('grows a dense jungle without farms, and batches a city of towers and streets', () => {
+		const jungle = generateCorridorScenery(path, 2000, false, true, theme('jungle'));
+		const pine = generateCorridorScenery(path, 2000, false, true, theme('pine'));
+		expect(jungle.trees.length).toBeGreaterThan(pine.trees.length * 1.2);
+		expect(jungle.fields).toHaveLength(0);
+		expect(jungle.buildings).toHaveLength(0);
+		const city = generateCorridorScenery(path, 2000, false, true, theme('city'));
+		expect(city.buildings.length).toBeGreaterThan(50);
+		expect(city.buildings.some(building => building.kit === 'skyscraper' && building.height >= 45)).toBe(true);
+		expect(city.roads.length).toBeGreaterThanOrEqual(8);
+		expect(generateCorridorScenery(path, 2000, true, true, theme('city')).buildings.length).toBeLessThan(city.buildings.length);
+		for (const building of city.buildings) expect(path.project(building).error).toBeGreaterThan(50);
+		const normal = generateCorridorSceneryRange(path, 1800, 2200, true, theme('city'));
+		const fast = generateCorridorSceneryRange(path, 1800, 2200, true, theme('city'), 0.55);
+		expect(fast.buildings.length).toBe(normal.buildings.length / 2);
+		expect(fast.buildings.some(building => building.kit === 'skyscraper')).toBe(true);
+	});
+	it('resolves streamed cells independently across a biome boundary', () => {
+		const resolve = along => theme(along < 2000 ? 'jungle' : 'city');
+		const scene = generateCorridorSceneryRange(path, 1800, 2200, false, resolve);
+		expect(scene.buildings.every(building => building.along >= 2000)).toBe(true);
+		expect(scene.trees.some(tree => tree.along < 2000)).toBe(true);
+	});
 
 	it('is deterministic and uses each theme tree mix', () => {
 		const pine = generateCorridorScenery(path, 2000, false, true, theme('pine'));

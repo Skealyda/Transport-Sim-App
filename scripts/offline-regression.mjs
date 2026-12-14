@@ -38,6 +38,12 @@ try {
 	await page.locator('label[for="manualMode"]').click();
 	await page.locator('#transportMode').selectOption('train');
 	await page.locator('#simulateDialog .btn-primary-compact').click();
+	await page.waitForFunction(() => window.state.movingFeature?.getStyle()?.getImage()?.getImageState() === 2);
+	const trainIcon = await page.evaluate(() => {
+		const image = window.state.movingFeature.getStyle().getImage();
+		return { size: image.getSize(), scale: image.getScale() };
+	});
+	assert.ok(trainIcon.size[0] * trainIcon.scale >= 50, 'offline train icon is loaded and visible');
 	await page.locator('#toggle3DBtn').click();
 	await page.waitForFunction(() => window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
 	await page.locator('#world3dCab').click();
@@ -46,6 +52,10 @@ try {
 		window.updateAccelerationFromSlider(30);
 	});
 	await page.waitForFunction(() => window.state.world3D.getStats().cabTelemetry.speed > 1, null, { timeout: 30000 });
+	await page.waitForFunction(() => window.getCabMiniMapStats()?.visible);
+	assert.ok(await page.locator('#world3dCabMiniMap .ol-viewport').isVisible(), 'offline minimap remains visible');
+	assert.equal(await page.evaluate(() => window.getCabMiniMapStats().rotation), 0, 'offline minimap stays north-up');
+	await page.waitForFunction(() => document.getElementById('world3dMiniMapStatus').textContent.includes('unavailable'));
 	const maps = await page.evaluate(async () => {
 		const cache = await caches.open('transport-map-tiles');
 		const entries = await cache.keys();
@@ -55,7 +65,7 @@ try {
 	});
 	assert.equal(maps.newTileAvailable, false, 'new map data still needs connectivity');
 	assert.deepEqual(errors, [], 'no uncaught offline gameplay errors');
-	console.log('Offline app-shell reload, saved routes, lazy 3D assets, cab HUD and train movement passed');
+	console.log('Offline app-shell reload, saved routes, 2D train icon, lazy 3D assets, cab HUD and train movement passed');
 	console.log('Offline map availability:', JSON.stringify(maps));
 	await context.close();
 } finally {

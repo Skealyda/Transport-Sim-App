@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	BIOME_IDS, BIOMES, foliagePalette, normalizeBiomeSetting, pickSpecies, resolveBiome, seasonFor, selectBiome, treeMixFor, variedColour
+	BIOME_IDS, BIOMES, biomeAtDistance, normalizeBiomeChunkKm, foliagePalette, normalizeBiomeSetting, pickSpecies, resolveBiome, seasonFor, selectBiome, treeMixFor, variedColour
 } from '../js/modules/three-d/biomes.js';
 import { SPECIES, TREE_SPECIES } from '../js/modules/three-d/treeModels.js';
 import { lunarDirection, moonIllumination, celestialToScene } from '../js/modules/three-d/celestial.js';
@@ -11,6 +11,21 @@ const october = new Date('2024-10-15T12:00:00Z');
 const january = new Date('2024-01-15T12:00:00Z');
 
 describe('landscape themes', () => {
+	it('keeps random biomes stable within 25 km chunks and changes at each boundary', () => {
+		const point = { lat: 11, lng: 78 };
+		const first = biomeAtDistance(point, 0);
+		expect(biomeAtDistance(point, 24999.99)).toBe(first);
+		expect(biomeAtDistance(point, 25000)).not.toBe(first);
+		const ids = Array.from({ length: 30 }, (_, i) => biomeAtDistance(point, i * 25000));
+		expect(new Set(ids)).toEqual(new Set(BIOME_IDS));
+		expect(ids.every((id, i) => i === 0 || id !== ids[i - 1])).toBe(true);
+		expect(resolveBiome(point, july, 'random', 25000).biome.id).toBe(ids[1]);
+		expect(biomeAtDistance(point, 1000, 1)).not.toBe(first);
+		expect(normalizeBiomeChunkKm(undefined)).toBe(25);
+		expect(normalizeBiomeChunkKm('0')).toBe(25);
+		expect(normalizeBiomeChunkKm('150')).toBe(100);
+		expect(normalizeBiomeSetting('random')).toBe('random');
+	});
 	it('chooses a theme from latitude, longitude and month', () => {
 		expect(selectBiome({ lat: 46.8, lng: 8.2 }, july)).toBe('pine');
 		expect(selectBiome({ lat: 46.8, lng: 8.2 }, october)).toBe('autumn');

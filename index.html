@@ -1313,6 +1313,9 @@
                     <label for="world3dBiomeSetting">Landscape
                         <select id="world3dBiomeSetting" onchange="set3DEnvironmentBiome(this.value)">
                             <option value="auto">Automatic (location and month)</option>
+                            <option value="random">Random biomes along the route</option>
+                            <option value="jungle">Dense Jungle</option>
+                            <option value="city">City and skyscrapers</option>
                             <option value="pine">Pine Woods</option>
                             <option value="autumn">Autumn Woods</option>
                             <option value="desert">Desert Canyon</option>
@@ -1323,13 +1326,43 @@
                             <option value="coast">Coast</option>
                         </select>
                     </label>
+                    <label for="world3dBiomeChunkKm">Biome proximity (km)
+                        <input id="world3dBiomeChunkKm" type="number" min="1" max="100" step="1" value="25" disabled onchange="set3DEnvironmentBiomeChunkKm(this.value)">
+                    </label>
+                    <label for="world3dSnowCover">Snow layer
+                        <select id="world3dSnowCover" onchange="set3DEnvironmentSnowCover(this.value)">
+                            <option value="auto">Automatic (biome and weather)</option>
+                            <option value="off">Off</option>
+                            <option value="light">Light cover</option>
+                            <option value="deep">Deep cover</option>
+                        </select>
+                    </label>
                     <label class="world3d-hud-toggle" for="world3dHudVisibleSetting">
-                        <span>Digital HUD</span>
+                        <span>Dashboard displays</span>
                         <input id="world3dHudVisibleSetting" type="checkbox" checked onchange="set3DEnvironmentHud(this.checked)">
                         <span>Show in 3D cabin</span>
                     </label>
+                    <label for="world3dWindshieldColor">Windshield glass color
+                        <input id="world3dWindshieldColor" type="color" value="#a7d8e8" oninput="set3DWindshieldColor(this.value)">
+                    </label>
+                    <label for="world3dWindshieldTransparency">Glass transparency
+                        <input id="world3dWindshieldTransparency" type="range" min="0" max="100" step="1" value="90" oninput="set3DWindshieldTransparency(this.value)">
+                        <output id="world3dWindshieldValue" for="world3dWindshieldTransparency">90% transparent</output>
+                    </label>
+                    <label for="world3dMiniMapLayerSetting">Minimap layer
+                        <select id="world3dMiniMapLayerSetting" onchange="set3DMiniMapLayer(this.value)">
+                            <option value="dark">Dark streets (default)</option>
+                            <option value="light">Light streets</option>
+                            <option value="current">Use main map layer</option>
+                        </select>
+                    </label>
+                    <label for="world3dMiniMapZoomSetting">Minimap zoom
+                        <input id="world3dMiniMapZoomSetting" type="range" min="10" max="18" step="1" value="15" oninput="set3DMiniMapZoom(this.value)">
+                        <output id="world3dMiniMapZoomValue" for="world3dMiniMapZoomSetting">15</output>
+                    </label>
                 </div>
                 <p>These overrides affect the 3D scene only and are saved on this device.</p>
+                <p>Map data: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a>.</p>
             </div>
             <div style="margin-bottom: 20px;">
                 <label for="targetFPSSelect" style="display: block; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: #e2e8f0;">Simulation FPS Limit</label>
@@ -1555,12 +1588,16 @@
             </div>
         </div>
 
-        <div id="map">
-            <div id="world3dContainer" aria-label="3D simulation view" style="display:none;"></div>
+        <div id="mapFrame" class="map-frame"><div id="map">
+            <div id="world3dContainer" aria-label="3D simulation view" style="display:none;">
+                <div id="world3dGlass" class="world3d-windshield" aria-hidden="true"></div>
+                <div class="world3d-passenger-frame" aria-hidden="true"><span>PASSENGER WINDOW - DRAG TO LOOK</span></div>
+            </div>
             <div id="world3dControls" class="world3d-controls" style="display:none;" aria-label="3D camera controls">
                 <div class="world3d-camera-buttons" role="group" aria-label="Camera view">
                     <button id="world3dChase" type="button" aria-pressed="true">Chase</button>
                     <button id="world3dCab" type="button" aria-pressed="false">Cab</button>
+                    <button id="world3dPassenger" type="button" aria-pressed="false" title="Passenger window: drag or touch to look around, use camera controls to zoom">Passenger</button>
                     <button id="world3dFront" type="button" aria-pressed="false">Front</button>
                     <button id="world3dSide" type="button" aria-pressed="false">Side</button>
                     <button id="world3dRoof" type="button" aria-pressed="false">Roof</button>
@@ -1579,6 +1616,7 @@
                         <select id="world3dMobileCameraSelect">
                             <option value="chase">Chase</option>
                             <option value="cab">Cab</option>
+                            <option value="passenger">Passenger window</option>
                             <option value="front">Front</option>
                             <option value="side">Side</option>
                             <option value="roof">Roof</option>
@@ -1587,42 +1625,85 @@
                     </label>
                     <button id="world3dMobileZoomOut" type="button" aria-label="Zoom out">−</button>
                     <button id="world3dMobileZoomIn" type="button" aria-label="Zoom in">+</button>
-                    <button id="world3dMobileTerrain" type="button" aria-pressed="false" title="Toggle procedural rolling terrain">Terrain</button>
-                    <button id="world3dMobileHudToggle" type="button" aria-pressed="true">HUD</button>
+                    <button id="world3dMobileTerrain" type="button" aria-pressed="false" title="Toggle procedural rolling terrain">Land</button>
+                    <button id="world3dMobileHudToggle" type="button" aria-pressed="true" title="Toggle physical dashboard displays">DMI</button>
+                    <button id="world3dMobileAssist" type="button" aria-pressed="false" title="Show accessible touch controls">Drive</button>
                     <button id="world3dMobileBack" type="button">2D</button>
                 </div>
                 <span id="world3dStatus" role="status" hidden></span>
+                <div class="world3d-quick-environment" aria-label="Quick 3D environment settings">
+                    <label for="world3dQuickWeather">Weather
+                        <select id="world3dQuickWeather" onchange="set3DEnvironmentWeather(this.value)">
+                            <option value="live">Live</option><option value="clear">Clear</option>
+                            <option value="cloudy">Cloudy</option><option value="rain">Rain</option>
+                            <option value="snow">Snow</option><option value="fog">Fog</option>
+                        </select>
+                    </label>
+                    <label for="world3dQuickBiome">Biome
+                        <select id="world3dQuickBiome" onchange="set3DEnvironmentBiome(this.value)">
+                            <option value="auto">Automatic</option><option value="random">Random</option>
+                            <option value="jungle">Jungle</option><option value="city">City</option>
+                            <option value="pine">Pine Woods</option><option value="autumn">Autumn Woods</option>
+                            <option value="desert">Desert</option><option value="bamboo">Bamboo</option>
+                            <option value="savanna">Savanna</option><option value="snow">Snow</option>
+                            <option value="moor">Moor</option><option value="coast">Coast</option>
+                        </select>
+                    </label>
+                </div>
                 <span id="world3dWeather" role="status" hidden></span>
                 <input id="world3dDataFile" type="file" accept=".geojson,.json,application/geo+json,application/json" hidden>
-                <a id="world3dAttribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="display:none;">© OpenStreetMap contributors</a>
             </div>
             <section id="world3dMobileHud" class="world3d-mobile-hud" aria-label="Compact digital driving information" hidden>
                 <div><span id="world3dHudSpeed">0</span><small>km/h</small></div>
                 <div class="world3d-hud-next"><strong id="world3dHudNext">End of line</strong><small><b id="world3dHudDistance">0 m</b> · <b id="world3dHudEta">ETA --</b></small></div>
                 <div><small>LIMIT</small><strong id="world3dHudLimit">0</strong></div>
             </section>
-            <section id="world3dMobileDrive" class="world3d-mobile-drive" aria-label="Mobile train controls" hidden>
-                <div class="world3d-mobile-readout">
-                    <div><span id="world3dMobileSpeed">0</span><small> km/h</small></div>
-                    <div class="world3d-mobile-limit">
+            <section id="world3dMobileDrive" class="world3d-cab-dashboard" aria-label="Train dashboard" hidden>
+                <div class="world3d-cab-pod world3d-cab-driver">
+                    <div class="world3d-cab-title">DRIVER DISPLAY <span id="world3dCabMode">MANUAL</span></div>
+                    <div class="world3d-cab-stat-screen" data-cab-display>
+                        <div class="world3d-cab-readout"><strong id="world3dMobileSpeed">0</strong><small>km/h</small></div>
+                        <div class="world3d-cab-stats"><span id="world3dCabStats">G 0.00 · Grade 0%</span><span id="world3dCabDoors">Doors closed</span></div>
+                        <div id="world3dCabAutoStats" class="world3d-cab-auto-stats" hidden>Limit <strong id="world3dCabAutoLimit">120</strong> km/h</div>
+                    </div>
+                    <div class="world3d-cab-limit" data-cab-control>
                         <button id="world3dMobileLimitDown" type="button" aria-label="Reduce speed limit">−</button>
-                        <span><small>LIMIT</small><strong id="world3dMobileLimit">0</strong></span>
-                        <button id="world3dMobileLimitUp" type="button" aria-label="Increase speed limit">+</button>
+                        <span><small>LIMIT</small><input id="world3dMobileLimit" type="number" min="0" max="120" step="5" value="0" aria-label="Selected speed limit"></span>
+                        <button id="world3dMobileLimitUp" data-cab-action="limit" type="button" aria-label="Increase speed limit">+</button>
+                    </div>
+                    <label class="world3d-cab-slider" data-cab-control for="world3dCabPower">Power <output id="world3dCabPowerValue">0%</output><input id="world3dCabPower" data-cab-action="power" type="range" min="0" max="100" value="0" step="1"></label>
+                    <label class="world3d-cab-slider" data-cab-control for="world3dCabBrake">Brake <output id="world3dCabBrakeValue">0%</output><input id="world3dCabBrake" data-cab-action="brake" type="range" min="0" max="100" value="0" step="1"></label>
+                    <div class="world3d-cab-drive-modes" role="group" aria-label="Driving mode" data-cab-control>
+                        <button type="button" data-drive-mode="brake">Brake</button>
+                        <button type="button" data-drive-mode="coast" class="is-active">Coast</button>
+                        <button type="button" data-drive-mode="power">Power</button>
                     </div>
                 </div>
-                <div class="world3d-mobile-drive-modes" role="group" aria-label="Driving lever">
-                    <button type="button" data-drive-mode="brake" class="world3d-mobile-action">Brake</button>
-                    <button type="button" data-drive-mode="coast" class="world3d-mobile-action is-active">Coast</button>
-                    <button type="button" data-drive-mode="power" class="world3d-mobile-action">Power</button>
+                <div class="world3d-cab-pod world3d-cab-navigation">
+                    <div class="world3d-cab-title">NAVIGATION <span id="world3dCabSchedule">On time</span></div>
+                    <div class="world3d-cab-gps" data-cab-display>
+                        <div class="world3d-cab-minimap-frame">
+                            <div id="world3dCabMiniMap" class="world3d-cab-minimap" aria-label="North-up minimap"></div>
+                            <span class="world3d-cab-north" aria-hidden="true">N ▲</span>
+                            <div class="world3d-minimap-zoom" role="group" aria-label="Minimap zoom">
+                                <button id="world3dMiniMapZoomIn" type="button" aria-label="Zoom minimap in">+</button>
+                                <button id="world3dMiniMapZoomOut" type="button" aria-label="Zoom minimap out">−</button>
+                            </div>
+                            <span id="world3dMiniMapStatus" role="status" hidden></span>
+                        </div>
+                        <strong id="world3dCabNext">End of line</strong>
+                        <span id="world3dCabEta">ETA --</span>
+                    </div>
+                    <div class="world3d-cab-utilities" role="group" aria-label="Train controls" data-cab-control>
+                        <button id="world3dMobileDoors" data-cab-action="doors" type="button">Doors</button>
+                        <button id="world3dMobileHorn" data-cab-action="horn" type="button">Horn</button>
+                        <button id="world3dMobileWiper" data-cab-action="wiper" type="button">Wiper</button>
+                        <button id="world3dMobileAutopilot" data-cab-action="autopilot" type="button">Auto</button>
+                        <button id="world3dCabScreens" data-cab-action="screens" type="button" aria-pressed="true">DMI</button>
+                        <button id="world3dMobileEmergency" data-cab-action="stop" type="button" class="emergency">Stop</button>
+                    </div>
+                    <p id="world3dMobileHint" role="status">Manual control</p>
                 </div>
-                <div class="world3d-mobile-utilities" role="group" aria-label="Train controls">
-                    <button id="world3dMobileDoors" type="button">Doors</button>
-                    <button id="world3dMobileHorn" type="button">Horn</button>
-                    <button id="world3dMobileWiper" type="button">Wiper</button>
-                    <button id="world3dMobileAutopilot" type="button">Auto</button>
-                    <button id="world3dMobileEmergency" type="button" class="emergency">Stop</button>
-                </div>
-                <p id="world3dMobileHint">Manual control</p>
             </section>
             <!-- Weather Effects Container -->
             <div id="weatherEffectsContainer"></div>
@@ -2002,6 +2083,16 @@
                             </div>
                         </div>
                     </div>
+                </div>
+            </div>
+        </div>
+
+            <div class="map-credits" role="group" aria-label="Map data credits">
+                <div id="mapTileAttribution"></div>
+                <div id="world3dMiniMapAttribution"></div>
+                <div id="world3dAttribution" hidden>
+                    <span id="world3dImageryAttribution" hidden>Imagery &copy; Esri</span>
+                    <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a>
                 </div>
             </div>
         </div>

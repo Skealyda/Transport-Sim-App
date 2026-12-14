@@ -72,16 +72,19 @@ export function createTerrainField(path) {
 				ax: start.x + (end.x - start.x) * from,
 				az: start.z + (end.z - start.z) * from,
 				bx: start.x + (end.x - start.x) * to,
-				bz: start.z + (end.z - start.z) * to
+				bz: start.z + (end.z - start.z) * to,
+				fromDistance: startDistance + length * from,
+				toDistance: startDistance + length * to
 			};
 			insertSegment(routeIndex, segment);
 		}
 	}
 
-	function routeOffsetAt(x, z) {
+	function nearestRouteAt(x, z) {
 		const candidates = routeIndex.get(cellKey(Math.floor(x / CELL_SIZE), Math.floor(z / CELL_SIZE)));
-		if (!candidates) return Infinity;
+		if (!candidates) return { routeOffset: Infinity, routeDistance: Infinity };
 		let nearest = Infinity;
+		let routeDistance = Infinity;
 		for (const segment of candidates) {
 			const dx = segment.bx - segment.ax;
 			const dz = segment.bz - segment.az;
@@ -90,20 +93,23 @@ export function createTerrainField(path) {
 				? Math.max(0, Math.min(1, ((x - segment.ax) * dx + (z - segment.az) * dz) / lengthSquared))
 				: 0;
 			const distance = Math.hypot(x - segment.ax - dx * fraction, z - segment.az - dz * fraction);
-			if (distance < nearest) nearest = distance;
+			if (distance < nearest) {
+				nearest = distance;
+				routeDistance = segment.fromDistance + (segment.toDistance - segment.fromDistance) * fraction;
+			}
 		}
-		return nearest;
+		return { routeOffset: nearest, routeDistance };
 	}
 
 	function sample(x, z) {
-		const routeOffset = routeOffsetAt(x, z);
+		const { routeOffset, routeDistance } = nearestRouteAt(x, z);
 		const broad = valueNoise(x / 1450, z / 1450, 1);
 		const rolling = valueNoise(x / 590, z / 590, 2);
 		const local = valueNoise(x / 230, z / 230, 3);
 		const detail = valueNoise(x / 82, z / 82, 4);
 		const height = Math.max(0, Math.min(72, 24 + broad * 23 + rolling * 13 + local * 6 + detail * 2));
 		const blend = smoothstep(Math.max(0, Math.min(1, (routeOffset - 18) / 222)));
-		return { height: height * blend, routeOffset, variation: rolling * 0.5 + broad * 0.5 };
+		return { height: height * blend, routeOffset, routeDistance, variation: rolling * 0.5 + broad * 0.5 };
 	}
 
 	return {

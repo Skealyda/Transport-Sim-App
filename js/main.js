@@ -29,8 +29,9 @@ import { calculateGForces, updateGForceDisplay, calculateStoppingDistance, calcu
 import { activateEmergencyBraking, announceEmergency, activateEmergencyVisuals, playEmergencyAudio, updateEmergencyStopDistance, monitorSafetyStatus, updatePassengerAlertLevel, isDecelerating, calculateExpectedDeceleration, clearEmergencyState, testEmergencyBraking, initializeSafetySystem } from './modules/safety.js';
 import { toggleFullscreenMode, enterFullscreenMode, exitFullscreenMode, showFullscreenExitHint, handleEscapeKey } from './modules/fullscreen.js';
 import { updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches, toggleCareerSettingsSection, refreshCareerSettingsVisibility, loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentBiome, set3DEnvironmentHud, setPowerSavingMode } from './modules/settings.js';
+import { set3DEnvironmentBiomeChunkKm, set3DEnvironmentSnowCover, set3DWindshieldColor, set3DWindshieldTransparency, set3DMiniMapLayer, set3DMiniMapZoom } from './modules/settings.js';
 import { toggleFuelEfficiency, calculateCoastingDistance, calculateIntelligentAcceleration } from './modules/intelligentControl.js';
-import { toggle3DMode, initWorld3DControls } from './modules/world3d.js';
+import { toggle3DMode, initWorld3DControls, getCabMiniMapStats } from './modules/world3d.js';
 import { loadClientConfig } from './modules/net/config.js';
 import { changeHUDTheme, selectHUDTheme, toggleCustomTheme, resetHUDTheme, initializeHUDTheme, updateHUDOpacity, initializeHUDOpacity, updateHUDBgOpacity, updateHUDTextOpacity, updateHUDColor, updateHUDBackgroundColor, updateHUDBackground, applyCustomHUDColors, applyComprehensiveHUDColors, applyColorPreset, applyHUDPreset, updateHUDScale, updateHUDGlow, saveHUDProfile, loadHUDProfile, deleteHUDProfile, refreshHUDProfileDropdown, initializeHUDDragging, addDragHandle, addResizeHandles, saveHUDElementPosition, loadHUDElementPosition, resetHUDPositions, toggleHUDEditMode, showHUDCustomizeDialog, closeHUDCustomizeDialog, saveAllSettings, loadAllSettings, loadHUDPositions, setupAutoSave, loadHUDCustomizationSettings, updateStationDelay, updateStationDelayDisplay, resetHUDCustomization, exportHUDLayoutToFile, importHUDLayoutFromPicker, handleHUDLayoutImport } from './modules/hudCustomization.js';
 import { toggleCurrency, addCoach, removeCoach, resetCareerMode, initCareerMode, isAtStop, updateEconomyHUD, toggleEconomyPanelCollapsed, getCareerState } from './modules/careerMode.js';
@@ -129,6 +130,7 @@ window.closeControlPanel = closeControlPanel;
 window.toggleFullscreenMode = toggleFullscreenMode;
 // 3D Mode
 window.toggle3DMode = toggle3DMode;
+window.getCabMiniMapStats = getCabMiniMapStats;
 // HUD Customization
 window.changeHUDTheme = changeHUDTheme;
 window.selectHUDTheme = selectHUDTheme;
@@ -182,6 +184,12 @@ window.set3DEnvironmentTimeMode = set3DEnvironmentTimeMode;
 window.set3DEnvironmentTime = set3DEnvironmentTime;
 window.set3DEnvironmentWeather = set3DEnvironmentWeather;
 window.set3DEnvironmentBiome = set3DEnvironmentBiome;
+window.set3DMiniMapLayer = set3DMiniMapLayer;
+window.set3DMiniMapZoom = set3DMiniMapZoom;
+window.set3DEnvironmentBiomeChunkKm = set3DEnvironmentBiomeChunkKm;
+window.set3DEnvironmentSnowCover = set3DEnvironmentSnowCover;
+window.set3DWindshieldColor = set3DWindshieldColor;
+window.set3DWindshieldTransparency = set3DWindshieldTransparency;
 window.set3DEnvironmentHud = set3DEnvironmentHud;
 window.setCoachType = setCoachType;
 window.saveApiConnectionSettings = saveApiConnectionSettings;

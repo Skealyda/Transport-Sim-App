@@ -9,7 +9,8 @@ import { setSpeedometerMode, updateSpeedometer } from './speedometer.js';
 import { updateSegmentSpeedSign } from './segmentSpeedSign.js';
 import { refreshActiveVehicleStyles } from './vehicle.js';
 import { defaultGraphicsQuality, normalizeGraphicsQuality, resolveGraphicsQuality } from './graphicsQuality.js';
-import { normalizeBiomeSetting } from './three-d/biomes.js';
+import { normalizeBiomeSetting, normalizeBiomeChunkKm } from './three-d/biomes.js';
+import { normalizeCabAppearance, normalizeCabMiniMapSettings } from './three-d/cabAppearance.js';
 import { getLocalClientConfig, saveLocalClientConfig, clearLocalClientConfig } from './net/config.js';
 import { resetGoogleSatelliteConfiguration } from './net/googleTiles.js';
 
@@ -117,7 +118,7 @@ function applyMapContainerSizeToDOM() {
 
 	const mapEl = document.getElementById('map');
 	if (mapEl) {
-		mapEl.style.width = `${widthPercent}%`;
+		document.getElementById('mapFrame').style.width = `${widthPercent}%`;
 		mapEl.style.height = `${Math.round(heightPx)}px`;
 		mapEl.style.minHeight = '400px';
 		setTimeout(() => {
@@ -154,7 +155,8 @@ function updateGraphicsQualityUI() {
 }
 
 function persist3DEnvironment() {
-	try { localStorage.setItem(WORLD3D_ENVIRONMENT_KEY, JSON.stringify(state.world3dEnvironment)); } catch {}
+	try { localStorage.setItem(WORLD3D_ENVIRONMENT_KEY, JSON.stringify(state.world3dEnvironment)); }
+	catch (error) { console.warn('Unable to save 3D environment settings on this device.', error); }
 }
 
 function update3DEnvironmentUI() {
@@ -168,10 +170,63 @@ function update3DEnvironmentUI() {
 		time.disabled = environment.timeMode !== 'custom';
 	}
 	if (weather) weather.value = environment.weather;
+	const quickWeather = document.getElementById('world3dQuickWeather');
+	if (quickWeather) quickWeather.value = environment.weather;
 	const biome = document.getElementById('world3dBiomeSetting');
 	if (biome) biome.value = normalizeBiomeSetting(environment.biome);
+	const quickBiome = document.getElementById('world3dQuickBiome');
+	if (quickBiome) quickBiome.value = normalizeBiomeSetting(environment.biome);
+	const proximity = document.getElementById('world3dBiomeChunkKm');
+	if (proximity) {
+		proximity.value = String(normalizeBiomeChunkKm(environment.biomeChunkKm));
+		proximity.disabled = environment.biome !== 'random';
+	}
+	const snow = document.getElementById('world3dSnowCover');
+	if (snow) snow.value = environment.snowCover || 'auto';
 	const hud = document.getElementById('world3dHudVisibleSetting');
 	if (hud) hud.checked = environment.hudVisible !== false;
+	const appearance = normalizeCabAppearance(environment);
+	const glassColor = document.getElementById('world3dWindshieldColor');
+	const glassTransparency = document.getElementById('world3dWindshieldTransparency');
+	if (glassColor) glassColor.value = appearance.windshieldColor;
+	if (glassTransparency) glassTransparency.value = String(appearance.windshieldTransparency);
+	const glassValue = document.getElementById('world3dWindshieldValue');
+	if (glassValue) glassValue.textContent = `${appearance.windshieldTransparency}% transparent`;
+	const miniMap = normalizeCabMiniMapSettings(environment);
+	const miniMapLayer = document.getElementById('world3dMiniMapLayerSetting');
+	const miniMapZoom = document.getElementById('world3dMiniMapZoomSetting');
+	if (miniMapLayer) miniMapLayer.value = miniMap.miniMapLayer;
+	if (miniMapZoom) miniMapZoom.value = String(miniMap.miniMapZoom);
+	const zoomValue = document.getElementById('world3dMiniMapZoomValue');
+	if (zoomValue) zoomValue.textContent = String(miniMap.miniMapZoom);
+}
+
+export function set3DMiniMapLayer(value) {
+	Object.assign(state.world3dEnvironment, normalizeCabMiniMapSettings({ ...state.world3dEnvironment, miniMapLayer: value }));
+	persist3DEnvironment();
+	update3DEnvironmentUI();
+	document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
+}
+
+export function set3DMiniMapZoom(value) {
+	Object.assign(state.world3dEnvironment, normalizeCabMiniMapSettings({ ...state.world3dEnvironment, miniMapZoom: value }));
+	persist3DEnvironment();
+	update3DEnvironmentUI();
+	document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
+}
+
+export function set3DWindshieldColor(value) {
+	Object.assign(state.world3dEnvironment, normalizeCabAppearance({ ...state.world3dEnvironment, windshieldColor: value }));
+	persist3DEnvironment();
+	update3DEnvironmentUI();
+	document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
+}
+
+export function set3DWindshieldTransparency(value) {
+	Object.assign(state.world3dEnvironment, normalizeCabAppearance({ ...state.world3dEnvironment, windshieldTransparency: value }));
+	persist3DEnvironment();
+	update3DEnvironmentUI();
+	document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
 }
 
 function set3DEnvironmentTimeMode(value) {
@@ -198,6 +253,18 @@ function set3DEnvironmentBiome(value) {
 	update3DEnvironmentUI();
 }
 
+function set3DEnvironmentBiomeChunkKm(value) {
+	state.world3dEnvironment.biomeChunkKm = normalizeBiomeChunkKm(value);
+	persist3DEnvironment();
+	update3DEnvironmentUI();
+}
+
+function set3DEnvironmentSnowCover(value) {
+	state.world3dEnvironment.snowCover = ['auto', 'off', 'light', 'deep'].includes(value) ? value : 'auto';
+	persist3DEnvironment();
+	update3DEnvironmentUI();
+}
+
 function set3DEnvironmentHud(visible) {
 	state.world3dEnvironment.hudVisible = !!visible;
 	persist3DEnvironment();
@@ -215,11 +282,16 @@ function load3DEnvironmentFromStorage() {
 				customTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(saved.customTime || '') ? saved.customTime : '12:00',
 				weather: WORLD3D_WEATHER_OPTIONS.includes(saved.weather) ? saved.weather : 'live',
 				biome: normalizeBiomeSetting(saved.biome),
+				biomeChunkKm: normalizeBiomeChunkKm(saved.biomeChunkKm),
+				snowCover: ['auto', 'off', 'light', 'deep'].includes(saved.snowCover) ? saved.snowCover : 'auto',
+				...normalizeCabAppearance(saved),
+				...normalizeCabMiniMapSettings(saved),
 				hudVisible: saved.hudVisible !== false
 			};
 		}
-	} catch {
-		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', hudVisible: true };
+	} catch (error) {
+		console.warn('Unable to load 3D environment settings; restoring defaults.', error);
+		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, snowCover: 'auto', ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
 	}
 	update3DEnvironmentUI();
 }
@@ -726,7 +798,7 @@ function groupSettingsByPurpose() {
 		const text = (element.textContent || '').toLowerCase();
 		const id = element.id || '';
 		if (id === 'careerSettingsSection') return 'Career';
-		if (element.querySelector('#graphicsQualitySelect, #world3dTimeMode, #world3dTime, #world3dWeatherSetting, #world3dBiomeSetting, #world3dHudVisibleSetting')) return '3D World';
+		if (element.querySelector('#graphicsQualitySelect, #world3dTimeMode, #world3dTime, #world3dWeatherSetting, #world3dBiomeSetting, #world3dBiomeChunkKm, #world3dSnowCover, #world3dHudVisibleSetting, #world3dWindshieldColor, #world3dWindshieldTransparency')) return '3D World';
 		if (element.querySelector('#voiceAnnouncementsToggle, #ttsVoiceSelect, #trainSoundProfileSelect')) return 'Audio & Announcements';
 		if (element.querySelector('#googleMapsApiKeySetting, #weatherProxyUrlSetting, #routeStorageStatus')) return 'Routes & Integrations';
 		if (element.querySelector('#vehicleSizeSlider, #coachTypeSelect, #stationSizeSlider, #defaultMaxSpeed, #defaultAccelGForce, #defaultDecelGForce, #speedometerModeSelect')) return 'Driving & Simulation';
@@ -776,4 +848,4 @@ document.addEventListener('DOMContentLoaded', () => {
 	updateStationSizeUI();
 });
 
-export { loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches, toggleCareerSettingsSection, refreshCareerSettingsVisibility, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentBiome, set3DEnvironmentHud, setPowerSavingMode };
+export { loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches,  toggleCareerSettingsSection, refreshCareerSettingsVisibility, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentBiome, set3DEnvironmentBiomeChunkKm, set3DEnvironmentSnowCover, set3DEnvironmentHud, setPowerSavingMode };

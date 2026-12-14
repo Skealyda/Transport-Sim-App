@@ -135,6 +135,12 @@ const state = {
         customTime: '12:00',
         weather: 'live',
         biome: 'auto',
+        biomeChunkKm: 25,
+        snowCover: 'auto',
+        windshieldColor: '#a7d8e8',
+        windshieldTransparency: 90,
+        miniMapLayer: 'dark',
+        miniMapZoom: 15,
         hudVisible: true
     },
 

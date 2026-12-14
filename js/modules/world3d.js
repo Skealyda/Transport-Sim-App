@@ -1,6 +1,8 @@
 import state from './state.js';
 import { createGeoScenery } from './three-d/geoScenery.js';
 import { buildCabTelemetry } from './three-d/cabControls.js';
+import { normalizeCabAppearance } from './three-d/cabAppearance.js';
+import { createCabMiniMap } from './three-d/cabMiniMap.js';
 import { showWorldNotice, clearWorldNotices } from './three-d/worldNotices.js';
 import { setTargetSpeedDirect, updateAccelerationFromSlider, updateBrakeFromSlider, toggleDoors, emergencyBrake, soundManualHorn, toggleManualAutopilot } from './manualControls.js';
 import { deriveSatelliteScenery, fetchSatelliteMosaic, fetchWorldScenery } from './net/worldScenery.js';
@@ -16,13 +18,17 @@ let localScenery = false;
 let automaticSceneryRoute = null;
 let cabChromeTimer = 0;
 let mobileDriveTimer = 0;
-const CAMERA_MODES = ['chase', 'cab', 'front', 'side', 'roof', 'free'];
+let miniMap = null;
+const CAMERA_MODES = ['chase', 'cab', 'passenger', 'front', 'side', 'roof', 'free'];
+
+export function getCabMiniMapStats() { return miniMap?.getStats() || null; }
 
 function isMobileCabLayout() {
 	return !!state.isMobileDevice || matchMedia('(max-width: 768px)').matches;
 }
 
 function setMobileDriveMode(next) {
+	if (state.manualControlState?.autopilotActive) toggleManualAutopilot();
 	const power = next === 'power' ? 55 : 0;
 	const brake = next === 'brake' ? 100 : 0;
 	updateAccelerationFromSlider(power);
@@ -34,47 +40,84 @@ function setMobileDriveMode(next) {
 	});
 }
 
-function updateMobileDriveUI() {
-	if (!state.is3DMode || mode !== 'cab' || !isMobileCabLayout()) return;
+function updateCabAppearance() {
+	const appearance = normalizeCabAppearance(state.world3dEnvironment);
+	const container = document.getElementById('world3dContainer');
+	container.style.setProperty('--world3d-glass-color', appearance.windshieldColor);
+	container.style.setProperty('--world3d-glass-opacity', String((100 - appearance.windshieldTransparency) / 100));
+}
+
+function updateCabDashboard() {
+	updateCabAppearance();
+	if (!state.is3DMode || mode !== 'cab') return;
 	const control = state.manualControlState || {};
-	const telemetry = buildCabTelemetry(state);
+	const manual = !!control.isManualMode;
+	document.body.classList.toggle('world3d-cab-automatic', !manual);
 	const dock = document.getElementById('world3dMobileDrive');
+	const hudVisible = view?.getStats().cabDisplays !== false;
+	const controlsVisible = manual && !document.body.classList.contains('world3d-controls-hidden');
+	document.getElementById('world3dMobileHud').hidden = true;
+	document.getElementById('world3dMobileHudToggle')?.setAttribute('aria-pressed', String(hudVisible));
+	dock.hidden = false;
+	dock.querySelectorAll('[data-cab-display]').forEach(element => { element.hidden = !hudVisible; });
+	dock.querySelectorAll('[data-cab-control]').forEach(element => { element.hidden = !controlsVisible; });
+	for (const id of ['world3dAssist', 'world3dMobileAssist']) {
+		document.getElementById(id).hidden = !manual;
+		document.getElementById(id).setAttribute('aria-pressed', String(controlsVisible));
+	}
+	const telemetry = buildCabTelemetry(state);
 	const speed = document.getElementById('world3dMobileSpeed');
 	const limit = document.getElementById('world3dMobileLimit');
 	const hint = document.getElementById('world3dMobileHint');
 	if (speed) speed.textContent = String(Math.round(telemetry.speed));
-	if (limit) limit.textContent = String(Math.round(telemetry.limit));
-	const hud = document.getElementById('world3dMobileHud');
-	const hudVisible = state.world3dEnvironment?.hudVisible !== false;
-	hud.hidden = !hudVisible;
-	const hudSpeed = document.getElementById('world3dHudSpeed');
-	const hudLimit = document.getElementById('world3dHudLimit');
-	const hudNext = document.getElementById('world3dHudNext');
-	if (hudSpeed) hudSpeed.textContent = String(Math.round(telemetry.speed));
-	if (hudLimit) hudLimit.textContent = String(Math.round(telemetry.limit));
-	if (hudNext) hudNext.textContent = telemetry.nextStop;
-	document.getElementById('world3dHudDistance').textContent = telemetry.distance;
-	document.getElementById('world3dHudEta').textContent = `ETA ${telemetry.eta}`;
-	const hudToggle = document.getElementById('world3dMobileHudToggle');
-	hudToggle?.setAttribute('aria-pressed', String(hudVisible));
-	const manual = !!control.isManualMode;
-	dock?.querySelectorAll('button').forEach(button => {
-		button.disabled = !manual;
+	if (limit) {
+		limit.max = String(Number(control.userDefinedMaxSpeed) || Number(control.maxSpeed) || 120);
+		if (document.activeElement !== limit) limit.value = String(Math.round(telemetry.limit));
+	}
+	dock.querySelectorAll('button, input').forEach(element => {
+		element.disabled = !element.closest('[data-cab-display]') && element.id !== 'world3dCabScreens' && !manual;
 	});
-	if (hint) hint.textContent = manual ? (control.autopilotActive ? 'Autopilot engaged' : 'Tap a driving mode') : 'Start a manual simulation to use train controls';
+	if (hint) {
+		hint.hidden = !manual;
+		hint.textContent = control.autopilotActive ? 'Autopilot engaged' : telemetry.weather;
+	}
+	document.getElementById('world3dCabAutoStats').hidden = manual || !hudVisible;
+	document.getElementById('world3dCabAutoLimit').textContent = String(Math.round(telemetry.limit));
+	document.getElementById('world3dCabMode').textContent = telemetry.mode;
+	document.getElementById('world3dCabStats').textContent = `G ${telemetry.gForce.toFixed(2)} · Grade ${telemetry.gradePercent.toFixed(1)}%`;
+	document.getElementById('world3dCabDoors').textContent = `Doors ${telemetry.doors.toLowerCase()}`;
+	document.getElementById('world3dCabNext').textContent = telemetry.nextStop;
+	document.getElementById('world3dCabEta').textContent = `${telemetry.distance} · ETA ${telemetry.eta}`;
+	document.getElementById('world3dCabSchedule').textContent = telemetry.schedule;
+	for (const [id, value] of [['Power', control.acceleration], ['Brake', control.brakeLevel]]) {
+		const input = document.getElementById(`world3dCab${id}`);
+		if (document.activeElement !== input) input.value = String(manual ? Number(value) || 0 : 0);
+		const live = id === 'Power' ? telemetry.power : telemetry.brake;
+		document.getElementById(`world3dCab${id}Value`).textContent = live === null ? 'AUTO' : `${Math.round(live)}%`;
+	}
+	const driveMode = telemetry.brake > 0 ? 'brake' : telemetry.power > 0 ? 'power' : 'coast';
+	dock.querySelectorAll('[data-drive-mode]').forEach(button => {
+		const active = manual && !control.autopilotActive && button.dataset.driveMode === driveMode;
+		button.classList.toggle('is-active', active);
+		button.setAttribute('aria-pressed', String(active));
+	});
+	if (hudVisible && !miniMap) miniMap = createCabMiniMap(document.getElementById('world3dCabMiniMap'), state);
+	miniMap?.setVisible(hudVisible);
+	if (hudVisible) miniMap?.update();
 	document.getElementById('world3dMobileDoors')?.setAttribute('aria-pressed', String(!!control.doorsOpen));
 	document.getElementById('world3dMobileAutopilot')?.setAttribute('aria-pressed', String(!!control.autopilotActive));
+	document.getElementById('world3dMobileWiper').setAttribute('aria-pressed', String(view?.getStats().wipers));
+	document.getElementById('world3dCabScreens').setAttribute('aria-pressed', String(hudVisible));
 }
 
 function nudgeMobileLimit(delta) {
-	const maximum = Math.max(1, Number(state.manualControlState?.maxSpeed) || 120);
 	const current = Number(state.manualControlState?.targetSpeed) || 0;
-	setTargetSpeedDirect(Math.max(0, Math.min(maximum, current + delta)));
-	updateMobileDriveUI();
+	setTargetSpeedDirect(Math.max(0, current + delta));
+	updateCabDashboard();
 }
 
 function revealCabChrome() {
-	if (mode !== 'cab' || !view) return;
+	if (!['cab', 'passenger'].includes(mode) || !view) return;
 	document.body.classList.add('world3d-ui-active');
 	clearTimeout(cabChromeTimer);
 	cabChromeTimer = setTimeout(() => {
@@ -95,10 +138,9 @@ function showSceneryStatus() {
 		: geoScenery || satelliteScenery
 		? 'Route imagery and OpenStreetMap-derived features are used where available; uncovered areas are procedural.'
 		: 'Route geography loads automatically when available. Use Scenery to replace it with a local OSM-derived GeoJSON extract.';
-	document.getElementById('world3dAttribution').style.display = geoScenery || (satelliteScenery && !terrainMode) ? 'block' : 'none';
-	document.getElementById('world3dAttribution').textContent = satelliteScenery && !terrainMode
-		? 'Imagery © Esri · map data © OpenStreetMap'
-		: '© OpenStreetMap contributors';
+	const hasImagery = satelliteScenery && !terrainMode;
+	document.getElementById('world3dAttribution').hidden = !geoScenery && !hasImagery;
+	document.getElementById('world3dImageryAttribution').hidden = !hasImagery;
 }
 
 function setTerrainStyle(enabled) {
@@ -117,8 +159,12 @@ function setMode(next) {
 	if (!view || !CAMERA_MODES.includes(next)) return;
 	mode = next;
 	view.setMode(next);
+	document.body.classList.toggle('world3d-cab-view', next === 'cab');
+	document.body.classList.toggle('world3d-cab-manual', next === 'cab' && !!state.manualControlState?.isManualMode);
+	document.body.classList.toggle('world3d-passenger-view', next === 'passenger');
+	document.body.classList.toggle('world3d-cab-automatic', next === 'cab' && !state.manualControlState?.isManualMode);
 	revealCabChrome();
-	if (mode !== 'cab') {
+	if (!['cab', 'passenger'].includes(mode)) {
 		clearTimeout(cabChromeTimer);
 		document.body.classList.remove('world3d-ui-active');
 	}
@@ -132,18 +178,22 @@ function setMode(next) {
 	if (next === 'cab' && view.getStats) screens.setAttribute('aria-pressed', String(view.getStats().cabDisplays));
 	const mobileCab = next === 'cab' && isMobileCabLayout();
 	document.body.classList.toggle('world3d-cab-mobile', mobileCab);
-	document.getElementById('world3dMobileDrive').hidden = !mobileCab;
-	if (mobileCab) {
+	document.getElementById('world3dMobileDrive').hidden = next !== 'cab';
+	document.body.classList.remove('world3d-controls-hidden');
+	if (next === 'cab') {
 		clearInterval(mobileDriveTimer);
-		mobileDriveTimer = setInterval(updateMobileDriveUI, 150);
-		updateMobileDriveUI();
+		mobileDriveTimer = setInterval(updateCabDashboard, 150);
+		updateCabDashboard();
 	} else {
+		miniMap?.setVisible(false);
 		clearInterval(mobileDriveTimer);
 		mobileDriveTimer = 0;
 		document.getElementById('world3dMobileHud').hidden = true;
 	}
 	document.body.classList.remove('world3d-cab-assist');
-	document.getElementById('world3dAssist').setAttribute('aria-pressed', 'false');
+	document.getElementById('world3dAssist').setAttribute('aria-pressed', String(next === 'cab'));
+	document.getElementById('world3dMobileAssist').setAttribute('aria-pressed', String(next === 'cab'));
+	updateCabAppearance();
 }
 
 function exit3D() {
@@ -161,6 +211,9 @@ function exit3D() {
 	document.body.classList.remove('world3d-cab-view');
 	document.body.classList.remove('world3d-cab-assist');
 	document.body.classList.remove('world3d-cab-mobile');
+	document.body.classList.remove('world3d-passenger-view', 'world3d-controls-hidden', 'world3d-cab-automatic');
+	miniMap?.dispose();
+	miniMap = null;
 	document.getElementById('world3dMobileDrive').hidden = true;
 	document.getElementById('world3dMobileHud').hidden = true;
 	state.renderFPS = null;
@@ -280,19 +333,33 @@ export function initWorld3DControls() {
 	document.getElementById('world3dMobileCameraSelect').onchange = event => setMode(event.target.value);
 	document.getElementById('world3dMobileZoomIn').onclick = () => view?.zoom(true);
 	document.getElementById('world3dMobileZoomOut').onclick = () => view?.zoom(false);
+	document.getElementById('world3dMiniMapZoomIn').onclick = () => window.set3DMiniMapZoom((miniMap?.getStats().zoom ?? 15) + 1);
+	document.getElementById('world3dMiniMapZoomOut').onclick = () => window.set3DMiniMapZoom((miniMap?.getStats().zoom ?? 15) - 1);
 	document.getElementById('world3dMobileBack').onclick = toggle3DMode;
-	document.getElementById('world3dMobileHudToggle').onclick = () => {
-		window.set3DEnvironmentHud?.(state.world3dEnvironment?.hudVisible === false);
+	const toggleControls = () => {
+		document.body.classList.toggle('world3d-controls-hidden');
+		updateCabDashboard();
 	};
-	document.addEventListener('world3d-environment-changed', updateMobileDriveUI);
-	document.getElementById('world3dAssist').onclick = event => {
-		const enabled = document.body.classList.toggle('world3d-cab-assist');
-		event.currentTarget.setAttribute('aria-pressed', String(enabled));
+	document.getElementById('world3dMobileAssist').onclick = toggleControls;
+	document.getElementById('world3dAssist').onclick = toggleControls;
+	document.addEventListener('world3d-environment-changed', updateCabDashboard);
+	const toggleDisplays = () => {
+		if (!view) return;
+		const visible = view.getStats().cabDisplays === false;
+		window.set3DEnvironmentHud(visible);
+		document.getElementById('world3dScreens').setAttribute('aria-pressed', String(visible));
+		updateCabDashboard();
 	};
-	document.getElementById('world3dScreens').onclick = event => {
-		const visible = view?.toggleCabDisplays();
-		if (visible !== undefined) event.currentTarget.setAttribute('aria-pressed', String(visible));
-	};
+	document.getElementById('world3dScreens').onclick = toggleDisplays;
+	document.getElementById('world3dCabScreens').onclick = toggleDisplays;
+	document.getElementById('world3dMobileHudToggle').onclick = toggleDisplays;
+	for (const [id, update] of [['Power', updateAccelerationFromSlider], ['Brake', updateBrakeFromSlider]]) {
+		document.getElementById(`world3dCab${id}`).oninput = event => {
+			if (state.manualControlState?.autopilotActive) toggleManualAutopilot();
+			update(Number(event.target.value));
+			updateCabDashboard();
+		};
+	}
 	document.getElementById('compactWiper').onclick = () => view?.toggleWipers();
 	document.getElementById('compactAutopilot').onclick = toggleManualAutopilot;
 	document.querySelectorAll('[data-drive-mode]').forEach(button => {
@@ -300,6 +367,15 @@ export function initWorld3DControls() {
 	});
 	document.getElementById('world3dMobileLimitDown').onclick = () => nudgeMobileLimit(-10);
 	document.getElementById('world3dMobileLimitUp').onclick = () => nudgeMobileLimit(10);
+	document.getElementById('world3dMobileLimit').oninput = event => {
+		setTargetSpeedDirect(Number(event.target.value));
+		updateCabDashboard();
+	};
+	document.getElementById('world3dMobileLimitUp').addEventListener('wheel', event => {
+		event.preventDefault();
+		event.stopPropagation();
+		nudgeMobileLimit(event.deltaY < 0 ? 5 : -5);
+	}, { passive: false });
 	document.getElementById('world3dMobileDoors').onclick = toggleDoors;
 	document.getElementById('world3dMobileHorn').onclick = soundManualHorn;
 	document.getElementById('world3dMobileWiper').onclick = () => {
@@ -341,9 +417,12 @@ export function initWorld3DControls() {
 		event.preventDefault();
 		view.zoom(event.deltaY < 0);
 	}, { passive: false });
-	document.getElementById('world3dContainer').addEventListener('pointermove', event => {
-		if (mode === 'cab' && event.clientY < 190) revealCabChrome();
-	});
+	const revealFromWindshield = event => {
+		const top = event.currentTarget.getBoundingClientRect().top;
+		if (['cab', 'passenger'].includes(mode) && event.clientY - top < 80) revealCabChrome();
+	};
+	document.getElementById('world3dContainer').addEventListener('pointermove', revealFromWindshield);
+	document.getElementById('world3dContainer').addEventListener('pointerdown', revealFromWindshield);
 	document.getElementById('world3dControls').addEventListener('pointerenter', revealCabChrome);
 	document.getElementById('world3dControls').addEventListener('pointermove', revealCabChrome);
 	document.addEventListener('keydown', event => {
@@ -351,11 +430,11 @@ export function initWorld3DControls() {
 		if (event.key === 'Escape') {
 			event.preventDefault();
 			exit3D();
-		} else if (mode === 'cab' && event.key === 'Tab') {
+		} else if (['cab', 'passenger'].includes(mode) && event.key === 'Tab') {
 			revealCabChrome();
 		}
 	});
 	document.addEventListener('focusin', () => {
-		if (mode === 'cab') revealCabChrome();
+		if (['cab', 'passenger'].includes(mode)) revealCabChrome();
 	});
 }

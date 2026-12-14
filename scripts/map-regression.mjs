@@ -168,6 +168,8 @@ async function checkSatellite(configured, rejected = false, quality = 'high', co
 		if (result.google) {
 			assert.equal(result.maxZoom, Math.min(coverage, quality === 'high' ? 22 : quality === 'medium' ? 19 : 16), 'Native detail must honor quality and imagery coverage');
 			assert.equal(result.tilePixelRatio, quality === 'high' ? 2 : 1, 'High quality must preserve high-DPI tile resolution');
+			await mapPage.getByText('Google Maps · Mock imagery', { exact: true }).waitFor({ state: 'visible' });
+			assert.match(await mapPage.locator('#mapTileAttribution').textContent(), /Google Maps · Mock imagery/);
 		}
 		if (!result.google) {
 			assert.ok(result.banner.includes('Select Esri Satellite'), 'Show an explicit provider error, not a silent fallback');
@@ -191,6 +193,11 @@ async function checkDisplayPreferences(mobile) {
 	const prefsPage = await context.newPage();
 	try {
 		await prefsPage.goto(baseURL, { waitUntil: 'load' });
+		const credits = prefsPage.locator('#mapTileAttribution .ol-attribution');
+		await credits.getByRole('link', { name: 'OpenStreetMap' }).waitFor({ state: 'visible' });
+		const mapBounds = await prefsPage.locator('#map').boundingBox();
+		const creditBounds = await credits.boundingBox();
+		assert.ok(creditBounds.y >= mapBounds.y + mapBounds.height, '2D credits stay below the rendered map');
 		const initial = await prefsPage.evaluate(() => ({ quality: window.state.mapQuality, fps: window.state.targetFPS }));
 		assert.deepEqual(initial, mobile ? { quality: 'low', fps: 30 } : { quality: 'high', fps: 60 }, 'Device-appropriate defaults');
 		await prefsPage.evaluate(() => window.showSettingsDialog());
