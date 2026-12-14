@@ -6,7 +6,7 @@ An installable, offline-capable transport simulator for desktop and mobile. It i
 
 - Trains, cars, aircraft, ships, hyperloop vehicles, rockets, submarines, and helicopters
 - Automatic, semi-auto, and manual simulation
-- OpenLayers 2D maps and a procedural three.js train world
+- OpenLayers 2D maps and a procedural three.js train world with an optional, locally generated rolling-terrain view
 - G-force-limited acceleration and braking, timetable/ETA calculations, HUD themes, sound, weather effects, and career mode
 - Local-first routes with browser storage, JSON import/export, and optional `Downloads/routes/routes.json` mirroring in supported desktop browsers
 - Installable PWA with a precached application shell and runtime map-tile caching
@@ -42,6 +42,7 @@ On a supported desktop or mobile browser, use **Install app** or **Add to Home S
 ## Offline behavior
 
 - Core simulation, saved routes, HUD, audio, and 3D rendering work after the app has been installed/cached.
+- The 3D **Terrain** control generates illustrative terrain locally; it is not surveyed elevation and requires no network assets. Turn it off to return to geographic ground and imagery.
 - Previously viewed OpenStreetMap, CARTO, and Esri tiles may be available from the service-worker cache.
 - New map tiles, Nominatim reverse geocoding, OSRM road routing, Overpass/scenery data, and satellite providers require connectivity when their cache is empty.
 - Live OpenWeather data is optional. Configure a secure weather proxy in Settings; a personal key can be used as a local-device fallback but is not suitable as a shared app secret.

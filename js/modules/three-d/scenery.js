@@ -9,20 +9,24 @@ function random(cell, slot) {
 }
 
 // Decorative scenery, not a land-cover or building dataset.
-export function generateCorridorScenery(path, distance, sparse = false) {
+export function generateCorridorScenery(path, distance, sparse = false, stylized = false) {
 	const trees = [];
 	const buildings = [];
 	const fields = [];
 	const currentCell = Math.floor(distance / CELL_METRES);
 	for (let cell = currentCell - 1; cell <= currentCell + 3; cell++) {
-		for (let slot = 0; slot < (sparse ? 12 : 24); slot++) {
+		const forestDensity = stylized ? 0.38 + random(cell, 90) * 0.62 : 1;
+		const treeCount = sparse ? (stylized ? 16 : 12) : (stylized ? 32 : 24);
+		for (let slot = 0; slot < treeCount; slot++) {
+			if (random(cell, slot * 4 + 5) > forestDensity) continue;
 			const along = cell * CELL_METRES + 8 + random(cell, slot * 4) * 64;
 			if (along < 0 || along > path.length) continue;
 			const center = path.poseAt(along, 1);
 			const side = slot % 2 ? 1 : -1;
 			const offset = 14 + random(cell, slot * 4 + 1) * 165;
 			const position = offsetPosition(center.lng, center.lat, center.bearing + side * 90, offset);
-			trees.push({ ...position, height: 7 + random(cell, slot * 4 + 2) * 11, species: slot % 5 });
+			const species = stylized ? Math.floor(random(cell, slot * 4 + 3) * 3) : slot % 5;
+			trees.push({ ...position, height: 7 + random(cell, slot * 4 + 2) * 11, species });
 		}
 		const along = cell * CELL_METRES + 40;
 		if (along >= 0 && along <= path.length) {

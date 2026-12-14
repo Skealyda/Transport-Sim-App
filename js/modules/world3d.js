@@ -84,16 +84,33 @@ function revealCabChrome() {
 
 function showSceneryStatus() {
 	const status = document.getElementById('world3dStatus');
-	showWorldNotice('world3dStatus', geoScenery || satelliteScenery
+	const terrainMode = !!view?.getStats().terrainStyle;
+	showWorldNotice('world3dStatus', terrainMode
+		? `Procedural terrain${geoScenery ? ' · mapped features along route' : ''}`
+		: geoScenery || satelliteScenery
 		? `${satelliteScenery ? 'Satellite ground' : ''}${geoScenery ? `${satelliteScenery ? ' · ' : ''}mapped features along route` : ' · mapped structures unavailable'}`
 		: 'Loading route geography · illustrative scenery active');
-	status.title = geoScenery || satelliteScenery
+	status.title = terrainMode
+		? 'Deterministic procedural terrain is illustrative, not surveyed elevation. Select Terrain again to return to geographic ground.'
+		: geoScenery || satelliteScenery
 		? 'Route imagery and OpenStreetMap-derived features are used where available; uncovered areas are procedural.'
 		: 'Route geography loads automatically when available. Use Scenery to replace it with a local OSM-derived GeoJSON extract.';
-	document.getElementById('world3dAttribution').style.display = geoScenery || satelliteScenery ? 'block' : 'none';
-	document.getElementById('world3dAttribution').textContent = satelliteScenery
+	document.getElementById('world3dAttribution').style.display = geoScenery || (satelliteScenery && !terrainMode) ? 'block' : 'none';
+	document.getElementById('world3dAttribution').textContent = satelliteScenery && !terrainMode
 		? 'Imagery © Esri · map data © OpenStreetMap'
 		: '© OpenStreetMap contributors';
+}
+
+function setTerrainStyle(enabled) {
+	view?.setTerrainStyle(enabled);
+	for (const id of ['world3dTerrain', 'world3dMobileTerrain']) {
+		document.getElementById(id)?.setAttribute('aria-pressed', String(enabled));
+	}
+	showSceneryStatus();
+}
+
+function toggleTerrainStyle() {
+	setTerrainStyle(!view?.getStats().terrainStyle);
 }
 
 function setMode(next) {
@@ -199,6 +216,7 @@ export async function toggle3DMode() {
 		document.getElementById('compactWiper').setAttribute('aria-pressed', 'false');
 		state.world3D = view;
 		state.is3DMode = true;
+		setTerrainStyle(false);
 		document.getElementById('renderFps').parentElement.title = '3D frames rendered per second; actual display FPS depends on hardware.';
 		document.getElementById('map').classList.add('is-3d');
 		if (state.map) {
@@ -256,6 +274,8 @@ export function initWorld3DControls() {
 	}
 	document.getElementById('world3dZoomIn').onclick = () => view?.zoom(true);
 	document.getElementById('world3dZoomOut').onclick = () => view?.zoom(false);
+	document.getElementById('world3dTerrain').onclick = toggleTerrainStyle;
+	document.getElementById('world3dMobileTerrain').onclick = toggleTerrainStyle;
 	document.getElementById('world3dBack').onclick = toggle3DMode;
 	document.getElementById('world3dMobileCameraSelect').onchange = event => setMode(event.target.value);
 	document.getElementById('world3dMobileZoomIn').onclick = () => view?.zoom(true);

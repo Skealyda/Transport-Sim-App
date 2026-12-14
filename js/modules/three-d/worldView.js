@@ -3,6 +3,7 @@ import { generateCorridorScenery } from './scenery.js';
 import { pointInPolygon } from './geoScenery.js';
 import { createTreeModels } from './treeModels.js';
 import { createHillField } from './hills.js';
+import { createTerrainField } from './terrain.js';
 import { showWorldNotice } from './worldNotices.js';
 import { createCabControls } from './cabControls.js';
 import { createFramePacer } from '../framePacing.js';
@@ -156,6 +157,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	grassTexture.colorSpace = THREE.SRGBColorSpace;
 	grassTexture.wrapS = grassTexture.wrapT = THREE.RepeatWrapping;
 	grassTexture.repeat.set(250, 250);
+	const terrainTexture = grassTexture.clone();
+	terrainTexture.repeat.set(10, 10);
+	terrainTexture.needsUpdate = true;
 	const concreteCanvas = document.createElement('canvas');
 	concreteCanvas.width = concreteCanvas.height = 128;
 	const concreteContext = concreteCanvas.getContext('2d');
@@ -206,6 +210,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		cropland: new THREE.MeshLambertMaterial({ color: 0x6f934d }),
 		furrow: new THREE.MeshLambertMaterial({ color: 0x847b4c }),
 		hill: new THREE.MeshLambertMaterial({ color: 0x7d9d89 }),
+		terrain: new THREE.MeshStandardMaterial({ map: terrainTexture, vertexColors: true, roughness: 1 }),
 		window: new THREE.MeshStandardMaterial({ color: 0x243b4a, roughness: 0.25, metalness: 0.2 }),
 		buildingWarm: new THREE.MeshStandardMaterial({ color: 0xb98262, roughness: 0.88 }),
 		buildingCool: new THREE.MeshStandardMaterial({ color: 0xaebbc0, roughness: 0.78 }),
@@ -218,6 +223,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		new THREE.PlaneGeometry(5000, 5000),
 		new THREE.MeshStandardMaterial({ color: 0xeaf5fa, transparent: true, opacity: 0, roughness: 0.96, depthWrite: false })
 	);
+	const terrain = new THREE.Mesh(new THREE.BufferGeometry(), materials.terrain);
+	const terrainSnow = new THREE.Mesh(new THREE.BufferGeometry(), groundSnow.material);
 	const mist = new THREE.Mesh(
 		new THREE.CylinderGeometry(520, 620, 110, 24, 1, true),
 		new THREE.MeshBasicMaterial({ color: 0xdce8ec, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
@@ -229,9 +236,14 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	groundSnow.rotation.x = -Math.PI / 2;
 	groundSnow.position.y = -0.085;
 	groundSnow.receiveShadow = true;
+	terrain.receiveShadow = true;
+	terrain.visible = false;
+	terrainSnow.position.y = 0.035;
+	terrainSnow.receiveShadow = true;
+	terrainSnow.visible = false;
 	mist.position.y = 20;
 	mist.renderOrder = 1;
-	scene.add(ground, groundSnow, mist);
+	scene.add(ground, groundSnow, terrain, terrainSnow, mist);
 	const hills = new THREE.Group();
 	const hillInstances = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 8), materials.hill, 49);
 	hillInstances.count = 0;
@@ -240,11 +252,16 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 
 	let world = null;
 	let hillField = null;
+	let terrainField = null;
 	let routeSnapshot = null;
 	let scenery = null;
 	let train = null;
 	let origin = null;
 	let cell = null;
+	let terrainCell = null;
+	let terrainCenter = null;
+	let terrainStyle = false;
+	let terrainOpeningCount = 0;
 	let mode = 'chase';
 	let zoom = 1;
 	let cabFov = 57;
@@ -322,8 +339,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		const precipitationDetail = graphics.sceneDetail * (state.isMobileDevice ? 0.55 : 1);
 		precipGeometry.setDrawRange(0, Math.round(500 * precipitationDetail));
 		grassTexture.anisotropy = Math.min(graphics.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
+		terrainTexture.anisotropy = grassTexture.anisotropy;
 		satelliteTexture && (satelliteTexture.anisotropy = grassTexture.anisotropy);
 		cell = null;
+		terrainCell = null;
 	}
 	applyGraphicsQuality();
 
@@ -543,6 +562,114 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		group.add(frame);
 	}
 
+	function portalOpeningPolygons(distance, reference, range, halfWidth = 9.5) {
+		return world.portals.flatMap(portal => {
+			if (Math.abs(portal.distance - distance) > range) return [];
+			const start = Math.max(0, Math.min(world.path.length, portal.distance - portal.direction * 8));
+			const end = Math.max(0, Math.min(world.path.length, portal.coverDistance + portal.direction * 16));
+			if (Math.abs(end - start) < 1) return [];
+			const left = [], right = [];
+			const count = Math.ceil(Math.abs(end - start) / 20);
+			for (let i = 0; i <= count; i++) {
+				const pose = world.path.poseAt(start + (end - start) * i / count, 3);
+				const point = local(pose, reference);
+				const angle = pose.bearing * DEG;
+				const dx = Math.cos(angle) * halfWidth, dz = Math.sin(angle) * halfWidth;
+				left.push({ x: point.x + dx, z: point.z + dz });
+				right.push({ x: point.x - dx, z: point.z - dz });
+			}
+			const points = [...left, ...right.reverse()];
+			return [{
+				points,
+				minX: Math.min(...points.map(point => point.x)),
+				maxX: Math.max(...points.map(point => point.x)),
+				minZ: Math.min(...points.map(point => point.z)),
+				maxZ: Math.max(...points.map(point => point.z))
+			}];
+		});
+	}
+
+	function pointInOpening(x, z, openings) {
+		for (const opening of openings) {
+			if (x < opening.minX || x > opening.maxX || z < opening.minZ || z > opening.maxZ) continue;
+			let inside = false;
+			for (let i = 0, j = opening.points.length - 1; i < opening.points.length; j = i++) {
+				const a = opening.points[i], b = opening.points[j];
+				if ((a.z > z) !== (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) inside = !inside;
+			}
+			if (inside) return true;
+		}
+		return false;
+	}
+
+	function makeTerrainGeometry(center, openings) {
+		const size = 5000;
+		const segments = terrainSegments();
+		const stride = segments + 1;
+		const centerWorld = terrainField.toWorld(center);
+		const positions = new Float32Array(stride * stride * 3);
+		const uvs = new Float32Array(stride * stride * 2);
+		const colors = new Float32Array(stride * stride * 3);
+		const indices = [];
+		const grass = new THREE.Color(0x78865b);
+		const grassLight = new THREE.Color(0x969773);
+		const soil = new THREE.Color(0x967c5d);
+		const rock = new THREE.Color(0x77796f);
+		const color = new THREE.Color();
+		for (let row = 0; row <= segments; row++) {
+			const z = (row / segments - 0.5) * size;
+			for (let column = 0; column <= segments; column++) {
+				const x = (column / segments - 0.5) * size;
+				const index = row * stride + column;
+				const offset = index * 3;
+				const sample = terrainField.sample(centerWorld.x + x, centerWorld.z + z);
+				positions[offset] = x;
+				positions[offset + 1] = -0.12 + sample.height;
+				positions[offset + 2] = z;
+				uvs[index * 2] = column / segments;
+				uvs[index * 2 + 1] = row / segments;
+				const variation = Math.max(0, Math.min(1, 0.5 + sample.variation * 0.9 + sample.height / 180));
+				color.copy(grass).lerp(grassLight, variation);
+				if (Number.isFinite(sample.routeOffset)) {
+					const shoulder = 1 - Math.max(0, Math.min(1, (sample.routeOffset - 8) / 48));
+					color.lerp(soil, shoulder * 0.62);
+				}
+				if (sample.height > 64) color.lerp(rock, Math.min(0.78, (sample.height - 64) / 32));
+				colors[offset] = color.r;
+				colors[offset + 1] = color.g;
+				colors[offset + 2] = color.b;
+			}
+		}
+		for (let row = 0; row < segments; row++) {
+			const z0 = (row / segments - 0.5) * size;
+			const z1 = ((row + 1) / segments - 0.5) * size;
+			for (let column = 0; column < segments; column++) {
+				const x0 = (column / segments - 0.5) * size;
+				const x1 = ((column + 1) / segments - 0.5) * size;
+				if (pointInOpening((x0 + x1) / 2, (z0 + z1) / 2, openings) ||
+					pointInOpening(x0, z0, openings) || pointInOpening(x1, z0, openings) ||
+					pointInOpening(x0, z1, openings) || pointInOpening(x1, z1, openings)) continue;
+				const a = row * stride + column;
+				const b = a + 1;
+				const c = a + stride;
+				const d = c + 1;
+				indices.push(a, c, b, b, c, d);
+			}
+		}
+		const geometry = new THREE.BufferGeometry();
+		geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+		geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+		geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+		geometry.setIndex(indices);
+		geometry.computeVertexNormals();
+		geometry.computeBoundingSphere();
+		return geometry;
+	}
+
+	function terrainSegments() {
+		return graphics.sceneDetail < 0.8 ? 128 : graphics.sceneDetail > 1.1 ? 256 : 192;
+	}
+
 	function rebuildGround(distance) {
 		const shape = new THREE.Shape();
 		shape.moveTo(-2500, -2500);
@@ -550,26 +677,13 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		shape.lineTo(2500, 2500);
 		shape.lineTo(-2500, 2500);
 		shape.closePath();
-		for (const portal of world.portals) {
-			if (Math.abs(portal.distance - distance) > 1300) continue;
-			const start = Math.max(0, Math.min(world.path.length, portal.distance - portal.direction * 8));
-			const end = Math.max(0, Math.min(world.path.length, portal.coverDistance + portal.direction * 16));
-			if (Math.abs(end - start) < 1) continue;
-			const left = [], right = [];
-			const count = Math.ceil(Math.abs(end - start) / 10);
-			for (let i = 0; i <= count; i++) {
-				const pose = world.path.poseAt(start + (end - start) * i / count, 3);
-				const point = local(pose, origin);
-				const angle = pose.bearing * DEG;
-				const dx = Math.cos(angle) * 9.5, dz = Math.sin(angle) * 9.5;
-				left.push([point.x + dx, -(point.z + dz)]);
-				right.push([point.x - dx, -(point.z - dz)]);
-			}
+		const openings = portalOpeningPolygons(distance, origin, 1300);
+		for (const opening of openings) {
 			const hole = new THREE.Path();
-			for (const [i, point] of [...left, ...right.reverse()].entries()) {
-				if (i === 0) hole.moveTo(point[0], point[1]);
-				else hole.lineTo(point[0], point[1]);
-			}
+			opening.points.forEach((point, index) => {
+				if (index === 0) hole.moveTo(point.x, -point.z);
+				else hole.lineTo(point.x, -point.z);
+			});
 			hole.closePath();
 			shape.holes.push(hole);
 		}
@@ -579,6 +693,25 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 5000 + 0.5, uv.getY(i) / 5000 + 0.5);
 		ground.geometry.dispose();
 		ground.geometry = geometry;
+	}
+
+	function rebuildTerrain(distance) {
+		if (!terrainField) return;
+		const centerDistance = Math.max(0, Math.min(world.path.length, Math.round(distance / 2000) * 2000));
+		const routeCenter = terrainField.toWorld(world.path.pointAt(centerDistance));
+		const gridStep = 5000 / terrainSegments();
+		terrainCenter = terrainField.fromWorld(
+			Math.round(routeCenter.x / gridStep) * gridStep,
+			Math.round(routeCenter.z / gridStep) * gridStep
+		);
+		const openings = portalOpeningPolygons(centerDistance, terrainCenter, 3420, 18);
+		terrainOpeningCount = openings.length;
+		const geometry = makeTerrainGeometry(terrainCenter, openings);
+		terrain.geometry.dispose();
+		terrain.geometry = geometry;
+		terrainSnow.geometry.dispose();
+		terrainSnow.geometry = geometry.clone();
+		terrainCell = Math.round(distance / 2000);
 	}
 
 	function addMappedFeatures(group) {
@@ -616,15 +749,18 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 					}
 					if (crossesTrack) continue;
 				}
+				const terrainOffset = terrainStyle && polygon.outer.length
+					? terrainField.heightAtPoint(polygon.outer[Math.floor(polygon.outer.length / 2)]) - 0.12
+					: 0;
 				const height = Math.min(60, record.heightMetres || (record.levels ? record.levels * 3 : 6));
 				if (kind === 'building') {
 					buildings.push({
-						position: new THREE.Vector3((minX + maxX) / 2, height / 2, (minZ + maxZ) / 2),
+						position: new THREE.Vector3((minX + maxX) / 2, height / 2 + terrainOffset, (minZ + maxZ) / 2),
 						quaternion: new THREE.Quaternion(),
 						scale: new THREE.Vector3(Math.max(4, maxX - minX), height, Math.max(4, maxZ - minZ))
 					});
 					roofs.push({
-						position: new THREE.Vector3((minX + maxX) / 2, height + 0.2, (minZ + maxZ) / 2),
+						position: new THREE.Vector3((minX + maxX) / 2, height + 0.2 + terrainOffset, (minZ + maxZ) / 2),
 						quaternion: new THREE.Quaternion(),
 						scale: new THREE.Vector3(Math.max(4.2, maxX - minX + 0.3), 0.35, Math.max(4.2, maxZ - minZ + 0.3))
 					});
@@ -650,7 +786,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				mesh.castShadow = false;
 				mesh.receiveShadow = true;
 				mesh.rotation.x = -Math.PI / 2;
-				mesh.position.y = kind === 'water' ? 0.01 : kind === 'farmland' ? 0.005 : 0;
+				const featureOffset = terrainStyle && polygon.outer.length
+					? terrainField.heightAtPoint(polygon.outer[Math.floor(polygon.outer.length / 2)]) - 0.12
+					: 0;
+				mesh.position.y = featureOffset + (kind === 'water' ? 0.01 : kind === 'farmland' ? 0.005 : 0);
 				mesh.userData.mappedFeature = kind;
 				group.add(mesh);
 				mappedCount++;
@@ -783,12 +922,13 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		else if (geoScenery) scenery.userData.mappedFeatureCount = geoScenery.records.length;
 		for (let sample = Math.max(0, distance - 160); sample <= Math.min(world.path.length, distance + 800); sample += 400) {
 			if (world.heightAt(sample) < -1) continue;
-			const generated = generateCorridorScenery(world.path, sample, graphics.sceneDetail < 0.9);
+			const generated = generateCorridorScenery(world.path, sample, graphics.sceneDetail < 0.9, terrainStyle);
 			for (const tree of generated.trees) {
 				const kind = geoScenery?.classify(tree).category;
 				if (kind && kind !== 'forest') continue;
 				const p = local(tree, origin);
-				const pos = new THREE.Vector3(p.x, 0, p.z);
+				const terrainHeight = terrainStyle ? terrainField.heightAtPoint(tree) - 0.12 : 0;
+				const pos = new THREE.Vector3(p.x, terrainHeight, p.z);
 				const q = new THREE.Quaternion();
 				const angle = (Math.sin(tree.lat * 1263.1 + tree.lng * 831.7) * 43758.5453) % (2 * Math.PI);
 				const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
@@ -800,14 +940,16 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				if (geoScenery?.classify(building).category) continue;
 				const p = local(building, origin);
 				const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -building.bearing * DEG, 0));
-				buildings[building.variant].push({ position: new THREE.Vector3(p.x, building.height / 2, p.z), quaternion: q, scale: new THREE.Vector3(building.width || 9, building.height, building.depth || 8) });
-				roofs.push({ position: new THREE.Vector3(p.x, building.height + 0.3, p.z), quaternion: q, scale: new THREE.Vector3((building.width || 9) + 0.7, 0.6, (building.depth || 8) + 0.7) });
+				const terrainOffset = terrainStyle ? terrainField.heightAtPoint(building) - 0.12 : 0;
+				buildings[building.variant].push({ position: new THREE.Vector3(p.x, building.height / 2 + terrainOffset, p.z), quaternion: q, scale: new THREE.Vector3(building.width || 9, building.height, building.depth || 8) });
+				roofs.push({ position: new THREE.Vector3(p.x, building.height + 0.3 + terrainOffset, p.z), quaternion: q, scale: new THREE.Vector3((building.width || 9) + 0.7, 0.6, (building.depth || 8) + 0.7) });
 			}
 			for (const field of generated.fields) {
 				if (geoScenery?.classify(field).category) continue;
 				const p = local(field, origin);
 				const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -field.bearing * DEG, 0));
-				fields[field.variant].push({ position: new THREE.Vector3(p.x, 0.005, p.z), quaternion: q, scale: new THREE.Vector3(90, 0.02, 65) });
+				const terrainOffset = terrainStyle ? terrainField.heightAtPoint(field) - 0.115 : 0.005;
+				fields[field.variant].push({ position: new THREE.Vector3(p.x, terrainOffset, p.z), quaternion: q, scale: new THREE.Vector3(90, 0.02, 65) });
 				for (let row = -4; row <= 4; row++) {
 					const offset = new THREE.Vector3(row * 9, 0.02, 0).applyQuaternion(q);
 					furrows.push({ position: new THREE.Vector3(p.x, 0.02, p.z).add(offset), quaternion: q, scale: new THREE.Vector3(0.35, 0.02, 64) });
@@ -845,8 +987,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			(routeSnapshot.manual === manual || (!manual && state.index >= state.route.length - 1))) return;
 		world = createWorldRoute(state.route, state.smoothRoute, manual && !state.manualUsesSmoothRoute);
 		hillField = createHillField(world.path);
+		terrainField = createTerrainField(world.path);
 		routeSnapshot = { route: state.route, smooth: state.smoothRoute, manual };
 		cell = null;
+		terrainCell = null;
 	}
 
 	function resize() {
@@ -888,6 +1032,13 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			if (nextCell !== cell) {
 				cell = nextCell;
 				rebuildScenery(nextCell * SCENERY_CHUNK_METRES);
+			}
+			const nextTerrainCell = Math.round(distance / 2000);
+			if (terrainStyle && nextTerrainCell !== terrainCell) rebuildTerrain(distance);
+			if (terrainCenter && origin) {
+				const offset = local(terrainCenter, origin);
+				terrain.position.set(offset.x, 0, offset.z);
+				terrainSnow.position.set(offset.x, 0.035, offset.z);
 			}
 			for (let i = 0; i < train.children.length; i++) {
 				const t = transformAt(distance - (i ? 20 + (i - 1) * 23 : 0));
@@ -974,6 +1125,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			groundSnow.material.opacity = Math.min(0.82, snowDepth * 0.85);
 			groundSnow.position.y = -0.085 + snowDepth * 0.045;
 			groundSnow.material.needsUpdate = true;
+			terrainSnow.position.y = 0.035 + snowDepth * 0.045;
 			if (mode === 'cab') {
 				camera.fov = cabFov;
 				camera.updateProjectionMatrix();
@@ -1112,6 +1264,16 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	return {
 		setMode(value) { mode = value; },
 		setGeoScenery(value) { geoScenery = value; cell = null; },
+		setTerrainStyle(enabled) {
+			terrainStyle = !!enabled;
+			ground.visible = !terrainStyle;
+			groundSnow.visible = !terrainStyle;
+			terrain.visible = terrainStyle;
+			terrainSnow.visible = terrainStyle;
+			hills.visible = !terrainStyle;
+			cell = null;
+			terrainCell = null;
+		},
 		setSatelliteScenery(imagery) {
 			satelliteTexture?.dispose();
 			satelliteScenery = imagery;
@@ -1143,6 +1305,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		toggleCabDisplays(visible) { return cabControls.toggleDisplays(visible); },
 		getStats() { return { frames: frameCount, distance: world?.distanceAt(state.index, state.progress), stationCount: world?.stations.length, portalCount: world?.portals.length,
 			underground: world?.isTunnelAt(world.distanceAt(state.index, state.progress)), weather: weatherKey || null, groundOpenings: groundOpeningCount,
+			terrainStyle, terrainTriangles: terrain.geometry.index?.count / 3 || 0,
+			terrainVertices: terrain.geometry.attributes.position?.count || 0,
+			terrainOpenings: terrainOpeningCount,
 			trackHeight: world?.heightAt(world.distanceAt(state.index, state.progress)), cameraHeight: camera.position.y,
 			cameraFov: camera.fov,
 			targetFPS: state.performanceModeEnabled ? Math.min(state.targetFPS || 60, 30) : state.targetFPS || 60,
@@ -1191,12 +1356,16 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 					ground.geometry.dispose();
 			groundSnow.geometry.dispose();
 			groundSnow.material.dispose();
+					terrain.geometry.dispose();
+					terrainSnow.geometry.dispose();
+					terrain.material.dispose();
 			mist.geometry.dispose();
 			mist.material.dispose();
 			hills.traverse(object => object.geometry?.dispose());
 			hillInstances.dispose();
 			treeModels.forEach(model => { model.bark.dispose(); model.leaves.dispose(); });
 			grassTexture.dispose();
+			terrainTexture.dispose();
 			satelliteTexture?.dispose();
 			concreteTexture.dispose();
 			Object.values(materials).forEach(material => material.dispose());

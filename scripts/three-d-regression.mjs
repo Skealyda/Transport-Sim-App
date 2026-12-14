@@ -40,6 +40,21 @@ async function exercise(viewport) {
 		await page.waitForFunction(() => window.state.is3DMode && window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
 		await page.waitForFunction(() => window.state.world3D.getStats().satelliteTiles > 0, null, { timeout: 15000 });
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().satelliteTiles), 9);
+		const terrainToggle = viewport.width <= 768 ? '#world3dMobileTerrain' : '#world3dTerrain';
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().terrainStyle), false);
+		await page.locator(terrainToggle).click();
+		await page.waitForFunction(() => window.state.world3D.getStats().terrainStyle &&
+			window.state.world3D.getStats().terrainTriangles > 0);
+		const terrainStats = await page.evaluate(() => window.state.world3D.getStats());
+		assert.ok(terrainStats.terrainVertices > 10000, 'procedural terrain builds a detailed surface mesh');
+		assert.ok(terrainStats.terrainTriangles < 500000, 'procedural terrain stays within the scene triangle budget');
+		assert.ok(terrainStats.drawCalls < 180, 'terrain stays within the scene draw-call budget');
+		assert.ok(terrainStats.triangles < 500000, 'outdoor scene stays within the scene triangle budget');
+		assert.ok(terrainStats.terrainOpenings > 0, 'procedural terrain preserves nearby tunnel portal openings');
+		assert.equal(await page.locator(terrainToggle).getAttribute('aria-pressed'), 'true');
+		await page.locator(terrainToggle).click();
+		await page.waitForFunction(() => !window.state.world3D.getStats().terrainStyle);
+		assert.equal(await page.locator(terrainToggle).getAttribute('aria-pressed'), 'false');
 		assert.ok(await page.locator('#world3dContainer canvas').isVisible());
 		assert.ok(await page.locator('#hudContainer').isVisible());
 		assert.ok(await page.locator('#manualControlPanel').isVisible());

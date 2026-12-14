@@ -18,6 +18,15 @@ describe('illustrative 3D corridor scenery', () => {
 		expect(generateCorridorScenery(path, 500, true).trees.length).toBeLessThan(scene.trees.length);
 	});
 
+	it('groups stylized woodland deterministically with a compact forest palette', () => {
+		const path = createRoutePath([{ lng: 78, lat: 11 }, { lng: 78.05, lat: 11 }]);
+		const scene = generateCorridorScenery(path, 500, false, true);
+
+		expect(generateCorridorScenery(path, 500, false, true)).toEqual(scene);
+		expect(scene.trees.length).toBeGreaterThan(0);
+		expect(new Set(scene.trees.map(tree => tree.species).filter(species => species > 2))).toEqual(new Set());
+	});
+
 	it('does not place scenery before a short route or beyond its end', () => {
 		const path = createRoutePath([{ lng: 78, lat: 11 }, { lng: 78.0001, lat: 11 }]);
 		const scene = generateCorridorScenery(path, 0);

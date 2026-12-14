@@ -6855,7 +6855,7 @@ body.world3d-cab-view.world3d-ui-active .world3d-mobile-camera-bar {
     }
     .world3d-mobile-camera-bar {
         display: grid;
-        grid-template-columns: minmax(116px, 1fr) 36px 36px 46px 40px;
+        grid-template-columns: minmax(116px, 1fr) 36px 36px 36px 46px 40px;
         gap: 3px;
         width: min(100%, 390px);
         padding: 3px;
