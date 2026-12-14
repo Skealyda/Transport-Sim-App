@@ -419,7 +419,8 @@ export function initWorld3DControls() {
 	}, { passive: false });
 	const revealFromWindshield = event => {
 		const top = event.currentTarget.getBoundingClientRect().top;
-		if (['cab', 'passenger'].includes(mode) && event.clientY - top < 80) revealCabChrome();
+		const toolbarBottom = document.getElementById('toolbarBar').getBoundingClientRect().bottom;
+		if (['cab', 'passenger'].includes(mode) && event.clientY - Math.max(top, toolbarBottom) < 80) revealCabChrome();
 	};
 	document.getElementById('world3dContainer').addEventListener('pointermove', revealFromWindshield);
 	document.getElementById('world3dContainer').addEventListener('pointerdown', revealFromWindshield);

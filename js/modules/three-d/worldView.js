@@ -695,7 +695,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			sun.shadow.map?.dispose();
 			sun.shadow.map = null;
 		}
-		const precipitationDetail = graphics.sceneDetail * (state.isMobileDevice ? 0.55 : 1);
+		const precipitationDetail = graphics.sceneDetail;
 		precipGeometry.setDrawRange(0, Math.round(500 * precipitationDetail));
 		grassTexture.anisotropy = Math.min(graphics.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
 		satelliteTexture && (satelliteTexture.anisotropy = grassTexture.anisotropy);
@@ -2027,7 +2027,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			updateRoute();
 			const speedKmh = Math.max(0, Number(state.manualControlState?.isManualMode
 				? state.manualControlState.currentSpeed : state.currentDisplaySpeed) || 0);
-			const nextHighSpeed = highSpeedDetail(speedKmh, highSpeed);
+			const nextHighSpeed = (graphics.quality !== 'high' || graphics.performanceCapped) && highSpeedDetail(speedKmh, highSpeed);
 			if (nextHighSpeed !== highSpeed) {
 				highSpeed = nextHighSpeed;
 				sceneryCellCache.clear();

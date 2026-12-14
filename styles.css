@@ -6053,6 +6053,7 @@ body.cockpit {
     transition: background 120ms, border-color 120ms;
 }
 .map-frame {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -6065,10 +6066,11 @@ body.cockpit {
     min-height: 0 !important;
 }
 .map-credits {
-    flex: none;
-    color: var(--ck-text);
-    background: var(--cockpit-surface);
-    font: 12px/1.35 'Segoe UI', sans-serif;
+    position: absolute; inset: auto 0 0; z-index: 280;
+    display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 6px;
+    pointer-events: none;
+    color: #d3dee8;
+    font: 9px/12px 'Segoe UI', sans-serif;
     text-align: right;
     overflow-wrap: anywhere;
 }
@@ -6079,7 +6081,8 @@ body.cockpit {
     background: none;
 }
 .map-credits .ol-attribution ul { color: inherit; text-shadow: none; }
-.map-credits .ol-attribution ul, #world3dAttribution { padding: 3px 8px; }
+.map-credits .ol-attribution ul, #world3dAttribution { padding: 1px 4px; background: rgba(8, 15, 25, .75); }
+.map-credits a { pointer-events: auto; }
 .map-credits a, .world3d-environment-setting a { color: var(--ck-accent); }
 #world3dImageryAttribution:not([hidden]) + a { margin-inline-start: .5em; }
 #map.is-3d + .map-credits #mapTileAttribution,
@@ -6096,7 +6099,7 @@ body.cockpit {
 .cockpit #hudContainer .hud-panel {
     box-sizing: border-box; border-radius: 10px; padding: 12px;
     background-color: var(--cockpit-surface); border-color: var(--cockpit-border);
-    box-shadow: 0 5px 18px #0004, inset 0 1px #ffffff0a;
+    box-shadow: 0 2px 6px #0003;
     text-shadow: none !important; animation: none !important; transition: none;
     font-weight: 500; overflow: hidden;
 }
@@ -6429,27 +6432,35 @@ body.cockpit {
     .cockpit .control-dashboard .action-row { display: flex; flex-direction: column; gap: 6px; }
     .cockpit .control-dashboard .control-action-btn { min-width: 40px; min-height: 34px; padding: 2px; }
     .cockpit:has(#manualControlPanel[style*="block"]:not(.minimized)) .page-container { padding-bottom: 136px; }
-    /* Phone: the map fills the viewport below a one-row toolbar so every HUD panel stays on screen. */
-    body.cockpit { padding: 6px; min-height: 0; height: 100dvh; overflow: hidden; }
+    /* Phone: the map fills the viewport behind the compact toolbar. */
+    body.cockpit { padding: 0; min-height: 0; height: 100dvh; overflow: hidden; }
     .cockpit .page-container { display: flex; flex-direction: column; height: 100%; }
-    .cockpit .toolbar-bar { flex: none; flex-wrap: nowrap; overflow-x: auto; margin: 0 0 6px; scrollbar-width: none; justify-content: flex-start; }
+    .cockpit .toolbar-bar { position: absolute; inset: env(safe-area-inset-top, 0px) 4px auto; z-index: 500; flex: none; flex-wrap: nowrap; overflow-x: auto; margin: 0; scrollbar-width: none; justify-content: flex-start; }
     .cockpit .toolbar-bar::-webkit-scrollbar { display: none; }
     .cockpit .toolbar-island { flex: none; }
     .cockpit .toolbar-island button { min-height: 36px; }
-    .cockpit .map-frame { flex: 1 1 auto; }
-    .cockpit #map { flex: 1 1 auto; height: auto !important; min-height: 0 !important; margin: 0 !important; }
+    .cockpit .map-frame { flex: 1 1 auto; width: 100% !important; }
+    .cockpit #map { flex: 1 1 auto; height: auto !important; min-height: 0 !important; margin: 0 !important; border: 0; border-radius: 0; }
     .cockpit footer { display: none; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
-    body.cockpit { padding: 4px 6px; min-height: 0; height: 100dvh; overflow: hidden; }
+    body.cockpit { padding: 0; min-height: 0; height: 100dvh; overflow: hidden; }
     .cockpit .page-container { display: flex; flex-direction: column; height: 100%; }
     .cockpit .island-label, .cockpit footer { display: none; }
-    .cockpit .toolbar-bar { flex: none; flex-wrap: nowrap; overflow-x: auto; margin: 0 0 4px; scrollbar-width: none; justify-content: flex-start; gap: 5px; }
+    .cockpit .toolbar-bar { position: absolute; inset: env(safe-area-inset-top, 0px) 4px auto; z-index: 500; flex: none; flex-wrap: nowrap; overflow-x: auto; margin: 0; scrollbar-width: none; justify-content: flex-start; gap: 5px; }
     .cockpit .toolbar-island { flex: none; padding: 4px; gap: 3px; }
     .cockpit .toolbar-island button { padding: 5px 7px; min-width: 32px; min-height: 32px; }
     .cockpit .toolbar-island .btn-label { display: none; }
-    .cockpit .map-frame { flex: 1 1 auto; }
-    .cockpit #map { flex: 1 1 auto; height: auto !important; min-height: 0 !important; margin: 0 !important; }
+    .cockpit .map-frame { flex: 1 1 auto; width: 100% !important; }
+    .cockpit #map { flex: 1 1 auto; height: auto !important; min-height: 0 !important; margin: 0 !important; border: 0; border-radius: 0; }
+}
+@media (max-width: 768px), (max-height: 500px) and (orientation: landscape) {
+    .cockpit .toolbar-island { flex-wrap: nowrap; margin-top: 0; }
+    .cockpit .toolbar-island button { white-space: nowrap; flex-shrink: 0; }
+    .cockpit .info-panel { top: calc(60px + env(safe-area-inset-top, 0px)); }
+    .cockpit .waypoint-panel, .cockpit .weather-panel { top: calc(104px + env(safe-area-inset-top, 0px)); }
+    .cockpit .fuel-efficiency-panel { top: calc(180px + env(safe-area-inset-top, 0px)); }
+    .cockpit .location-panel { bottom: max(20px, env(safe-area-inset-bottom, 0px)); }
 }
 @media (prefers-reduced-motion: reduce) {
     .cockpit *, .cockpit *::before, .cockpit *::after { animation: none !important; transition: none !important; }
@@ -6757,14 +6768,14 @@ body.world3d-passenger-view .world3d-passenger-frame { display: block; }
 }
 .world3d-cab-dashboard[hidden], .world3d-cab-dashboard [hidden] { display: none !important; }
 .world3d-cab-dashboard {
-    position: absolute; z-index: 270; inset: auto 12px 10px; display: grid;
-    grid-template-columns: minmax(0, 36%) minmax(0, 36%); justify-content: space-between; align-items: end;
+    position: absolute; z-index: 270; inset: auto 12px max(30px, env(safe-area-inset-bottom, 0px)); display: grid;
+    grid-template-columns: minmax(0, min(36%, 380px)) minmax(0, min(36%, 380px)); justify-content: space-between; align-items: end;
     pointer-events: none; color: #e5fbff; font: 12px/1.2 'Segoe UI', sans-serif;
 }
 .world3d-cab-pod {
     min-width: 0; display: grid; gap: 3px; padding: 8px;
-    border: 1px solid #3a5964; border-top: 2px solid #73a9af; border-radius: 12px 12px 7px 7px;
-    background: linear-gradient(150deg, rgba(17,32,42,.9), rgba(5,15,25,.9));
+    border: 1px solid #3a5964; border-radius: 8px;
+    background: rgba(8,21,30,.8);
     box-shadow: 0 3px 8px rgba(0,0,0,.25), inset 0 1px 5px rgba(152,213,219,.05);
     pointer-events: auto;
 }
@@ -6774,16 +6785,17 @@ body.world3d-passenger-view .world3d-passenger-frame { display: block; }
 .world3d-cab-driver .world3d-cab-limit, .world3d-cab-driver .world3d-cab-slider { grid-column: 2; }
 .world3d-cab-stat-screen {
     grid-column: 1; grid-row: 2 / span 3; justify-self: center; align-self: center;
-    width: min(100%, 112px); aspect-ratio: 1; box-sizing: border-box; padding: 5px;
-    display: flex; flex-direction: column; justify-content: center; gap: 4px; overflow: hidden;
+    width: min(100%, 112px); min-height: 112px; box-sizing: border-box; padding: 5px;
+    display: flex; flex-direction: column; justify-content: center; gap: 2px;
+    container-type: inline-size;
     border: 1px solid #42616b; border-radius: 5px; background: #091b26;
 }
-body.world3d-cab-automatic .world3d-cab-dashboard { grid-template-columns: repeat(2, minmax(0, 200px)); }
-body.world3d-cab-automatic .world3d-cab-pod { aspect-ratio: 1; box-sizing: border-box; align-content: center; }
+body.world3d-cab-automatic .world3d-cab-dashboard { grid-template-columns: repeat(2, minmax(0, 160px)); }
+body.world3d-cab-automatic .world3d-cab-pod { box-sizing: border-box; align-content: center; }
 body.world3d-cab-automatic .world3d-cab-stat-screen { width: min(100%, 128px); grid-row: auto; grid-column: 1 / -1; }
 .world3d-cab-title span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.world3d-cab-readout { display: flex; align-items: baseline; gap: 6px; }
-.world3d-cab-readout strong { font-size: clamp(32px, 4vw, 46px); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.world3d-cab-readout { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.world3d-cab-readout strong { font-size: clamp(18px, 36cqi, 40px); font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .world3d-cab-readout small, .world3d-cab-limit small { color: #8ebfc9; font-size: 10px; }
 .world3d-cab-limit { display: grid; grid-template-columns: 38px 1fr 38px; align-items: center; gap: 4px; text-align: center; }
 .world3d-cab-limit span { display: flex; gap: 6px; justify-content: center; align-items: baseline; }
@@ -6795,6 +6807,7 @@ body.world3d-cab-automatic .world3d-cab-stat-screen { width: min(100%, 128px); g
 .world3d-cab-slider input { grid-column: 1 / -1; width: 100%; min-width: 0; height: 24px; margin: 0; accent-color: #62e1d8; }
 #world3dCabBrake { accent-color: #ffb370; }
 .world3d-cab-drive-modes, .world3d-cab-utilities { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.world3d-cab-utilities { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .world3d-cab-dashboard button {
     min-width: 0; min-height: 38px; margin: 0; padding: 4px; border: 1px solid #426c7b; border-radius: 7px;
     background: linear-gradient(#203e4c, #112633); color: #defaff; font: 600 11px 'Segoe UI', sans-serif;
@@ -6807,7 +6820,6 @@ body.world3d-cab-automatic .world3d-cab-stat-screen { width: min(100%, 128px); g
 .world3d-cab-gps { display: grid; grid-template-columns: minmax(0, 112px) minmax(0, 1fr); gap: 3px; min-width: 0; align-items: center; }
 .world3d-cab-minimap-frame { position: relative; grid-column: 1; grid-row: 1 / span 2; justify-self: center; min-width: 0; width: min(100%, 112px); aspect-ratio: 1; border-radius: 5px; overflow: hidden; background: #13242c; }
 .world3d-cab-minimap { width: 100%; height: 100%; background: repeating-linear-gradient(0deg, transparent, transparent 23px, #253b44 24px), repeating-linear-gradient(90deg, transparent, transparent 23px, #253b44 24px); }
-.world3d-cab-north { position: absolute; left: 5px; top: 4px; z-index: 1; color: white; font: 600 10px 'Segoe UI', sans-serif; padding: 2px 4px; border-radius: 3px; background: rgba(8,21,28,.8); }
 .world3d-minimap-zoom { position: absolute; right: 3px; top: 3px; display: grid; gap: 2px; }
 .world3d-cab-dashboard .world3d-minimap-zoom button { width: 26px; min-height: 26px; padding: 0; font-size: 16px; background: #132630; }
 #world3dMiniMapStatus { position: absolute; left: 3px; bottom: 2px; max-width: calc(100% - 6px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 8px; color: #cadde1; background: rgba(8,21,28,.85); }
@@ -6821,10 +6833,10 @@ body.world3d-cab-automatic .world3d-cab-gps { grid-template-columns: 1fr; gap: 1
 .world3d-cab-gps span { color: #a3c6cc; font-size: 11px; }
 .world3d-cab-navigation p { margin: 0; color: #88b5c2; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {
-    .world3d-cab-dashboard { inset-inline: 6px; bottom: 6px; grid-template-columns: minmax(0, 39%) minmax(0, 39%); }
+    .world3d-cab-dashboard { inset-inline: 6px; grid-template-columns: minmax(0, 39%) minmax(0, 39%); }
     .world3d-cab-pod { padding: 5px; gap: 3px; }
     .world3d-cab-driver { grid-template-columns: 1fr; }
-    .world3d-cab-driver .world3d-cab-stat-screen { width: 80px; grid-row: auto; }
+    .world3d-cab-driver .world3d-cab-stat-screen { width: 80px; min-height: 80px; grid-row: auto; }
     .world3d-cab-driver .world3d-cab-limit, .world3d-cab-driver .world3d-cab-slider { grid-column: 1; }
     body.world3d-cab-automatic .world3d-cab-dashboard { grid-template-columns: repeat(2, minmax(0, 39%)); }
     body.world3d-cab-automatic .world3d-cab-driver .world3d-cab-stat-screen { width: 80px; }
@@ -6832,7 +6844,7 @@ body.world3d-cab-automatic .world3d-cab-gps { grid-template-columns: 1fr; gap: 1
     .world3d-cab-dashboard button { min-height: 40px; font-size: 10px; padding: 2px; }
     .world3d-cab-limit { grid-template-columns: 28px 1fr 28px; gap: 2px; }
     .world3d-cab-limit span { display: grid; gap: 0; }
-    .world3d-cab-readout strong { font-size: 28px; }
+    .world3d-cab-stats { font-size: 8px; }
     .world3d-cab-readout small { font-size: 9px; }
     .world3d-cab-utilities { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .world3d-cab-slider input { height: 18px; }
@@ -6840,16 +6852,15 @@ body.world3d-cab-automatic .world3d-cab-gps { grid-template-columns: 1fr; gap: 1
     .world3d-cab-minimap-frame, body.world3d-cab-automatic .world3d-cab-minimap-frame { width: 80px; grid-row: auto; }
 }
 @media (max-height: 450px) {
-    .world3d-cab-dashboard { bottom: 4px; }
     .world3d-cab-pod { padding: 2px; gap: 1px; border-radius: 8px; }
     .world3d-cab-title, .world3d-cab-navigation p, #world3dCabDoors { display: none; }
     .world3d-cab-driver { grid-template-columns: 56px repeat(2, minmax(0, 1fr)); }
     .world3d-cab-driver .world3d-cab-stat-screen,
-    body.world3d-cab-automatic .world3d-cab-driver .world3d-cab-stat-screen { width: 56px; grid-column: 1; grid-row: 1 / span 2; padding: 3px; gap: 2px; }
+    body.world3d-cab-automatic .world3d-cab-driver .world3d-cab-stat-screen { width: 56px; min-height: 56px; grid-column: 1; grid-row: 1 / span 2; padding: 3px; gap: 2px; }
     .world3d-cab-stats { font-size: 7px; line-height: 1.1; }
     .world3d-cab-auto-stats { font-size: 8px; }
     .world3d-cab-readout { gap: 2px; }
-    .world3d-cab-readout strong { font-size: 20px; }
+    .world3d-cab-readout strong { font-size: clamp(14px, 32cqi, 20px); }
     .world3d-cab-readout small { font-size: 7px; }
     .world3d-cab-limit { grid-template-columns: 24px 1fr 24px; }
     .world3d-cab-driver .world3d-cab-limit { grid-column: 2 / span 2; }
@@ -6864,7 +6875,6 @@ body.world3d-cab-automatic .world3d-cab-gps { grid-template-columns: 1fr; gap: 1
     .world3d-cab-minimap-frame, body.world3d-cab-automatic .world3d-cab-minimap-frame { width: 56px; grid-column: 1; grid-row: 1 / span 2; }
     .world3d-cab-dashboard .world3d-minimap-zoom button { width: 20px; min-height: 20px; font-size: 13px; }
     .world3d-minimap-zoom { display: flex; top: 1px; right: 1px; gap: 0; }
-    .world3d-cab-north { font-size: 6px; top: 2px; left: 1px; padding: 0; }
     body.world3d-cab-automatic .world3d-cab-dashboard { grid-template-columns: repeat(2, minmax(0, 80px)); }
     body.world3d-cab-automatic .world3d-cab-gps { grid-template-columns: 1fr; }
     body.world3d-cab-automatic .world3d-cab-minimap-frame { width: 48px; grid-row: auto; }
@@ -7000,7 +7010,7 @@ body:is(.world3d-cab-view, .world3d-passenger-view).world3d-ui-active .world3d-m
     pointer-events: auto;
 }
 @media (max-width: 768px) {
-    .world3d-controls { top: 6px; left: 6px; right: 6px; max-width: calc(100% - 12px); gap: 0; }
+    .world3d-controls { top: calc(60px + env(safe-area-inset-top, 0px)); left: 6px; right: 6px; max-width: calc(100% - 12px); gap: 0; }
     .world3d-camera-buttons { display: none; }
     .world3d-mobile-camera-bar {
         display: grid;
@@ -7051,7 +7061,6 @@ body:is(.world3d-cab-view, .world3d-passenger-view).world3d-ui-active .world3d-m
     .world3d-mobile-drive p { grid-column: auto; }
 }
 @media (max-width: 768px) and (max-height: 420px) {
-    .world3d-controls { top: 4px; }
     .world3d-mobile-hud { top: 45px; min-height: 32px; padding-block: 3px; }
     .world3d-mobile-drive {
         left: max(4px, env(safe-area-inset-left));

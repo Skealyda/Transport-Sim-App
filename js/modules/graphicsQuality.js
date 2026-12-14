@@ -32,7 +32,7 @@ export const GRAPHICS_QUALITY_PRESETS = Object.freeze({
 		groundCoverDensity: 0.75
 	}),
 	high: Object.freeze({
-		maxPixelRatio: 1.5,
+		maxPixelRatio: 2,
 		minPixelRatio: 0.8,
 		adaptiveStep: 0.05,
 		maxViewDistance: 2400,
@@ -59,38 +59,34 @@ export function defaultGraphicsQuality({ mobile = false, hardwareConcurrency = 4
 
 export function resolveGraphicsQuality(value, {
 	devicePixelRatio = 1,
-	mobile = false,
-	performanceMode = false,
-	viewportWidth = 1280
+	performanceMode = false
 } = {}) {
 	const quality = normalizeGraphicsQuality(value) || 'balanced';
 	const preset = GRAPHICS_QUALITY_PRESETS[quality];
 	const rawRatio = Number(devicePixelRatio);
 	const safeDeviceRatio = Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : 1;
-	const mobileCap = mobile && quality === 'high';
-	const maxPixelRatio = mobileCap ? 1.25 : (performanceMode ? 1 : preset.maxPixelRatio);
-	const minPixelRatio = Math.min(maxPixelRatio, performanceMode ? 0.6 : (mobileCap ? 0.65 : preset.minPixelRatio));
-	const pixelRatio = Math.max(minPixelRatio, Math.min(maxPixelRatio, safeDeviceRatio));
-	const shadows = preset.shadows && !performanceMode && viewportWidth > 768 && !mobileCap;
+	const maxPixelRatio = Math.min(safeDeviceRatio, performanceMode ? 1 : preset.maxPixelRatio);
+	const pixelRatio = maxPixelRatio;
+	const minPixelRatio = Math.min(pixelRatio, performanceMode ? 0.6 : (quality === 'high' ? pixelRatio : preset.minPixelRatio));
+	const shadows = preset.shadows && !performanceMode;
 	return {
 		quality,
 		pixelRatio,
 		minPixelRatio,
 		maxPixelRatio,
 		adaptiveStep: preset.adaptiveStep,
-		cullDistance: performanceMode ? Math.min(preset.cullDistance, 1500) : (mobileCap ? 1800 : preset.cullDistance),
-		maxViewDistance: performanceMode ? Math.min(preset.maxViewDistance, 1500) : (mobileCap ? 1800 : preset.maxViewDistance),
-		sceneDetail: performanceMode ? Math.min(preset.sceneDetail, 0.55) : (mobileCap ? 0.9 : preset.sceneDetail),
-		fogNear: mobileCap ? 340 : preset.fogNear,
-		fogFar: performanceMode ? Math.min(preset.fogFar, 900) : (mobileCap ? 1050 : preset.fogFar),
-		shadowMapSize: mobileCap ? 1024 : preset.shadowMapSize,
-		maxAnisotropy: performanceMode ? 1 : (mobileCap ? 4 : preset.maxAnisotropy),
+		cullDistance: performanceMode ? Math.min(preset.cullDistance, 1500) : preset.cullDistance,
+		maxViewDistance: performanceMode ? Math.min(preset.maxViewDistance, 1500) : preset.maxViewDistance,
+		sceneDetail: performanceMode ? Math.min(preset.sceneDetail, 0.55) : preset.sceneDetail,
+		fogNear: preset.fogNear,
+		fogFar: performanceMode ? Math.min(preset.fogFar, 900) : preset.fogFar,
+		shadowMapSize: preset.shadowMapSize,
+		maxAnisotropy: performanceMode ? 1 : preset.maxAnisotropy,
 		shadows,
-		// Bloom, grading and sun rays are full-screen passes, so low-end and mobile devices skip them.
-		postProcessing: preset.postProcessing && !performanceMode && !mobile,
+		postProcessing: preset.postProcessing && !performanceMode,
 		reflections: preset.reflections && !performanceMode,
-		groundCoverDensity: performanceMode ? Math.min(preset.groundCoverDensity, 0.35) : (mobileCap ? 0.6 : preset.groundCoverDensity),
-		performanceCapped: performanceMode || (mobile && quality === 'high')
+		groundCoverDensity: performanceMode ? Math.min(preset.groundCoverDensity, 0.35) : preset.groundCoverDensity,
+		performanceCapped: performanceMode
 	};
 }
 

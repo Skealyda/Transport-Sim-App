@@ -197,7 +197,8 @@ async function checkDisplayPreferences(mobile) {
 		await credits.getByRole('link', { name: 'OpenStreetMap' }).waitFor({ state: 'visible' });
 		const mapBounds = await prefsPage.locator('#map').boundingBox();
 		const creditBounds = await credits.boundingBox();
-		assert.ok(creditBounds.y >= mapBounds.y + mapBounds.height, '2D credits stay below the rendered map');
+		assert.ok(creditBounds.y >= mapBounds.y && creditBounds.y + creditBounds.height <= mapBounds.y + mapBounds.height,
+			'compact 2D credits overlay the map edge without shrinking the view');
 		const initial = await prefsPage.evaluate(() => ({ quality: window.state.mapQuality, fps: window.state.targetFPS }));
 		assert.deepEqual(initial, mobile ? { quality: 'low', fps: 30 } : { quality: 'high', fps: 60 }, 'Device-appropriate defaults');
 		await prefsPage.evaluate(() => window.showSettingsDialog());

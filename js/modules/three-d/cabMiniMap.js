@@ -29,12 +29,13 @@ export function createCabMiniMap(target, state) {
 			new Attribution({ target: 'world3dMiniMapAttribution', collapsible: false })
 		],
 		layers: [base, routeLayer],
-		view: new View({ center: [0, 0], zoom: 15, minZoom: 10, maxZoom: 18, rotation: 0, enableRotation: false })
+		view: new View({ center: [0, 0], zoom: 15, minZoom: 10, maxZoom: 18, rotation: 0, constrainRotation: false })
 	});
 	const notice = document.getElementById('world3dMiniMapStatus');
 	let baseSource = null, tileError = null, route = null, smooth = null, lastCenter = null;
 	const ownedSources = new globalThis.Map();
 	let settings = normalizeCabMiniMapSettings(state.world3dEnvironment);
+	let heading = 0;
 	return {
 		update() {
 			settings = normalizeCabMiniMapSettings(state.world3dEnvironment);
@@ -68,13 +69,13 @@ export function createCabMiniMap(target, state) {
 			const center = fromLonLat([position.lng, position.lat]);
 			const from = position.smoothIndex !== null ? smooth[Math.max(0, position.smoothIndex - 1)] : route[index].latlng || route[index];
 			const to = position.smoothIndex !== null ? smooth[position.smoothIndex] : route[index + 1].latlng || route[index + 1];
-			if (from.lat !== to.lat || from.lng !== to.lng) arrow.setRotation(calculateRotationAngle(from, to) * Math.PI / 180);
+			if (from.lat !== to.lat || from.lng !== to.lng) heading = calculateRotationAngle(from, to) * Math.PI / 180;
 			if (!lastCenter || Math.hypot(center[0] - lastCenter[0], center[1] - lastCenter[1]) >= 1) {
 				lastCenter = center;
 				vehicle.getGeometry().setCoordinates(center);
 				map.getView().setCenter(center);
 			}
-			map.getView().setRotation(0);
+			map.getView().setRotation(-heading);
 			vehicle.changed();
 		},
 		setVisible(visible) {
@@ -82,7 +83,7 @@ export function createCabMiniMap(target, state) {
 			map.setTarget(visible ? target : undefined);
 			if (visible) map.updateSize();
 		},
-		getStats: () => ({ rotation: map.getView().getRotation(), heading: arrow.getRotation(), center: map.getView().getCenter(), visible: !!map.getTarget(), zoom: map.getView().getZoom(), layer: settings.miniMapLayer, sourceUrls: baseSource?.getUrls?.() || [] }),
+		getStats: () => ({ rotation: map.getView().getRotation(), heading, arrowRotation: arrow.getRotation(), center: map.getView().getCenter(), visible: !!map.getTarget(), zoom: map.getView().getZoom(), layer: settings.miniMapLayer, sourceUrls: baseSource?.getUrls?.() || [] }),
 		dispose() {
 			if (tileError) unByKey(tileError);
 			map.setTarget(undefined);

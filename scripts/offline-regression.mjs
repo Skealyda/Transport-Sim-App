@@ -54,7 +54,11 @@ try {
 	await page.waitForFunction(() => window.state.world3D.getStats().cabTelemetry.speed > 1, null, { timeout: 30000 });
 	await page.waitForFunction(() => window.getCabMiniMapStats()?.visible);
 	assert.ok(await page.locator('#world3dCabMiniMap .ol-viewport').isVisible(), 'offline minimap remains visible');
-	assert.equal(await page.evaluate(() => window.getCabMiniMapStats().rotation), 0, 'offline minimap stays north-up');
+	assert.equal(await page.evaluate(() => window.getCabMiniMapStats().arrowRotation), 0, 'offline minimap keeps the vehicle facing up');
+	assert.ok(await page.evaluate(() => {
+		const stats = window.getCabMiniMapStats();
+		return Math.abs(stats.rotation + stats.heading) < 0.001;
+	}), 'offline minimap counter-rotates the saved route');
 	await page.waitForFunction(() => document.getElementById('world3dMiniMapStatus').textContent.includes('unavailable'));
 	const maps = await page.evaluate(async () => {
 		const cache = await caches.open('transport-map-tiles');
