@@ -187,12 +187,15 @@ export function createGeoScenery(collection) {
 		const properties = feature.properties || {};
 		const categories = categoriesFor(properties);
 		if (!polygons.length || !categories.length) return;
+		const isBuilding = categories.includes('building');
 		records.push(Object.freeze({
 			id: feature.id ?? null,
 			categories: Object.freeze(categories),
 			polygons: Object.freeze(polygons),
-			heightMetres: categories.includes('building') ? positiveNumber(properties.height, true) : null,
-			levels: categories.includes('building') ? positiveNumber(properties['building:levels']) : null
+			heightMetres: isBuilding ? positiveNumber(properties.height, true) : null,
+			levels: isBuilding ? positiveNumber(properties['building:levels']) : null,
+			buildingType: isBuilding && typeof properties.building === 'string' ? properties.building.trim().toLowerCase() : null,
+			historic: isBuilding && typeof properties.historic === 'string' ? properties.historic.trim().toLowerCase() : null
 		}));
 	});
 	Object.freeze(records);

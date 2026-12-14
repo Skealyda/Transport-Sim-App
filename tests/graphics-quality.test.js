@@ -26,6 +26,16 @@ describe('3D graphics quality configuration', () => {
 		expect(config.maxViewDistance).toBe(1500);
 		expect(config.sceneDetail).toBe(0.55);
 		expect(config.maxAnisotropy).toBe(1);
+		expect(config.postProcessing).toBe(false);
+		expect(config.reflections).toBe(false);
+		expect(config.groundCoverDensity).toBe(0.35);
+	});
+
+	it('keeps post-processing off for the Performance preset and mobile devices', () => {
+		expect(resolveGraphicsQuality('performance').postProcessing).toBe(false);
+		expect(resolveGraphicsQuality('balanced').postProcessing).toBe(true);
+		expect(resolveGraphicsQuality('high', { mobile: true }).postProcessing).toBe(false);
+		expect(resolveGraphicsQuality('high').groundCoverDensity).toBeGreaterThan(resolveGraphicsQuality('performance').groundCoverDensity);
 	});
 
 	it('exposes scene detail, view distance and adaptive pixel-ratio bounds', () => {

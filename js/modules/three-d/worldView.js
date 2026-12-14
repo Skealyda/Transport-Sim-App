@@ -1,7 +1,9 @@
 import { createWorldRoute } from './worldRoute.js';
-import { generateCorridorScenery } from './scenery.js';
+import { generateCorridorSceneryRange } from './scenery.js';
+import { createTunnelLining, nearestTunnelLampDistances, tunnelLampDistance, tunnelLightingBand, tunnelFixture, tunnelLightFade } from './tunnel.js';
+export { nearestTunnelLampDistances, tunnelLampDistance, tunnelLightingBand } from './tunnel.js';
 import { pointInPolygon } from './geoScenery.js';
-import { createTreeModels } from './treeModels.js';
+import { createTreeModels, SPECIES, TREE_SPECIES } from './treeModels.js';
 import { createHillField } from './hills.js';
 import { createTerrainField } from './terrain.js';
 import { showWorldNotice } from './worldNotices.js';
@@ -9,6 +11,16 @@ import { createCabControls } from './cabControls.js';
 import { createFramePacer } from '../framePacing.js';
 import { createProceduralTrain, disposeProceduralTrain } from './trainModel.js';
 import { readGraphicsTelemetry, resolveGraphicsQuality } from '../graphicsQuality.js';
+import { BIOMES, foliagePalette, resolveBiome, variedColour } from './biomes.js';
+import { createBuildingKits, kitForOsmBuilding, kitTint } from './buildingModels.js';
+import { celestialToScene, lunarDirection, moonIllumination } from './celestial.js';
+import { createMaterialEffects } from './materialEffects.js';
+import { createMountainRange } from './mountains.js';
+import { createGroundCoverModels, generateGroundCover, groundCoverCells } from './groundCover.js';
+import { boundaryVariation, createRockGeometries, fieldBoundaryLayout, keepRockCandidate, rockCluster, slopeAt, STEEP_SLOPE } from './outcrops.js';
+import { createBirds } from './birds.js';
+import { createDustEmitter, dustEmissionRate, shouldRaiseDust } from './dust.js';
+import { drawSignFace, spectatorLayout, spectatorSpots, waveAngle } from './trackside.js';
 
 const DEG = Math.PI / 180;
 const METRES = 111195;
@@ -55,27 +67,37 @@ export function resolveEnvironmentWeather(automaticCondition, setting = {}) {
 		: automaticCondition;
 }
 
-function tunnelLampHash(cell) {
-	const value = Math.sin(cell * 91.17 + 13.71) * 43758.5453;
-	return value - Math.floor(value);
+const WET_WEATHER = /rain|drizzle|shower|thunder|storm/i;
+
+export function isWetWeather(weatherKey) {
+	return WET_WEATHER.test(String(weatherKey || ''));
 }
 
-export function tunnelLampDistance(cell) {
-	return cell * 32 + (cell === 0 ? 0 : 5 + tunnelLampHash(cell) * 18);
+// 0 at midday and in full night, 1 while the sun sits just above or on the horizon.
+export function sunsetStrength(elevation, overcast = false) {
+	const smooth = (edge0, edge1, value) => {
+		const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+		return t * t * (3 - 2 * t);
+	};
+	return (1 - smooth(0.03, 0.38, elevation)) * smooth(-0.14, -0.02, elevation) * (overcast ? 0.35 : 1);
 }
 
-export function nearestTunnelLampDistances(distance, count = 3) {
-	const center = Math.floor(distance / 32);
-	return Array.from({ length: 9 }, (_, offset) => tunnelLampDistance(center + offset - 4))
-		.filter(position => position >= 0)
-		.sort((a, b) => Math.abs(a - distance) - Math.abs(b - distance))
-		.slice(0, count);
+// Height-fog density per metre at the fog base: thick in fog, light haze on clear days, extra mist at low sun.
+export function heightFogDensity(weatherKey, lowSun = 0, underground = false) {
+	if (underground) return 0;
+	const weather = String(weatherKey || '');
+	const base = /fog|mist|haze/i.test(weather) ? 0.0035
+		: /rain|drizzle|shower|thunder|storm|cloud|overcast|snow/i.test(weather) ? 0.0012 : 0.0004;
+	return base + Math.max(0, Math.min(1, lowSun)) * 0.0009;
 }
 
-export function tunnelLightingBand(distance, stations) {
-	if (stations.some(station => Math.abs(station.distance - distance) <= 100)) return 3;
-	const fromLamp = Math.min(...nearestTunnelLampDistances(distance).map(position => Math.abs(position - distance)));
-	return fromLamp <= 4 ? 2 : fromLamp <= 12 ? 1 : 0;
+// Sway strength from live wind (km/h), with storms adding gusts; unknown wind gives a light breeze.
+export function windStrength(windSpeed, weatherKey) {
+	const kmh = Number(windSpeed);
+	const base = Number.isFinite(kmh) ? kmh / 35 : 0.25;
+	const weather = String(weatherKey || '');
+	const storm = /thunder|storm|squall/i.test(weather) ? 0.5 : WET_WEATHER.test(weather) ? 0.2 : 0;
+	return Math.max(0, Math.min(1.4, base + storm));
 }
 
 export function createWorldView(THREE, container, state, onError, cabActions) {
@@ -96,31 +118,166 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	renderer.toneMappingExposure = 1.05;
 	renderer.shadowMap.enabled = graphics.shadows;
 	renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-	renderer.setClearColor(0xa6cce2);
+	renderer.setClearColor(0xbcdcee);
 	container.appendChild(renderer.domElement);
 	const scene = new THREE.Scene();
-	scene.background = new THREE.Color(0xa6cce2);
-	scene.fog = new THREE.Fog(0xa6cce2, graphics.fogNear, graphics.fogFar);
+	scene.background = new THREE.Color(0xbcdcee);
+	scene.fog = new THREE.Fog(0xbcdcee, graphics.fogNear, graphics.fogFar);
 	const camera = new THREE.PerspectiveCamera(57, 1, 0.1, graphics.maxViewDistance);
 	const skyUniforms = {
-		zenith: { value: new THREE.Color(0x4f91bf) },
-		horizon: { value: new THREE.Color(0xc8e1e8) },
+		zenith: { value: new THREE.Color(0x3f83cf) },
+		horizon: { value: new THREE.Color(0xdcebe8) },
 		sunDirection: { value: new THREE.Vector3(0, 1, 0) },
-		sunIntensity: { value: 1 }
+		sunIntensity: { value: 1 },
+		sunset: { value: 0 },
+		sunsetOrange: { value: new THREE.Color(0xff7a32) },
+		sunsetPink: { value: new THREE.Color(0xe98aa6) },
+		glowIntensity: { value: 0 }
 	};
+	// Gradient sky with a warm sunrise/sunset band hugging the horizon near the sun and a wide soft glow.
 	const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), new THREE.ShaderMaterial({
 		uniforms: skyUniforms,
 		vertexShader: 'varying vec3 vDirection; void main(){ vDirection=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-		fragmentShader: 'uniform vec3 zenith; uniform vec3 horizon; uniform vec3 sunDirection; uniform float sunIntensity; varying vec3 vDirection; void main(){ vec3 d=normalize(vDirection); float h=smoothstep(-0.08,0.7,d.y); vec3 color=mix(horizon,zenith,h); float sun=pow(max(dot(d,normalize(sunDirection)),0.0),384.0)*sunIntensity; gl_FragColor=vec4(color+vec3(1.0,0.83,0.55)*sun,1.0); }',
+		fragmentShader: `uniform vec3 zenith; uniform vec3 horizon; uniform vec3 sunDirection; uniform float sunIntensity;
+			uniform float sunset; uniform vec3 sunsetOrange; uniform vec3 sunsetPink; uniform float glowIntensity;
+			varying vec3 vDirection;
+			void main(){
+				vec3 d=normalize(vDirection);
+				vec3 s=normalize(sunDirection);
+				float h=smoothstep(-0.08,0.7,d.y);
+				vec3 color=mix(horizon,zenith,h);
+				float facing=max(dot(d,s),0.0);
+				float band=sunset*(1.0-smoothstep(-0.05,0.45,d.y))*(0.25+0.75*facing*facing);
+				vec3 warm=mix(sunsetOrange,sunsetPink,smoothstep(0.03,0.32,d.y));
+				color=mix(color,warm,clamp(band,0.0,0.92));
+				color+=vec3(1.0,0.7,0.42)*pow(facing,8.0)*glowIntensity;
+				color+=vec3(1.0,0.83,0.55)*pow(facing,384.0)*sunIntensity;
+				gl_FragColor=vec4(color,1.0);
+				#include <tonemapping_fragment>
+				#include <colorspace_fragment>
+			}`,
 		side: THREE.BackSide,
 		depthWrite: false,
 		fog: false
 	}));
 	sky.frustumCulled = false;
+	sky.renderOrder = -2;
 	scene.add(sky);
-	const ambient = new THREE.HemisphereLight(0xe4f4ff, 0x6d7045, 1.4);
+	// Fixed star field in equatorial coordinates, rotated each frame to the observer's sidereal time.
+	const starCount = 1400;
+	const starPositions = new Float32Array(starCount * 3);
+	const starColours = new Float32Array(starCount * 3);
+	let starSeed = 977;
+	const starRandom = () => {
+		starSeed = (Math.imul(starSeed, 1664525) + 1013904223) >>> 0;
+		return starSeed / 4294967296;
+	};
+	for (let i = 0; i < starCount; i++) {
+		const z = starRandom() * 2 - 1;
+		const angle = starRandom() * Math.PI * 2;
+		const ring = Math.sqrt(1 - z * z);
+		starPositions.set([ring * Math.cos(angle), ring * Math.sin(angle), z], i * 3);
+		const brightness = 0.28 + Math.pow(starRandom(), 3) * 0.72;
+		const tint = starRandom();
+		starColours.set([brightness * (tint > 0.8 ? 1 : 0.86), brightness * 0.92, brightness * (tint < 0.3 ? 0.78 : 1)], i * 3);
+	}
+	const starGeometry = new THREE.BufferGeometry();
+	starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+	starGeometry.setAttribute('color', new THREE.BufferAttribute(starColours, 3));
+	// Additive and opaque-pass so terrain and mountains drawn later cover the stars.
+	const stars = new THREE.Points(starGeometry, new THREE.PointsMaterial({
+		size: state.isMobileDevice ? 2.6 : 2.1, sizeAttenuation: false, vertexColors: true, color: 0x000000,
+		blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+	}));
+	stars.frustumCulled = false;
+	stars.matrixAutoUpdate = false;
+	stars.renderOrder = -1.9;
+	stars.visible = false;
+	scene.add(stars);
+	const moonUniforms = {
+		uSunLocal: { value: new THREE.Vector3(0, 0, 1) },
+		uBrightness: { value: 0 },
+		uColor: { value: new THREE.Color(0xf4f1e4) }
+	};
+	const moon = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+		uniforms: moonUniforms,
+		vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+		fragmentShader: `uniform vec3 uSunLocal; uniform float uBrightness; uniform vec3 uColor; varying vec2 vUv;
+			void main(){
+				vec2 p=(vUv-0.5)*2.0;
+				float r=dot(p,p);
+				if(r>1.0) discard;
+				vec3 n=vec3(p,sqrt(1.0-r));
+				float lit=smoothstep(-0.06,0.12,dot(n,normalize(uSunLocal)));
+				float mare=0.88+0.12*sin(p.x*7.0+1.3)*sin(p.y*5.0-0.4);
+				float edge=1.0-smoothstep(0.9,1.0,r);
+				vec3 color=uColor*mare*mix(0.035,1.0,lit)*uBrightness*edge;
+				gl_FragColor=vec4(color,1.0);
+				#include <tonemapping_fragment>
+				#include <colorspace_fragment>
+			}`,
+		blending: THREE.AdditiveBlending,
+		depthWrite: false,
+		fog: false
+	}));
+	moon.frustumCulled = false;
+	moon.renderOrder = -1.5;
+	moon.visible = false;
+	scene.add(moon);
+	const mountains = createMountainRange(THREE);
+	scene.add(mountains.mesh);
+	// Stylized low-poly cloud puffs drifting slowly around the camera.
+	const cloudGeometry = new THREE.IcosahedronGeometry(1, 0);
+	const cloudMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x97a2ac, flatShading: true, fog: false, transparent: true, opacity: 0.94, depthWrite: false });
+	const cloudUnderside = { value: new THREE.Color(0, 0, 0) };
+	// Downward-facing facets pick up a warm gold glow while the sun is low.
+	cloudMaterial.onBeforeCompile = shader => {
+		shader.uniforms.uCloudUnderside = cloudUnderside;
+		shader.fragmentShader = shader.fragmentShader
+			.replace('#include <common>', '#include <common>\nuniform vec3 uCloudUnderside;')
+			.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+	vec3 cloudWorldNormal = inverseTransformDirection( normal, viewMatrix );
+	totalEmissiveRadiance += uCloudUnderside * smoothstep( 0.25, -0.65, cloudWorldNormal.y );`);
+	};
+	cloudMaterial.customProgramCacheKey = () => 'transport-cloud-underside';
+	const cloudLayer = new THREE.Group();
+	let cloudSeed = 71;
+	const cloudRandom = () => {
+		cloudSeed = (Math.imul(cloudSeed, 1664525) + 1013904223) >>> 0;
+		return cloudSeed / 4294967296;
+	};
+	const cloudPuffs = [];
+	for (let cluster = 0; cluster < 14; cluster++) {
+		const angle = cloudRandom() * Math.PI * 2;
+		const radius = 620 + cloudRandom() * 660;
+		const centerX = Math.cos(angle) * radius;
+		const centerZ = Math.sin(angle) * radius;
+		const centerY = 250 + cloudRandom() * 140;
+		const puffCount = 3 + Math.floor(cloudRandom() * 3);
+		for (let puff = 0; puff < puffCount; puff++) {
+			cloudPuffs.push({
+				x: centerX + (cloudRandom() - 0.5) * 130,
+				y: centerY + (cloudRandom() - 0.5) * 12,
+				z: centerZ + (cloudRandom() - 0.5) * 85,
+				size: 18 + cloudRandom() * 26
+			});
+		}
+	}
+	const clouds = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, cloudPuffs.length);
+	cloudPuffs.forEach((puff, index) => {
+		clouds.setMatrixAt(index, new THREE.Matrix4().compose(
+			new THREE.Vector3(puff.x, puff.y, puff.z),
+			new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), puff.x),
+			new THREE.Vector3(puff.size * 1.9, puff.size * 0.62, puff.size * 1.25)
+		));
+	});
+	clouds.instanceMatrix.needsUpdate = true;
+	clouds.frustumCulled = false;
+	cloudLayer.add(clouds);
+	scene.add(cloudLayer);
+	const ambient = new THREE.HemisphereLight(0xdfeeff, 0x7c8d52, 1.4);
 	scene.add(ambient);
-	const sun = new THREE.DirectionalLight(0xffe6bc, 2.2);
+	const sun = new THREE.DirectionalLight(0xffe2a8, 2.2);
 	sun.position.set(-80, 160, -120);
 	sun.castShadow = renderer.shadowMap.enabled;
 	sun.shadow.mapSize.set(graphics.shadowMapSize, graphics.shadowMapSize);
@@ -129,8 +286,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	sun.shadow.bias = -0.0004;
 	scene.add(sun);
 	scene.add(sun.target);
-	const tunnelLights = Array.from({ length: 3 }, (_, index) => {
-		const light = new THREE.PointLight(index === 1 ? 0xffe2b4 : 0xffc88a, 0, 105, 2);
+	const tunnelLights = Array.from({ length: 3 }, () => {
+		const light = new THREE.PointLight(0xe7d9bb, 0, 55, 2);
 		light.castShadow = false;
 		scene.add(light);
 		return light;
@@ -139,27 +296,48 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	headlight.castShadow = false;
 	headlight.target = new THREE.Object3D();
 	scene.add(headlight, headlight.target);
+	// Dim blue moonlight; it stays in the scene at zero intensity so lighting never forces a recompile.
+	const moonLight = new THREE.DirectionalLight(0x9db8ff, 0);
+	moonLight.castShadow = false;
+	scene.add(moonLight, moonLight.target);
+	// Clean saturated meadow with soft colour patches instead of pixel noise; repainted per landscape theme.
 	const grassCanvas = document.createElement('canvas');
 	grassCanvas.width = 256;
 	grassCanvas.height = 256;
 	const grassContext = grassCanvas.getContext('2d');
-	grassContext.fillStyle = '#91aa69';
-	grassContext.fillRect(0, 0, 256, 256);
-	let grassSeed = 193;
-	for (let i = 0; i < 6000; i++) {
-		grassSeed = (Math.imul(grassSeed, 1664525) + 1013904223) >>> 0;
-		const x = grassSeed & 255;
-		const y = (grassSeed >>> 8) & 255;
-		grassContext.fillStyle = i % 3 === 0 ? '#758f56' : i % 3 === 1 ? '#a4b77a' : '#829b5e';
-		grassContext.fillRect(x, y, 2, 1);
+	const hexColour = value => `#${value.toString(16).padStart(6, '0')}`;
+	function paintGrass(base, patches) {
+		let grassSeed = 193;
+		const grassRandom = () => {
+			grassSeed = (Math.imul(grassSeed, 1664525) + 1013904223) >>> 0;
+			return grassSeed / 4294967296;
+		};
+		grassContext.globalAlpha = 1;
+		grassContext.fillStyle = hexColour(base);
+		grassContext.fillRect(0, 0, 256, 256);
+		grassContext.globalAlpha = 0.45;
+		for (let i = 0; i < 110; i++) {
+			const x = grassRandom() * 256;
+			const y = grassRandom() * 256;
+			const radius = 10 + grassRandom() * 34;
+			const squash = 0.5 + grassRandom() * 0.55;
+			const tilt = grassRandom() * Math.PI;
+			grassContext.fillStyle = hexColour(patches[i % patches.length]);
+			for (const wrapX of [-256, 0, 256]) {
+				for (const wrapY of [-256, 0, 256]) {
+					grassContext.beginPath();
+					grassContext.ellipse(x + wrapX, y + wrapY, radius, radius * squash, tilt, 0, Math.PI * 2);
+					grassContext.fill();
+				}
+			}
+		}
+		grassContext.globalAlpha = 1;
 	}
+	paintGrass(0x6ea351, [0x7fb257, 0x639a47, 0x8aac5e, 0x5d9343, 0x96b260]);
 	const grassTexture = new THREE.CanvasTexture(grassCanvas);
 	grassTexture.colorSpace = THREE.SRGBColorSpace;
 	grassTexture.wrapS = grassTexture.wrapT = THREE.RepeatWrapping;
-	grassTexture.repeat.set(250, 250);
-	const terrainTexture = grassTexture.clone();
-	terrainTexture.repeat.set(10, 10);
-	terrainTexture.needsUpdate = true;
+	grassTexture.repeat.set(26, 26);
 	const concreteCanvas = document.createElement('canvas');
 	concreteCanvas.width = concreteCanvas.height = 128;
 	const concreteContext = concreteCanvas.getContext('2d');
@@ -176,63 +354,169 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		concreteContext.fillStyle = i % 2 ? '#c9cac3' : '#dcddd5';
 		concreteContext.fillRect(concreteSeed & 127, (concreteSeed >>> 8) & 127, 1, 1);
 	}
+	concreteContext.globalAlpha = 0.16;
+	for (let i = 0; i < 22; i++) {
+		concreteSeed = (Math.imul(concreteSeed, 1664525) + 1013904223) >>> 0;
+		concreteContext.fillStyle = i % 3 ? '#626a61' : '#f1ecdb';
+		concreteContext.fillRect(concreteSeed & 127, 0, 1 + (concreteSeed % 5), 18 + ((concreteSeed >>> 8) % 110));
+	}
+	concreteContext.globalAlpha = 1;
 	const concreteTexture = new THREE.CanvasTexture(concreteCanvas);
 	concreteTexture.colorSpace = THREE.SRGBColorSpace;
+	concreteTexture.wrapS = concreteTexture.wrapT = THREE.RepeatWrapping;
 	let satelliteTexture = null;
 	let satelliteScenery = null;
+	// White birch bark with short dark horizontal marks.
+	const birchCanvas = document.createElement('canvas');
+	birchCanvas.width = 64;
+	birchCanvas.height = 128;
+	const birchContext = birchCanvas.getContext('2d');
+	birchContext.fillStyle = '#ebe9e1';
+	birchContext.fillRect(0, 0, 64, 128);
+	let birchSeed = 421;
+	const birchRandom = () => {
+		birchSeed = (Math.imul(birchSeed, 1664525) + 1013904223) >>> 0;
+		return birchSeed / 4294967296;
+	};
+	for (let i = 0; i < 46; i++) {
+		birchContext.fillStyle = i % 3 ? '#2d2925' : '#5b554d';
+		const width = 5 + birchRandom() * 20;
+		const x = birchRandom() * 64;
+		const y = birchRandom() * 128;
+		const height = 1.5 + birchRandom() * 2.5;
+		birchContext.fillRect(x, y, width, height);
+		if (x + width > 64) birchContext.fillRect(x - 64, y, width, height);
+	}
+	const birchTexture = new THREE.CanvasTexture(birchCanvas);
+	birchTexture.colorSpace = THREE.SRGBColorSpace;
+	birchTexture.wrapS = birchTexture.wrapT = THREE.RepeatWrapping;
 
 	const materials = {
-		grass: new THREE.MeshStandardMaterial({ map: grassTexture, color: 0x88a565, roughness: 1 }),
-		ballast: new THREE.MeshLambertMaterial({ color: 0x5b5a50 }),
+		grass: new THREE.MeshStandardMaterial({ map: grassTexture, color: 0xffffff, roughness: 1 }),
+		ballast: new THREE.MeshStandardMaterial({ color: 0x6e675a, roughness: 1 }),
 		rail: new THREE.MeshStandardMaterial({ color: 0xb7bdbe, metalness: 0.55, roughness: 0.5 }),
-		sleeper: new THREE.MeshLambertMaterial({ color: 0x51483c }),
-		trunk: new THREE.MeshLambertMaterial({ color: 0x665038 }),
-		leaf: new THREE.MeshLambertMaterial({ color: 0x44784c }),
-		leafLight: new THREE.MeshLambertMaterial({ color: 0x638d50 }),
-		leafDark: new THREE.MeshLambertMaterial({ color: 0x28583c }),
-		flower: new THREE.MeshLambertMaterial({ color: 0xc97483 }),
-		leafGold: new THREE.MeshLambertMaterial({ color: 0xb49b4e }),
-		palmLeaf: new THREE.MeshLambertMaterial({ color: 0x62834a, side: THREE.DoubleSide }),
-		wall: new THREE.MeshLambertMaterial({ color: 0xd7d1b9 }),
-		roof: new THREE.MeshLambertMaterial({ color: 0x91664c }),
+		sleeper: new THREE.MeshStandardMaterial({ color: 0x51483c, roughness: 0.95 }),
+		trunk: new THREE.MeshLambertMaterial({ color: 0x6b4e33 }),
+		// Leaf materials stay white so each instance's own colour shows unchanged.
+		leaf: new THREE.MeshLambertMaterial({ color: 0xffffff }),
+		palmLeaf: new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
+		cactus: new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }),
+		birchBark: new THREE.MeshLambertMaterial({ color: 0xffffff, map: birchTexture }),
+		bamboo: new THREE.MeshLambertMaterial({ color: 0x86a54d }),
+		groundCover: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+		rock: new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 0.93 }),
+		building: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 }),
+		stoneWall: new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 0.96 }),
+		fence: new THREE.MeshLambertMaterial({ color: 0x86684a }),
+		road: new THREE.MeshStandardMaterial({ color: 0x55544f, roughness: 0.9 }),
+		spectator: new THREE.MeshLambertMaterial({ color: 0xffffff }),
+		wall: new THREE.MeshLambertMaterial({ color: 0xe7dec2 }),
+		roof: new THREE.MeshLambertMaterial({ color: 0x9c5a40 }),
 		tunnel: new THREE.MeshLambertMaterial({ color: 0x90999a, map: concreteTexture, side: THREE.DoubleSide }),
-		tunnelDim: new THREE.MeshLambertMaterial({ color: 0x30393a, map: concreteTexture, emissive: 0x050707, side: THREE.DoubleSide }),
-		tunnelMid: new THREE.MeshLambertMaterial({ color: 0x4b5452, map: concreteTexture, emissive: 0x0d100f, side: THREE.DoubleSide }),
-		tunnelLit: new THREE.MeshLambertMaterial({ color: 0x69716b, map: concreteTexture, emissive: 0x24251e, side: THREE.DoubleSide }),
-		stationWall: new THREE.MeshLambertMaterial({ color: 0xd4d8d1, map: concreteTexture, emissive: 0x55554a, side: THREE.DoubleSide }),
+		tunnelLining: new THREE.MeshLambertMaterial({ color: 0xb4bbb7, map: concreteTexture, vertexColors: true, emissive: 0x718078, side: THREE.DoubleSide }),
 		stationAccent: new THREE.MeshLambertMaterial({ color: 0x245e75, emissive: 0x15313b }),
 		stationColumn: new THREE.MeshLambertMaterial({ color: 0xe4ded0, emissive: 0x49463b }),
 		platform: new THREE.MeshLambertMaterial({ color: 0xbfc4bf, emissive: 0x44443b }),
 		edge: new THREE.MeshBasicMaterial({ color: 0xe6c64f }),
-		lamp: new THREE.MeshBasicMaterial({ color: 0xfff5cc }),
-		water: new THREE.MeshLambertMaterial({ color: 0x568b99, side: THREE.DoubleSide }),
-		farmland: new THREE.MeshLambertMaterial({ color: 0xa59b63, side: THREE.DoubleSide }),
-		cropland: new THREE.MeshLambertMaterial({ color: 0x6f934d }),
-		furrow: new THREE.MeshLambertMaterial({ color: 0x847b4c }),
-		hill: new THREE.MeshLambertMaterial({ color: 0x7d9d89 }),
-		terrain: new THREE.MeshStandardMaterial({ map: terrainTexture, vertexColors: true, roughness: 1 }),
+		lamp: new THREE.MeshBasicMaterial({ color: 0xdcd8c7 }),
+		water: new THREE.MeshLambertMaterial({ color: 0x4f93a8, side: THREE.DoubleSide }),
+		farmland: new THREE.MeshLambertMaterial({ color: 0xbfa75e, side: THREE.DoubleSide }),
+		cropland: new THREE.MeshLambertMaterial({ color: 0x7da649 }),
+		furrow: new THREE.MeshLambertMaterial({ color: 0x97854e }),
+		hill: new THREE.MeshLambertMaterial({ color: 0x6f9c59, flatShading: true }),
+		terrain: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }),
 		window: new THREE.MeshStandardMaterial({ color: 0x243b4a, roughness: 0.25, metalness: 0.2 }),
-		buildingWarm: new THREE.MeshStandardMaterial({ color: 0xb98262, roughness: 0.88 }),
-		buildingCool: new THREE.MeshStandardMaterial({ color: 0xaebbc0, roughness: 0.78 }),
-		roofDark: new THREE.MeshStandardMaterial({ color: 0x51463f, roughness: 0.82 }),
 		dark: new THREE.MeshLambertMaterial({ color: 0x303a3e }),
 		white: new THREE.MeshLambertMaterial({ color: 0xe4ded0 })
 	};
+	materials.tunnelLining.onBeforeCompile = shader => {
+		shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
+			'#include <emissivemap_fragment>\n totalEmissiveRadiance *= vColor;');
+	};
+	// Shared shader patches: valley height fog with a sun-side tint, plus wind sway for plants.
+	const effects = createMaterialEffects(THREE);
+	const SWAY = { trunk: 0.012, leaf: 0.012, birchBark: 0.012, palmLeaf: 0.016, bamboo: 0.016, groundCover: 0.35 };
+	for (const [name, material] of Object.entries(materials)) effects.patch(material, { sway: SWAY[name] || 0 });
+	// Rain darkens these surfaces and lowers their roughness; base values are kept to restore dry weather.
+	const wetSurfaces = [[materials.grass, 0.55], [materials.terrain, 0.55], [materials.ballast, 0.42],
+		[materials.sleeper, 0.5], [materials.rail, 0.22], [materials.road, 0.35]]
+		.map(([material, wetRoughness]) => ({ material, wetRoughness, colour: material.color.clone(), roughness: material.roughness }));
+	let appliedWetness = 0;
+	// Draw-call telemetry covers only the visible frame, not reflection-map or post-processing passes.
+	renderer.info.autoReset = false;
 	const ground = new THREE.Mesh(new THREE.PlaneGeometry(5000, 5000), materials.grass);
+	// Opaque earth beneath the surface so portal cuttings show soil instead of sky.
+	const underlay = new THREE.Mesh(new THREE.PlaneGeometry(5000, 5000), new THREE.MeshLambertMaterial({ color: 0x4f463a }));
 	const groundSnow = new THREE.Mesh(
 		new THREE.PlaneGeometry(5000, 5000),
 		new THREE.MeshStandardMaterial({ color: 0xeaf5fa, transparent: true, opacity: 0, roughness: 0.96, depthWrite: false })
 	);
 	const terrain = new THREE.Mesh(new THREE.BufferGeometry(), materials.terrain);
 	const terrainSnow = new THREE.Mesh(new THREE.BufferGeometry(), groundSnow.material);
-	const mist = new THREE.Mesh(
-		new THREE.CylinderGeometry(520, 620, 110, 24, 1, true),
-		new THREE.MeshBasicMaterial({ color: 0xdce8ec, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
-	);
 	const treeModels = createTreeModels(THREE);
+	const buildingKits = createBuildingKits(THREE);
+	const rockGeometries = createRockGeometries(THREE, 2);
+	const groundCoverModels = createGroundCoverModels(THREE);
+	const GROUND_COVER_CAPACITY = 1100;
+	const groundCoverMeshes = Object.fromEntries(Object.entries(groundCoverModels).map(([kind, geometry]) => {
+		const mesh = new THREE.InstancedMesh(geometry, materials.groundCover, GROUND_COVER_CAPACITY);
+		mesh.count = 0;
+		mesh.frustumCulled = false;
+		mesh.receiveShadow = true;
+		mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+		mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+		return [kind, mesh];
+	}));
+	const groundCoverLayer = new THREE.Group();
+	groundCoverLayer.add(...Object.values(groundCoverMeshes));
+	scene.add(groundCoverLayer);
+	const birds = createBirds(THREE);
+	scene.add(birds.mesh);
+	const dust = createDustEmitter(THREE);
+	scene.add(dust.points);
+	function mergedBoxes(parts) {
+		const positions = [], normals = [];
+		const matrix = new THREE.Matrix4();
+		for (const [sx, sy, sz, x, y, z, roll = 0] of parts) {
+			const geometry = new THREE.BoxGeometry(sx, sy, sz).toNonIndexed();
+			geometry.applyMatrix4(matrix.makeRotationZ(roll).setPosition(x, y, z));
+			positions.push(...geometry.attributes.position.array);
+			normals.push(...geometry.attributes.normal.array);
+			geometry.dispose();
+		}
+		const merged = new THREE.BufferGeometry();
+		merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+		merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+		merged.computeBoundingSphere();
+		return merged;
+	}
+	// Shared unit pieces for instanced trackside dressing; instances scale them to metres.
+	const unitBox = new THREE.BoxGeometry(1, 1, 1);
+	const shrubGeometry = new THREE.IcosahedronGeometry(1, 1);
+	const fencePostGeometry = new THREE.BoxGeometry(0.13, 1.2, 0.13).translate(0, 0.55, 0);
+	const fenceRailGeometry = mergedBoxes([[1, 0.08, 0.05, 0, 0.5, 0], [1, 0.08, 0.05, 0, 0.95, 0]]);
+	const gateGeometry = mergedBoxes([
+		[0.1, 1.25, 0.1, -1.8, 0.62, 0], [0.1, 1.25, 0.1, 1.8, 0.62, 0],
+		[3.5, 0.07, 0.05, 0, 0.3, 0], [3.5, 0.07, 0.05, 0, 0.62, 0], [3.5, 0.07, 0.05, 0, 0.95, 0], [3.5, 0.07, 0.05, 0, 1.2, 0],
+		[3.6, 0.07, 0.05, 0, 0.75, 0, 0.252]
+	]);
+	const sharedSceneryGeometries = [unitBox, shrubGeometry, fencePostGeometry, fenceRailGeometry, gateGeometry];
+	const yAxis = new THREE.Vector3(0, 1, 0);
+	const xAxis = new THREE.Vector3(1, 0, 0);
+	const zAxis = new THREE.Vector3(0, 0, 1);
+	const yawQuaternion = angle => new THREE.Quaternion().setFromAxisAngle(yAxis, angle);
+	const stoneLow = new THREE.Color(0x8b8a82);
+	const stoneHigh = new THREE.Color(0xa9a79c);
+	const scratchPosition = new THREE.Vector3();
+	const scratchQuaternion = new THREE.Quaternion();
+	const scratchTurn = new THREE.Quaternion();
+	const scratchScale = new THREE.Vector3();
+	const scratchColour = new THREE.Color();
 	ground.rotation.x = -Math.PI / 2;
 	ground.position.y = -0.12;
 	ground.receiveShadow = true;
+	underlay.rotation.x = -Math.PI / 2;
+	underlay.position.y = -32;
 	groundSnow.rotation.x = -Math.PI / 2;
 	groundSnow.position.y = -0.085;
 	groundSnow.receiveShadow = true;
@@ -241,11 +525,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	terrainSnow.position.y = 0.035;
 	terrainSnow.receiveShadow = true;
 	terrainSnow.visible = false;
-	mist.position.y = 20;
-	mist.renderOrder = 1;
-	scene.add(ground, groundSnow, terrain, terrainSnow, mist);
+	scene.add(ground, groundSnow, terrain, terrainSnow, underlay);
 	const hills = new THREE.Group();
-	const hillInstances = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 8), materials.hill, 49);
+	const hillInstances = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 9, 6), materials.hill, 49);
 	hillInstances.count = 0;
 	hills.add(hillInstances);
 	scene.add(hills);
@@ -287,13 +569,42 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	let environmentTime = 0;
 	let groundOpeningCount = 0;
 	let snowDepth = 0;
-	let mistOpacity = 0;
+	let wetness = 0;
+	let biomeKey = '';
+	let theme = { biome: BIOMES.pine, season: 'summer' };
+	let mountainKey = '';
+	let groundCoverKey = '';
+	const groundCoverCache = new Map();
+	let groundCoverCount = 0;
+	let rockCount = 0;
+	let spectators = [];
+	let spectatorMeshes = null;
+	let activeCrossings = [];
+	let originTerrain = { x: 0, z: 0 };
+	let envTarget = null;
+	let envUpdatedAt = -Infinity;
+	let envActive = false;
+	let pmremGenerator = null;
+	let envScene = null;
+	let postProcessing = null;
+	let postProcessingPending = false;
+	let postProcessingFailed = false;
+	let postInfo = null;
+	let effectsTime = 0;
 	const skyColor = new THREE.Color();
+	const warmHorizon = new THREE.Color();
+	const sunsetSunColour = new THREE.Color(0xff9a5c);
+	const cloudWarm = new THREE.Color();
+	const sunDirection = new THREE.Vector3(0, 1, 0);
+	const moonDirection = new THREE.Vector3();
+	const starMatrix = new THREE.Matrix3();
+	const starScale = new THREE.Vector3();
 	const cameraGoalPosition = new THREE.Vector3();
 	const cameraGoalTarget = new THREE.Vector3();
 	const smoothedCameraPosition = new THREE.Vector3();
 	const smoothedCameraTarget = new THREE.Vector3();
 	let cameraPoseReady = false;
+	let tunnelBlend = 0;
 	const precipGeometry = new THREE.BufferGeometry();
 	const precipPositions = new Float32Array(500 * 3);
 	for (let i = 0; i < precipPositions.length; i += 3) {
@@ -314,8 +625,35 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	const passengerBodyMaterials = [0x2563a6, 0x9b3f52, 0xd28a31, 0x47724b]
 		.map(color => new THREE.MeshLambertMaterial({ color }));
 	const passengerHeadMaterial = new THREE.MeshLambertMaterial({ color: 0xc98e69 });
+	passengerBodyMaterials.forEach(material => effects.patch(material));
+	effects.patch(passengerHeadMaterial);
 	const passengerAnimations = [];
 	const pendingPassengerFlows = [];
+	// Trackside spectators reuse the passenger figure; arms pivot at the shoulder so they can wave.
+	const SPECTATOR_CAPACITY = 120;
+	const spectatorColours = [0x2563a6, 0x9b3f52, 0xd28a31, 0x47724b].map(hex => new THREE.Color(hex));
+	const spectatorArmGeometry = new THREE.BoxGeometry(0.09, 0.56, 0.09).translate(0, -0.26, 0);
+	function createSpectatorMeshes() {
+		const make = (geometry, material, capacity) => {
+			const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+			mesh.count = 0;
+			mesh.visible = false;
+			mesh.frustumCulled = false;
+			mesh.userData.sharedGeometry = true;
+			return mesh;
+		};
+		const body = make(passengerBodyGeometry, materials.spectator, SPECTATOR_CAPACITY);
+		const head = make(passengerHeadGeometry, passengerHeadMaterial, SPECTATOR_CAPACITY);
+		const arms = make(spectatorArmGeometry, materials.spectator, SPECTATOR_CAPACITY * 2);
+		arms.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+		body.setColorAt(0, spectatorColours[0]);
+		arms.setColorAt(0, spectatorColours[0]);
+		const group = new THREE.Group();
+		group.add(body, head, arms);
+		scene.add(group);
+		return { group, body, head, arms };
+	}
+	spectatorMeshes = createSpectatorMeshes();
 
 	function applyGraphicsQuality(quality = state.graphicsQuality || 'balanced') {
 		graphics = currentGraphicsConfig(quality);
@@ -339,8 +677,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		const precipitationDetail = graphics.sceneDetail * (state.isMobileDevice ? 0.55 : 1);
 		precipGeometry.setDrawRange(0, Math.round(500 * precipitationDetail));
 		grassTexture.anisotropy = Math.min(graphics.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
-		terrainTexture.anisotropy = grassTexture.anisotropy;
 		satelliteTexture && (satelliteTexture.anisotropy = grassTexture.anisotropy);
+		if (!graphics.postProcessing) releasePostProcessing();
+		else postProcessing?.setPixelRatio(qualityScale);
+		groundCoverKey = '';
 		cell = null;
 		terrainCell = null;
 	}
@@ -389,25 +729,35 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		scene.add(train);
 	}
 
+	const instanceMatrix = new THREE.Matrix4();
 	function setInstance(mesh, index, position, quaternion, scale) {
-		const matrix = new THREE.Matrix4().compose(position, quaternion, scale);
-		mesh.setMatrixAt(index, matrix);
+		mesh.setMatrixAt(index, instanceMatrix.compose(position, quaternion, scale));
 	}
 
-	function addInstances(group, geometry, material, transforms, sharedGeometry = false) {
+	const shadowCasters = new Set([materials.trunk, materials.leaf, materials.palmLeaf, materials.cactus, materials.birchBark,
+		materials.bamboo, materials.rock, materials.building, materials.stoneWall, materials.wall, materials.tunnel]);
+	const shadowReceivers = new Set([materials.ballast, materials.sleeper, materials.tunnel, materials.tunnelLining,
+		materials.rock, materials.building, materials.stoneWall, materials.road]);
+	const instanceColour = new THREE.Color();
+
+	// Transforms may carry `colour` (hex or Color) for per-instance tints; pass useColours=false to ignore it.
+	function addInstances(group, geometry, material, transforms, sharedGeometry = false, useColours = true) {
 		if (!transforms.length) {
 			if (!sharedGeometry) geometry.dispose();
 			return;
 		}
 		const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
 		mesh.userData.sharedGeometry = sharedGeometry;
-		mesh.castShadow = material === materials.trunk || material === materials.leaf || material === materials.leafLight ||
-			material === materials.leafDark || material === materials.flower || material === materials.leafGold ||
-			material === materials.palmLeaf || material === materials.wall || material === materials.tunnel;
-		mesh.receiveShadow = material === materials.ballast || material === materials.sleeper ||
-			[materials.tunnel, materials.tunnelDim, materials.tunnelMid, materials.tunnelLit, materials.stationWall].includes(material);
-		transforms.forEach((transform, index) => setInstance(mesh, index, transform.position, transform.quaternion, transform.scale));
+		mesh.castShadow = shadowCasters.has(material);
+		mesh.receiveShadow = shadowReceivers.has(material);
+		transforms.forEach((transform, index) => {
+			setInstance(mesh, index, transform.position, transform.quaternion, transform.scale);
+			if (useColours && transform.colour !== undefined) {
+				mesh.setColorAt(index, transform.colour.isColor ? transform.colour : instanceColour.setHex(transform.colour));
+			}
+		});
 		mesh.instanceMatrix.needsUpdate = true;
+		if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 		group.add(mesh);
 		return mesh;
 	}
@@ -611,10 +961,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		const uvs = new Float32Array(stride * stride * 2);
 		const colors = new Float32Array(stride * stride * 3);
 		const indices = [];
-		const grass = new THREE.Color(0x78865b);
-		const grassLight = new THREE.Color(0x969773);
-		const soil = new THREE.Color(0x967c5d);
-		const rock = new THREE.Color(0x77796f);
+		const palette = theme.biome.ground;
+		const grass = new THREE.Color(palette.grass);
+		const grassLight = new THREE.Color(palette.grassLight);
+		const soil = new THREE.Color(palette.soil);
+		const rock = new THREE.Color(palette.rock);
 		const color = new THREE.Color();
 		for (let row = 0; row <= segments; row++) {
 			const z = (row / segments - 0.5) * size;
@@ -631,8 +982,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const variation = Math.max(0, Math.min(1, 0.5 + sample.variation * 0.9 + sample.height / 180));
 				color.copy(grass).lerp(grassLight, variation);
 				if (Number.isFinite(sample.routeOffset)) {
-					const shoulder = 1 - Math.max(0, Math.min(1, (sample.routeOffset - 8) / 48));
-					color.lerp(soil, shoulder * 0.62);
+					const shoulder = 1 - Math.max(0, Math.min(1, (sample.routeOffset - 5) / 20));
+					color.lerp(soil, shoulder * 0.5);
 				}
 				if (sample.height > 64) color.lerp(rock, Math.min(0.78, (sample.height - 64) / 32));
 				colors[offset] = color.r;
@@ -714,10 +1065,32 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		terrainCell = Math.round(distance / 2000);
 	}
 
-	function addMappedFeatures(group) {
+	function pushKit(kits, kit, transform) {
+		if (!kits.has(kit)) kits.set(kit, []);
+		kits.get(kit).push(transform);
+	}
+
+	// Oriented footprint from the longest polygon edge, so kits line up with mapped walls.
+	function footprintFrame(coords) {
+		let angle = 0, longest = 0;
+		for (let i = 0; i < coords.length; i++) {
+			const a = coords[i], b = coords[(i + 1) % coords.length];
+			const length = Math.hypot(b.x - a.x, b.z - a.z);
+			if (length > longest) { longest = length; angle = Math.atan2(b.z - a.z, b.x - a.x); }
+		}
+		const ux = Math.cos(angle), uz = Math.sin(angle);
+		let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+		for (const point of coords) {
+			const u = point.x * ux + point.z * uz, v = -point.x * uz + point.z * ux;
+			uMin = Math.min(uMin, u); uMax = Math.max(uMax, u);
+			vMin = Math.min(vMin, v); vMax = Math.max(vMax, v);
+		}
+		const u = (uMin + uMax) / 2, v = (vMin + vMax) / 2;
+		return { x: u * ux - v * uz, z: u * uz + v * ux, yaw: -angle, width: uMax - uMin, depth: vMax - vMin };
+	}
+
+	function addMappedFeatures(group, kits) {
 		if (!geoScenery) return;
-		const buildings = [];
-		const roofs = [];
 		let mappedCount = 0;
 		for (const record of geoScenery.records) {
 			const kind = record.categories.includes('building') ? 'building'
@@ -754,15 +1127,15 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 					: 0;
 				const height = Math.min(60, record.heightMetres || (record.levels ? record.levels * 3 : 6));
 				if (kind === 'building') {
-					buildings.push({
-						position: new THREE.Vector3((minX + maxX) / 2, height / 2 + terrainOffset, (minZ + maxZ) / 2),
-						quaternion: new THREE.Quaternion(),
-						scale: new THREE.Vector3(Math.max(4, maxX - minX), height, Math.max(4, maxZ - minZ))
-					});
-					roofs.push({
-						position: new THREE.Vector3((minX + maxX) / 2, height + 0.2 + terrainOffset, (minZ + maxZ) / 2),
-						quaternion: new THREE.Quaternion(),
-						scale: new THREE.Vector3(Math.max(4.2, maxX - minX + 0.3), 0.35, Math.max(4.2, maxZ - minZ + 0.3))
+					const frame = footprintFrame(coords);
+					const width = Math.max(4, frame.width), depth = Math.max(4, frame.depth);
+					const kit = kitForOsmBuilding({ buildingType: record.buildingType, historic: record.historic, height, footprint: width * depth });
+					const anchor = polygon.outer[0];
+					pushKit(kits, kit, {
+						position: new THREE.Vector3(frame.x, terrainOffset - 0.03, frame.z),
+						quaternion: yawQuaternion(frame.yaw),
+						scale: new THREE.Vector3(width, height, depth),
+						colour: kitTint(kit, Math.round(anchor.lat * 1e5) ^ Math.round(anchor.lng * 1e5))
 					});
 					mappedCount++;
 					continue;
@@ -795,9 +1168,6 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				mappedCount++;
 			}
 		}
-		addInstances(group, new THREE.BoxGeometry(1, 1, 1), materials.wall, buildings);
-		addInstances(group, new THREE.BoxGeometry(1, 1, 1), buildings.length % 2 ? materials.buildingWarm : materials.buildingCool, buildings);
-		addInstances(group, new THREE.BoxGeometry(1, 1, 1), materials.roofDark, roofs);
 		group.userData.mappedFeatureCount = mappedCount;
 	}
 
@@ -813,12 +1183,444 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		satelliteTexture.needsUpdate = true;
 	}
 
+	// Ground height (scene metres) under a local point; flat routes keep the ground plane at -0.12.
+	function localGround(x, z) {
+		return terrainStyle ? terrainField.sample(originTerrain.x + x, originTerrain.z + z).height - 0.12 : -0.12;
+	}
+
+	function inCutting(along, offset) {
+		return world.heightAt(along) < -0.05 && offset < (terrainStyle ? 19 : 10.5);
+	}
+
+	function addThemedTrees(list, nearCrossing) {
+		const buckets = TREE_SPECIES.map(() => []);
+		const shrubs = [];
+		for (const tree of list) {
+			const kind = geoScenery?.classify(tree).category;
+			if (kind && kind !== 'forest') continue;
+			if (inCutting(tree.along, tree.offset) || (tree.offset < 24 && nearCrossing(tree.along, 5))) continue;
+			const p = local(tree, origin);
+			const y = terrainStyle ? terrainField.heightAtPoint(tree) - 0.12 : -0.1;
+			const position = new THREE.Vector3(p.x, y, p.z);
+			const angle = (Math.sin(tree.lat * 1263.1 + tree.lng * 831.7) * 43758.5453) % (2 * Math.PI);
+			const quaternion = yawQuaternion(angle);
+			const spec = TREE_SPECIES[tree.species];
+			const colour = variedColour(foliagePalette(spec.foliage, theme.season), tree.seed);
+			const spread = tree.height * tree.width;
+			buckets[tree.species].push({ position, quaternion, scale: new THREE.Vector3(spread, tree.height, spread), colour });
+			if (tree.species === SPECIES.tallBroadleaf) {
+				shrubs.push({
+					position: position.clone().add(new THREE.Vector3(4, 0.45, -3)), quaternion,
+					scale: new THREE.Vector3(1.7, 0.8, 1.4), colour: scratchColour.setHex(colour).multiplyScalar(0.72).getHex()
+				});
+			}
+		}
+		let count = 0;
+		TREE_SPECIES.forEach((spec, index) => {
+			const model = treeModels[index];
+			if (model.bark) addInstances(scenery, model.bark, materials[spec.bark], buckets[index], true, false);
+			addInstances(scenery, model.leaves, materials[spec.leaves], buckets[index], true);
+			count += buckets[index].length;
+		});
+		addInstances(scenery, shrubGeometry, materials.leaf, shrubs, true);
+		scenery.userData.treeCount = count;
+	}
+
+	function rockTransform(x, y, z, part, palette) {
+		const height = part.size * part.squash;
+		return {
+			position: new THREE.Vector3(x, y - height * 0.25, z),
+			quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(part.tilt, part.yaw, part.tilt * 0.6)),
+			scale: new THREE.Vector3(part.size, height, part.size * 0.85),
+			colour: palette[Math.floor(part.colour * palette.length) % palette.length]
+		};
+	}
+
+	// Outcrops grow where the ground is steep; cuttings get rubble at the wall foot and boulders on the lip.
+	function addRocks(candidates, distance) {
+		const buckets = rockGeometries.map(() => []);
+		const palette = theme.biome.rocks;
+		const terrainHeight = (x, z) => terrainField.sample(x, z).height;
+		for (const candidate of candidates) {
+			const category = geoScenery?.classify(candidate).category;
+			if (category && category !== 'forest' && category !== 'grass') continue;
+			const p = local(candidate, origin);
+			const at = terrainStyle ? terrainField.toWorld(candidate) : null;
+			const slope = at ? slopeAt(terrainHeight, at.x, at.z, 2) : 0;
+			if (!keepRockCandidate(slope, candidate.seed)) continue;
+			for (const part of rockCluster(candidate, slope >= STEEP_SLOPE)) {
+				const y = at ? terrainHeight(at.x + part.dx, at.z + part.dz) - 0.12 : -0.12;
+				buckets[part.variant % buckets.length].push(rockTransform(p.x + part.dx, y, p.z + part.dz, part, palette));
+			}
+		}
+		for (const portal of world.portals) {
+			if (Math.abs(portal.distance - distance) > 1100) continue;
+			const from = Math.min(portal.distance, portal.coverDistance);
+			const to = Math.max(portal.distance, portal.coverDistance);
+			for (let d = Math.ceil(from / 10) * 10; d <= to; d += 10) {
+				if (world.isTunnelAt(d) || world.heightAt(d) > -1.5) continue;
+				const pose = world.path.poseAt(d, 2);
+				const point = local(pose, origin);
+				const yaw = yawQuaternion(-pose.bearing * DEG);
+				const trackY = world.heightAt(d);
+				for (const side of [-1, 1]) {
+					const seed = Math.round(d) * 7 + (side > 0 ? 3 : 1);
+					for (const part of rockCluster({ seed, size: 0.45 }, false)) {
+						const lateral = side * Math.min(7.3, Math.max(6.5, 6.9 + part.dx * 0.3));
+						const offset = new THREE.Vector3(lateral, 0, part.dz).applyQuaternion(yaw);
+						buckets[part.variant % buckets.length].push(rockTransform(point.x + offset.x, trackY, point.z + offset.z, part, palette));
+					}
+					if (Math.round(d) % 20 !== 0) continue;
+					for (const part of rockCluster({ seed: seed + 5, size: 1.1 }, true)) {
+						const offset = new THREE.Vector3(side * (terrainStyle ? 21 : 12.5) + part.dx, 0, part.dz).applyQuaternion(yaw);
+						const x = point.x + offset.x, z = point.z + offset.z;
+						buckets[part.variant % buckets.length].push(rockTransform(x, localGround(x, z), z, part, palette));
+					}
+				}
+			}
+		}
+		rockCount = 0;
+		buckets.forEach((transforms, index) => {
+			addInstances(scenery, rockGeometries[index], materials.rock, transforms, true);
+			rockCount += transforms.length;
+		});
+	}
+
+	function addThemedBuildings(list, kits) {
+		for (const building of list) {
+			if (geoScenery?.classify(building).category) continue;
+			const p = local(building, origin);
+			const y = terrainStyle ? terrainField.heightAtPoint(building) - 0.15 : -0.15;
+			pushKit(kits, building.kit, {
+				position: new THREE.Vector3(p.x, y, p.z),
+				// Turn the kit's +z (front door and windows) towards the line.
+				quaternion: yawQuaternion(-building.bearing * DEG - building.side * Math.PI / 2 + (building.turn || 0)),
+				scale: new THREE.Vector3(building.width, building.height, building.depth),
+				colour: kitTint(building.kit, Math.round(building.along * 13) + building.side)
+			});
+		}
+	}
+
+	function addBoundaryPiece(lists, kind, position, quaternion, length, seed) {
+		const variation = boundaryVariation(seed);
+		const tilted = quaternion.clone().multiply(scratchTurn.setFromEuler(new THREE.Euler(variation.lean, 0, variation.tilt)));
+		if (kind === 'stone') {
+			const height = 0.85 * variation.height;
+			lists.walls.push({
+				position: position.clone().add(new THREE.Vector3(0, height / 2 - 0.08, 0)), quaternion: tilted,
+				scale: new THREE.Vector3(length + 0.06, height, 0.55),
+				colour: new THREE.Color().lerpColors(stoneLow, stoneHigh, variation.shade)
+			});
+			return;
+		}
+		const start = new THREE.Vector3(-length / 2, 0, 0).applyQuaternion(quaternion);
+		lists.posts.push({ position: position.clone().add(start), quaternion: tilted, scale: new THREE.Vector3(1, variation.height, 1) });
+		lists.rails.push({ position: position.clone(), quaternion: tilted, scale: new THREE.Vector3(length, variation.height, 1) });
+	}
+
+	function addFields(list, distance, boundaries) {
+		const parts = [[], []], furrows = [];
+		for (const field of list) {
+			if (geoScenery?.classify(field).category) continue;
+			const p = local(field, origin);
+			const q = yawQuaternion(-field.bearing * DEG);
+			const y = terrainStyle ? terrainField.heightAtPoint(field) - 0.115 : 0.005;
+			parts[field.variant].push({ position: new THREE.Vector3(p.x, y, p.z), quaternion: q, scale: new THREE.Vector3(field.width, 0.02, field.depth) });
+			for (let row = -4; row <= 4; row++) {
+				const offset = new THREE.Vector3(row * 9, 0.035, 0).applyQuaternion(q);
+				furrows.push({ position: new THREE.Vector3(p.x, y, p.z).add(offset), quaternion: q, scale: new THREE.Vector3(0.35, 0.02, field.depth - 1) });
+			}
+			if (!field.boundary || field.along < distance - 200 || field.along > distance + 700) continue;
+			const layout = fieldBoundaryLayout(field.width, field.depth, field.gate, field.boundary === 'stone' ? 4 : 3.5, Math.round(field.along));
+			const centre = new THREE.Vector3(p.x, y + 0.01, p.z);
+			for (const segment of layout.segments) {
+				addBoundaryPiece(boundaries, field.boundary, centre.clone().add(new THREE.Vector3(segment.x, 0, segment.z).applyQuaternion(q)),
+					q.clone().multiply(yawQuaternion(segment.yaw)), segment.length, segment.seed);
+			}
+			for (const gate of layout.gates) {
+				boundaries.gates.push({
+					position: centre.clone().add(new THREE.Vector3(gate.x, 0, gate.z).applyQuaternion(q)),
+					quaternion: q.clone().multiply(yawQuaternion(gate.yaw)), scale: new THREE.Vector3(1, 1, 1)
+				});
+			}
+		}
+		addInstances(scenery, unitBox, materials.farmland, parts[0], true);
+		addInstances(scenery, unitBox, materials.cropland, parts[1], true);
+		addInstances(scenery, unitBox, materials.furrow, furrows, true);
+	}
+
+	// Walls or fences about 9 m either side of the line, broken at crossings, cuttings and stations.
+	function addTracksideBoundary(distance, nearCrossing, boundaries) {
+		const style = theme.biome.boundary;
+		if (style === 'none') return;
+		const step = 2.5;
+		const blocked = new Map();
+		const isBlocked = along => {
+			const block = Math.floor(along / 20);
+			if (!blocked.has(block)) {
+				const category = geoScenery?.classify(world.path.pointAt(block * 20 + 10)).category;
+				blocked.set(block, category === 'water' || category === 'building');
+			}
+			return blocked.get(block);
+		};
+		const first = Math.max(0, Math.ceil((distance - 120) / step));
+		const last = Math.floor(Math.min(world.path.length, distance + 600) / step);
+		for (let index = first; index <= last; index++) {
+			const d = index * step;
+			if (world.heightAt(d - 4) < -0.05 || world.heightAt(d + 4) < -0.05 || nearCrossing(d, 8) || isBlocked(d)) continue;
+			const kind = style === 'mixed' ? (Math.floor(d / 400) % 2 ? 'stone' : 'fence') : style;
+			const pose = world.path.poseAt(d, 2);
+			const point = local(pose, origin);
+			const along = yawQuaternion(-pose.bearing * DEG + Math.PI / 2);
+			const right = new THREE.Vector3(1, 0, 0).applyQuaternion(yawQuaternion(-pose.bearing * DEG));
+			for (const side of [-1, 1]) {
+				const position = new THREE.Vector3(point.x, -0.12, point.z).addScaledVector(right, side * 9);
+				if (index % 140 === 70 + side * 20) {
+					boundaries.gates.push({ position, quaternion: along, scale: new THREE.Vector3(1, 1, 1) });
+					continue;
+				}
+				addBoundaryPiece(boundaries, kind, position, along, step, index * 2 + (side > 0 ? 1 : 0));
+			}
+		}
+	}
+
+	function addCrossings(crossings) {
+		const roads = [], posts = [], boards = [];
+		for (const crossing of crossings) {
+			const pose = world.path.poseAt(crossing.along, 2);
+			const point = local(pose, origin);
+			const yaw = yawQuaternion(-pose.bearing * DEG);
+			const at = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(yaw).add(new THREE.Vector3(point.x, 0, point.z));
+			roads.push({ position: at(0, 0.27, 0), quaternion: yaw, scale: new THREE.Vector3(6.4, 0.12, 5) });
+			for (const side of [-1, 1]) {
+				// Approach ramps fall from rail height to the ground over 17 m.
+				roads.push({
+					position: at(side * 11.7, 0.06, 0), quaternion: yaw.clone().multiply(scratchTurn.setFromAxisAngle(zAxis, -side * 0.0223)),
+					scale: new THREE.Vector3(17.2, 0.1, 5)
+				});
+				const base = at(side * 4.4, 0, side * 3.4);
+				posts.push({ position: base.clone().add(new THREE.Vector3(0, 1.2, 0)), quaternion: yaw, scale: new THREE.Vector3(0.12, 2.5, 0.12) });
+				for (const lean of [-1, 1]) {
+					boards.push({
+						position: base.clone().add(new THREE.Vector3(0, 2.3, 0)),
+						quaternion: yaw.clone().multiply(scratchTurn.setFromAxisAngle(xAxis, lean * Math.PI / 4)),
+						scale: new THREE.Vector3(0.05, 0.2, 1.3)
+					});
+				}
+			}
+		}
+		addInstances(scenery, unitBox, materials.road, roads, true);
+		addInstances(scenery, unitBox, materials.dark, posts, true);
+		addInstances(scenery, unitBox, materials.white, boards, true);
+	}
+
+	// Kilometre posts and speed boards share one canvas atlas and one merged mesh; nothing is downloaded.
+	function addSigns(list) {
+		const faces = new Map();
+		const accepted = [];
+		for (const sign of list) {
+			const key = `${sign.kind}:${sign.value}`;
+			if (!faces.has(key)) {
+				if (faces.size >= 8) continue;
+				faces.set(key, { cell: faces.size, sign });
+			}
+			accepted.push({ sign, cell: faces.get(key).cell });
+		}
+		scenery.userData.signCount = accepted.length;
+		if (!accepted.length) return;
+		const canvas = document.createElement('canvas');
+		canvas.width = 512;
+		canvas.height = 256;
+		const context = canvas.getContext('2d');
+		if (!context) return;
+		for (const { cell, sign } of faces.values()) {
+			context.save();
+			context.translate((cell % 4) * 128, Math.floor(cell / 4) * 128);
+			drawSignFace(context, 128, sign);
+			context.restore();
+		}
+		const positions = [], normals = [], uvs = [], hardware = [];
+		for (const { sign, cell } of accepted) {
+			const pose = world.path.poseAt(sign.along, 2);
+			const point = local(pose, origin);
+			const yaw = yawQuaternion(-pose.bearing * DEG);
+			const base = new THREE.Vector3(sign.side * 4.2, 0, 0).applyQuaternion(yaw).add(new THREE.Vector3(point.x, world.heightAt(sign.along), point.z));
+			const centre = base.clone().add(new THREE.Vector3(0, 2.55, 0));
+			// The face looks back down the line (+z in the track frame) towards approaching trains.
+			const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(yaw);
+			const u0 = (cell % 4) / 4, u1 = u0 + 0.25;
+			const v1 = 1 - Math.floor(cell / 4) / 2, v0 = v1 - 0.5;
+			for (const [x, y, u, v] of [[-0.45, -0.45, u0, v0], [0.45, -0.45, u1, v0], [0.45, 0.45, u1, v1], [-0.45, -0.45, u0, v0], [0.45, 0.45, u1, v1], [-0.45, 0.45, u0, v1]]) {
+				const corner = new THREE.Vector3(x, y, 0.035).applyQuaternion(yaw).add(centre);
+				positions.push(corner.x, corner.y, corner.z);
+				normals.push(normal.x, normal.y, normal.z);
+				uvs.push(u, v);
+			}
+			hardware.push({ position: base.clone().add(new THREE.Vector3(0, 1.1, 0)), quaternion: yaw, scale: new THREE.Vector3(0.09, 2.2, 0.09) });
+			hardware.push({
+				position: centre, quaternion: yaw,
+				scale: sign.kind === 'speed' ? new THREE.Vector3(0.58, 0.58, 0.05) : new THREE.Vector3(0.74, 0.52, 0.05)
+			});
+		}
+		const geometry = new THREE.BufferGeometry();
+		geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+		geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+		geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+		geometry.computeBoundingSphere();
+		const texture = new THREE.CanvasTexture(canvas);
+		texture.colorSpace = THREE.SRGBColorSpace;
+		texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+		const faceMesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map: texture, alphaTest: 0.5 }));
+		faceMesh.userData.ownedMaterial = true;
+		faceMesh.userData.trackSigns = true;
+		scenery.add(faceMesh);
+		addInstances(scenery, unitBox, materials.dark, hardware, true);
+	}
+
+	// Small groups at platform ends and level crossings; arms are posed every frame in updateSpectators().
+	function layoutSpectators(distance, crossings) {
+		spectators = [];
+		const spots = spectatorSpots(world.stations, crossings, world.path.length)
+			.filter(spot => Math.abs(spot.along - distance) < 1100);
+		for (const spot of spots) {
+			for (let i = 0; i < spot.count && spectators.length < SPECTATOR_CAPACITY; i++) {
+				const person = spectatorLayout(spot, i);
+				const along = spot.along + person.along;
+				const pose = world.path.poseAt(along, 2);
+				const point = local(pose, origin);
+				const yaw = yawQuaternion(-pose.bearing * DEG);
+				const position = new THREE.Vector3(spot.lateral + person.lateral, 0, 0).applyQuaternion(yaw).add(new THREE.Vector3(point.x, 0, point.z));
+				position.y = spot.platform ? world.heightAt(along) + 1 : -0.1;
+				spectators.push({ position, yaw, along, height: person.height, colour: person.colour, waver: person.waver, phase: person.phase });
+			}
+		}
+		const { body, head, arms } = spectatorMeshes;
+		spectators.forEach((person, index) => {
+			const h = person.height;
+			scratchScale.setScalar(h);
+			setInstance(body, index, scratchPosition.copy(person.position).setY(person.position.y + 0.48 * h), person.yaw, scratchScale);
+			setInstance(head, index, scratchPosition.copy(person.position).setY(person.position.y + 1.1 * h), person.yaw, scratchScale);
+			body.setColorAt(index, spectatorColours[person.colour]);
+			arms.setColorAt(index * 2, spectatorColours[person.colour]);
+			arms.setColorAt(index * 2 + 1, spectatorColours[person.colour]);
+		});
+		body.count = head.count = spectators.length;
+		arms.count = spectators.length * 2;
+		for (const mesh of [body, head, arms]) {
+			mesh.visible = spectators.length > 0;
+			mesh.instanceMatrix.needsUpdate = true;
+			if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+		}
+		updateSpectators(0, -Infinity);
+	}
+
+	function updateSpectators(time, trainDistance) {
+		if (!spectators.length) return;
+		const { arms } = spectatorMeshes;
+		spectators.forEach((person, index) => {
+			const angle = waveAngle(time, person.along - trainDistance, person.phase, person.waver);
+			const h = person.height;
+			scratchScale.setScalar(h);
+			for (const shoulder of [-1, 1]) {
+				// Every third waver raises both arms; the rest wave with one.
+				const raise = shoulder > 0 || index % 3 === 0 ? angle : 0.12;
+				scratchQuaternion.copy(person.yaw).multiply(scratchTurn.setFromAxisAngle(xAxis, -shoulder * raise));
+				scratchPosition.set(0, 0.86 * h, shoulder * 0.3 * h).applyQuaternion(person.yaw).add(person.position);
+				setInstance(arms, index * 2 + (shoulder > 0 ? 1 : 0), scratchPosition, scratchQuaternion, scratchScale);
+			}
+		});
+		arms.instanceMatrix.needsUpdate = true;
+	}
+
+	// One landscape theme per route: repaint the meadow, recolour shared materials and rebuild themed scenery.
+	function applyTheme(next) {
+		theme = next;
+		const palette = next.biome.ground;
+		paintGrass(palette.base, palette.patches);
+		grassTexture.needsUpdate = true;
+		materials.hill.color.setHex(palette.hill);
+		underlay.material.color.setHex(palette.underlay);
+		materials.farmland.color.setHex(palette.farmland);
+		materials.cropland.color.setHex(palette.cropland);
+		materials.furrow.color.setHex(palette.farmland).multiplyScalar(0.78);
+		ambient.groundColor.setHex(palette.grass);
+		mountainKey = '';
+		groundCoverKey = '';
+		groundCoverCache.clear();
+		cell = null;
+		terrainCell = null;
+	}
+
+	// Tufts and flowers within about 80 m of the train, regenerated per 80 m cell so they never shuffle.
+	function updateGroundCover(distance, underground) {
+		const density = graphics.groundCoverDensity || 0;
+		const hidden = underground || density <= 0 || !origin;
+		groundCoverLayer.visible = !hidden;
+		if (hidden) {
+			groundCoverCount = 0;
+			return;
+		}
+		const cells = groundCoverCells(distance, 100);
+		const key = `${cells.join(',')}|${origin.lat}|${origin.lng}|${theme.biome.id}|${density}|${terrainStyle}`;
+		if (key === groundCoverKey) return;
+		groundCoverKey = key;
+		const wanted = new Set(cells.map(index => `${index}:${density}`));
+		for (const cached of groundCoverCache.keys()) if (!wanted.has(cached)) groundCoverCache.delete(cached);
+		const counts = { tuft3: 0, tuft5: 0, flower: 0 };
+		for (const index of cells) {
+			const cacheKey = `${index}:${density}`;
+			if (!groundCoverCache.has(cacheKey)) {
+				groundCoverCache.set(cacheKey, generateGroundCover(world.path, index, theme.biome.groundCover, density));
+			}
+			for (const item of groundCoverCache.get(cacheKey)) {
+				if (Math.abs(item.along - distance) > 100 || inCutting(item.along, item.offset)) continue;
+				if (item.offset < 21 && activeCrossings.some(crossing => Math.abs(crossing.along - item.along) < 3.2)) continue;
+				const mesh = groundCoverMeshes[item.kind];
+				const slot = counts[item.kind];
+				if (!mesh || slot >= GROUND_COVER_CAPACITY) continue;
+				const p = local(item, origin);
+				const y = terrainStyle ? terrainField.heightAtPoint(item) - 0.12 : -0.12;
+				scratchQuaternion.setFromAxisAngle(yAxis, item.yaw);
+				setInstance(mesh, slot, scratchPosition.set(p.x, y, p.z), scratchQuaternion, scratchScale.setScalar(item.scale));
+				mesh.setColorAt(slot, scratchColour.setHex(item.colour));
+				counts[item.kind] = slot + 1;
+			}
+		}
+		groundCoverCount = 0;
+		for (const [kind, mesh] of Object.entries(groundCoverMeshes)) {
+			mesh.count = counts[kind] || 0;
+			mesh.instanceMatrix.needsUpdate = true;
+			if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+			groundCoverCount += mesh.count;
+		}
+	}
+
 	function rebuildScenery(distance) {
 		for (const animation of passengerAnimations) animation.stationGroup.remove(animation.person);
 		disposeGroup(scenery);
 		scenery = new THREE.Group();
+		const previousOrigin = origin;
 		origin = world.path.pointAt(distance);
+		originTerrain = terrainField ? terrainField.toWorld(origin) : { x: 0, z: 0 };
+		groundCoverKey = '';
+		if (previousOrigin) {
+			const shift = local(previousOrigin, origin);
+			dust.shift(shift.x, 0, shift.z);
+			if (cameraPoseReady) {
+				// Keep the smoothed camera continuous across the local-origin change so chunk swaps stay invisible.
+				smoothedCameraPosition.x += shift.x;
+				smoothedCameraPosition.z += shift.z;
+				smoothedCameraTarget.x += shift.x;
+				smoothedCameraTarget.z += shift.z;
+			}
+		}
 		updateSatelliteMapping();
+		if (materials.grass.map === grassTexture) {
+			// Anchor the meadow pattern to the route start so origin changes never shift the ground.
+			const anchorOffset = local(origin, world.path.pointAt(0));
+			const tile = 5000 / grassTexture.repeat.x;
+			grassTexture.offset.set(((anchorOffset.x / tile) % 1 + 1) % 1, ((-anchorOffset.z / tile) % 1 + 1) % 1);
+		}
 		const hillSamples = hillField(origin);
 		hillInstances.count = hillSamples.length;
 		hillSamples.forEach((hill, index) => {
@@ -832,9 +1634,6 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		rebuildGround(distance);
 		const rails = [], railBases = [], ballast = [], sleepers = [], cutWalls = [], cutFloors = [], fixtures = [], poles = [], wires = [];
 		const tunnelRibs = [], tunnelServices = [], tunnelMarkers = [];
-		const walls = Array.from({ length: 4 }, () => []);
-		const ceilings = Array.from({ length: 4 }, () => []);
-		const floors = Array.from({ length: 4 }, () => []);
 		const rearExtent = Math.max(220, (state.trainCoaches?.length || 1) * 23 + 80);
 		const routeStep = graphics.sceneDetail < 0.8 ? 12 : 8;
 		const sectionLength = routeStep + 0.15;
@@ -849,36 +1648,31 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				railBases.push({ ...t, position: t.position.clone().add(offset).add(new THREE.Vector3(0, -0.07, 0)), scale: new THREE.Vector3(0.22, 0.045, sectionLength) });
 			}
 
-			if (world.heightAt(d) < 0) {
+			if (world.heightAt(d) < 0 && !world.isTunnelAt(d)) {
 				const floorOffset = new THREE.Vector3(0, -0.18, 0).applyQuaternion(t.quaternion);
-				const band = tunnelLightingBand(d, world.stations);
-				(world.isTunnelAt(d) ? floors[band] : cutFloors).push({ ...t, position: t.position.clone().add(floorOffset), scale: new THREE.Vector3(20, 0.2, sectionLength) });
-				const wallHeight = world.isTunnelAt(d) ? 7.3 : Math.max(0.1, -world.heightAt(d));
+				cutFloors.push({ ...t, position: t.position.clone().add(floorOffset), scale: new THREE.Vector3(20, 0.2, sectionLength) });
+				const wallHeight = Math.max(0.1, -world.heightAt(d));
 				for (const side of [-1, 1]) {
 					const offset = new THREE.Vector3(side * 8, wallHeight / 2, 0).applyQuaternion(t.quaternion);
-					(world.isTunnelAt(d) ? walls[band] : cutWalls).push({ ...t, position: t.position.clone().add(offset), scale: new THREE.Vector3(0.4, wallHeight, sectionLength) });
+					cutWalls.push({ ...t, position: t.position.clone().add(offset), scale: new THREE.Vector3(0.4, wallHeight, sectionLength) });
 				}
 			}
 			if (world.isTunnelAt(d)) {
-				const offset = new THREE.Vector3(0, 7.2, 0).applyQuaternion(t.quaternion);
-				ceilings[tunnelLightingBand(d, world.stations)].push({ ...t, position: t.position.clone().add(offset), scale: new THREE.Vector3(16, 0.4, sectionLength) });
 				if (graphics.sceneDetail >= 0.8 && tunnelLightingBand(d, world.stations) !== 3) {
 					for (const side of [-1, 1]) {
 						const service = new THREE.Vector3(side * 7.73, 2.2, 0).applyQuaternion(t.quaternion);
 						tunnelServices.push({ ...t, position: t.position.clone().add(service), scale: new THREE.Vector3(0.16, 0.18, sectionLength) });
-						const rib = new THREE.Vector3(side * 7.72, 3.65, 0).applyQuaternion(t.quaternion);
-						tunnelRibs.push({ ...t, position: t.position.clone().add(rib), scale: new THREE.Vector3(0.16, 7.1, 0.12) });
+						const rib = new THREE.Vector3(side * 7.72, 2.4, 0).applyQuaternion(t.quaternion);
+						tunnelRibs.push({ ...t, position: t.position.clone().add(rib), scale: new THREE.Vector3(0.12, 4.8, 0.1) });
+						const walkway = new THREE.Vector3(side * 6.9, 0.2, 0).applyQuaternion(t.quaternion);
+						tunnelServices.push({ ...t, position: t.position.clone().add(walkway), scale: new THREE.Vector3(1.3, 0.3, sectionLength) });
 						if (Math.round(d) % 32 === 0) {
 							const marker = new THREE.Vector3(side * 7.62, 1.1, 0).applyQuaternion(t.quaternion);
 							tunnelMarkers.push({ ...t, position: t.position.clone().add(marker), scale: new THREE.Vector3(0.05, 0.28, 0.6) });
 						}
 					}
 					const crown = new THREE.Vector3(0, 6.96, 0).applyQuaternion(t.quaternion);
-					tunnelRibs.push({ ...t, position: t.position.clone().add(crown), scale: new THREE.Vector3(15.5, 0.14, 0.12) });
-				}
-				const nearestLamp = nearestTunnelLampDistances(d, 1)[0];
-				if (Math.abs(nearestLamp - d) < routeStep / 2) {
-					fixtures.push({ ...t, position: t.position.clone().add(new THREE.Vector3(0, 6.95, 0).applyQuaternion(t.quaternion)), scale: new THREE.Vector3(2, 0.08, 0.5) });
+					tunnelRibs.push({ ...t, position: t.position.clone().add(crown), scale: new THREE.Vector3(12, 0.1, 0.1) });
 				}
 			} else {
 				if (Math.round(d) % 40 === 0) {
@@ -886,6 +1680,17 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				}
 				wires.push({ ...t, position: t.position.clone().add(new THREE.Vector3(0, 6.2, 0).applyQuaternion(t.quaternion)), scale: new THREE.Vector3(0.035, 0.035, sectionLength) });
 			}
+		}
+		for (let lampCell = Math.max(0, Math.floor(start / 32)); lampCell <= Math.ceil(end / 32); lampCell++) {
+			const d = tunnelLampDistance(lampCell);
+			if (d < start || d > end || d > world.path.length || !world.isTunnelAt(d)) continue;
+			const fixture = tunnelFixture(d, world.stations);
+			const t = transformAt(d);
+			const position = t.position.clone().add(new THREE.Vector3(fixture.x, fixture.y, 0).applyQuaternion(t.quaternion));
+			fixtures.push({ ...t, position, scale: new THREE.Vector3(0.32, 0.08, fixture.length),
+				colour: new THREE.Color(fixture.colour).multiplyScalar(fixture.strength) });
+			tunnelRibs.push({ ...t, position: position.clone().add(new THREE.Vector3(0, 0.08, 0)),
+				scale: new THREE.Vector3(0.44, 0.12, fixture.length + 0.18) });
 		}
 		const sleeperStep = graphics.sceneDetail < 0.8 ? 1.05 : 0.65;
 		for (let d = Math.floor((distance - rearExtent) / sleeperStep) * sleeperStep;
@@ -895,78 +1700,38 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		for (const [list, material] of [[ballast, materials.ballast], [rails, materials.rail], [railBases, materials.rail], [sleepers, materials.sleeper], [cutWalls, materials.tunnel], [cutFloors, materials.tunnel], [fixtures, materials.lamp], [poles, materials.dark], [wires, materials.dark], [tunnelRibs, materials.dark], [tunnelServices, materials.rail], [tunnelMarkers, materials.edge]]) {
 			addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), material, list);
 		}
-		const tunnelMaterials = [materials.tunnelDim, materials.tunnelMid, materials.tunnelLit, materials.stationWall];
-		for (let band = 0; band < tunnelMaterials.length; band++) {
-			for (const parts of [walls, ceilings, floors]) {
-				addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), tunnelMaterials[band], parts[band]);
-			}
-		}
-		const lightPositions = nearestTunnelLampDistances(distance, tunnelLights.length)
-			.sort((a, b) => a - b);
-		tunnelLights.forEach((light, index) => {
-			const lightDistance = lightPositions[index] ?? distance;
-			light.position.copy(transformAt(lightDistance, 6.5).position);
-			light.intensity = world.isTunnelAt(lightDistance) ? (tunnelLightingBand(lightDistance, world.stations) === 3 ? 520 : 310) : 0;
-			light.userData.distance = lightDistance;
-		});
+		const lining = new THREE.Mesh(createTunnelLining(THREE, world, start - routeStep / 2, end + routeStep / 2, transformAt), materials.tunnelLining);
+		scenery.add(lining);
 		for (const station of world.stations) {
 			if (Math.abs(station.distance - distance) < 1100) addStation(scenery, station);
 		}
 		for (const portal of world.portals) {
 			if (Math.abs(portal.distance - distance) < 1100) addPortal(scenery, portal);
 		}
-		const trees = [[], [], [], [], []], shrubs = [], rocks = [], buildings = [[], [], []], roofs = [];
-		const fields = [[], []], furrows = [];
-		const rebuildingUnderground = world.isTunnelAt(distance);
-		if (!rebuildingUnderground) addMappedFeatures(scenery);
-		else if (geoScenery) scenery.userData.mappedFeatureCount = geoScenery.records.length;
-		for (let sample = Math.max(0, distance - 160); sample <= Math.min(world.path.length, distance + 800); sample += 400) {
-			if (world.heightAt(sample) < -1) continue;
-			const generated = generateCorridorScenery(world.path, sample, graphics.sceneDetail < 0.9, terrainStyle);
-			for (const tree of generated.trees) {
-				const kind = geoScenery?.classify(tree).category;
-				if (kind && kind !== 'forest') continue;
-				const p = local(tree, origin);
-				const terrainHeight = terrainStyle ? terrainField.heightAtPoint(tree) - 0.12 : 0;
-				const pos = new THREE.Vector3(p.x, terrainHeight, p.z);
-				const q = new THREE.Quaternion();
-				const angle = (Math.sin(tree.lat * 1263.1 + tree.lng * 831.7) * 43758.5453) % (2 * Math.PI);
-				const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
-				trees[tree.species].push({ position: pos, quaternion: rotation, scale: new THREE.Vector3(tree.height, tree.height, tree.height) });
-				if (tree.species === 1) shrubs.push({ position: pos.clone().add(new THREE.Vector3(4, 0.55, -3)), quaternion: q, scale: new THREE.Vector3(1.7, 0.8, 1.4) });
-				if (tree.species === 2) rocks.push({ position: pos.clone().add(new THREE.Vector3(-3, 0.35, 4)), quaternion: q, scale: new THREE.Vector3(1.1, 0.55, 0.8) });
-			}
-			for (const building of generated.buildings) {
-				if (geoScenery?.classify(building).category) continue;
-				const p = local(building, origin);
-				const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -building.bearing * DEG, 0));
-				const terrainOffset = terrainStyle ? terrainField.heightAtPoint(building) - 0.12 : 0;
-				buildings[building.variant].push({ position: new THREE.Vector3(p.x, building.height / 2 + terrainOffset, p.z), quaternion: q, scale: new THREE.Vector3(building.width || 9, building.height, building.depth || 8) });
-				roofs.push({ position: new THREE.Vector3(p.x, building.height + 0.3 + terrainOffset, p.z), quaternion: q, scale: new THREE.Vector3((building.width || 9) + 0.7, 0.6, (building.depth || 8) + 0.7) });
-			}
-			for (const field of generated.fields) {
-				if (geoScenery?.classify(field).category) continue;
-				const p = local(field, origin);
-				const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -field.bearing * DEG, 0));
-				const terrainOffset = terrainStyle ? terrainField.heightAtPoint(field) - 0.115 : 0.005;
-				fields[field.variant].push({ position: new THREE.Vector3(p.x, terrainOffset, p.z), quaternion: q, scale: new THREE.Vector3(90, 0.02, 65) });
-				for (let row = -4; row <= 4; row++) {
-					const offset = new THREE.Vector3(row * 9, 0.02, 0).applyQuaternion(q);
-					furrows.push({ position: new THREE.Vector3(p.x, 0.02, p.z).add(offset), quaternion: q, scale: new THREE.Vector3(0.35, 0.02, 64) });
-				}
-			}
-		}
-		for (let i = 0; i < trees.length; i++) {
-			addInstances(scenery, treeModels[i].bark, materials.trunk, trees[i], true);
-			addInstances(scenery, treeModels[i].leaves,
-				[materials.leaf, materials.leafLight, materials.leafDark, materials.flower, materials.palmLeaf][i], trees[i], true);
-		}
-		addInstances(scenery, new THREE.IcosahedronGeometry(1, 1), materials.leafDark, shrubs);
-		addInstances(scenery, new THREE.IcosahedronGeometry(1, 0), materials.tunnel, rocks);
-		for (let i = 0; i < fields.length; i++) addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), [materials.farmland, materials.cropland][i], fields[i]);
-		addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), materials.furrow, furrows);
-		for (let i = 0; i < buildings.length; i++) addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), [materials.buildingWarm, materials.buildingCool, materials.wall][i], buildings[i]);
-		addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), materials.roofDark, roofs);
+		const kits = new Map();
+		addMappedFeatures(scenery, kits);
+		const generated = generateCorridorSceneryRange(world.path, distance - rearExtent - SCENERY_CHUNK_METRES,
+			distance + 1000, graphics.sceneDetail < 0.9, theme);
+		const surfaceAt = along => world.heightAt(along) > -0.05;
+		const crossings = generated.crossings.filter(crossing => surfaceAt(crossing.along - 30) && surfaceAt(crossing.along + 30)
+			&& !['building', 'water'].includes(geoScenery?.classify(world.path.pointAt(crossing.along)).category));
+		const nearCrossing = (along, range) => crossings.some(crossing => Math.abs(crossing.along - along) < range);
+		activeCrossings = crossings;
+		const boundaries = { walls: [], posts: [], rails: [], gates: [] };
+		addThemedTrees(generated.trees, nearCrossing);
+		addRocks(generated.rocks, distance);
+		addThemedBuildings(generated.buildings, kits);
+		for (const [kit, transforms] of kits) addInstances(scenery, buildingKits[kit], materials.building, transforms, true);
+		addFields(generated.fields, distance, boundaries);
+		addTracksideBoundary(distance, nearCrossing, boundaries);
+		addInstances(scenery, unitBox, materials.stoneWall, boundaries.walls, true);
+		addInstances(scenery, fencePostGeometry, materials.fence, boundaries.posts, true);
+		addInstances(scenery, fenceRailGeometry, materials.fence, boundaries.rails, true);
+		addInstances(scenery, gateGeometry, materials.white, boundaries.gates, true);
+		addCrossings(crossings);
+		addSigns(generated.signs);
+		layoutSpectators(distance, crossings);
+		effects.patchScene(scenery);
 		scene.add(scenery);
 		for (let i = passengerAnimations.length - 1; i >= 0; i--) {
 			const animation = passengerAnimations[i];
@@ -1001,6 +1766,85 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		camera.aspect = width / height;
 		camera.updateProjectionMatrix();
 		cabControls.resize(camera.aspect);
+		if (postProcessing) {
+			postProcessing.setPixelRatio(renderer.getPixelRatio());
+			postProcessing.setSize(width, height);
+		}
+	}
+
+	// Rain soaks the ground over about a minute and dries far more slowly; wet surfaces darken and shine.
+	function updateWetness(deltaSeconds, timestamp, underground) {
+		wetness = isWetWeather(weatherKey)
+			? Math.min(1, wetness + deltaSeconds * 0.02)
+			: Math.max(0, wetness - deltaSeconds * 0.004);
+		if (Math.abs(wetness - appliedWetness) >= 0.01 || (wetness === 0 && appliedWetness > 0)) {
+			appliedWetness = wetness;
+			for (const surface of wetSurfaces) {
+				surface.material.color.copy(surface.colour).multiplyScalar(1 - 0.35 * wetness);
+				surface.material.roughness = THREE.MathUtils.lerp(surface.roughness, surface.wetRoughness, wetness);
+			}
+		}
+		const wantReflections = graphics.reflections && !underground && wetness > (envActive ? 0.1 : 0.2);
+		if (wantReflections && timestamp - envUpdatedAt > 10000) {
+			if (!pmremGenerator) pmremGenerator = new THREE.PMREMGenerator(renderer);
+			if (!envScene) {
+				// The probe shares the live sky material, so reflections follow the time of day.
+				envScene = new THREE.Scene();
+				const probe = new THREE.Mesh(sky.geometry, sky.material);
+				probe.scale.setScalar(50);
+				envScene.add(probe);
+			}
+			const previous = envTarget;
+			envTarget = pmremGenerator.fromScene(envScene, 0, 0.1, 100, { size: 64 });
+			envUpdatedAt = timestamp;
+			envActive = true;
+			for (const surface of wetSurfaces) {
+				surface.material.envMap = envTarget.texture;
+				surface.material.needsUpdate = true;
+			}
+			previous?.dispose();
+		} else if (!wantReflections && envActive) {
+			envActive = false;
+			envUpdatedAt = -Infinity;
+			for (const surface of wetSurfaces) {
+				surface.material.envMap = null;
+				surface.material.needsUpdate = true;
+			}
+			envTarget?.dispose();
+			envTarget = null;
+		}
+		if (envActive) for (const surface of wetSurfaces) surface.material.envMapIntensity = wetness * 0.6;
+	}
+
+	// The composer and its passes load on demand, so low-end presets never download or compile them.
+	function ensurePostProcessing() {
+		if (!graphics.postProcessing || postProcessing || postProcessingPending || postProcessingFailed) return;
+		postProcessingPending = true;
+		import('./postProcessing.js').then(({ createPostProcessing }) => {
+			postProcessingPending = false;
+			if (disposed || !graphics.postProcessing || postProcessing) return;
+			postProcessing = createPostProcessing(THREE, renderer, scene, camera, {
+				width: Math.max(1, container.clientWidth), height: Math.max(1, container.clientHeight), pixelRatio: renderer.getPixelRatio()
+			});
+		}).catch(error => {
+			postProcessingPending = false;
+			postProcessingFailed = true;
+			console.warn('3D post-processing is unavailable; using direct rendering.', error);
+		});
+	}
+
+	function releasePostProcessing() {
+		postProcessing?.dispose();
+		postProcessing = null;
+		postInfo = null;
+	}
+
+	const sunScreen = new THREE.Vector3();
+	function projectedSun(direction) {
+		camera.getWorldDirection(scratchPosition);
+		if (scratchPosition.dot(direction) <= 0.05) return null;
+		sunScreen.copy(camera.position).addScaledVector(direction, 100).project(camera);
+		return { x: (sunScreen.x + 1) / 2, y: (sunScreen.y + 1) / 2 };
 	}
 
 	function render(timestamp) {
@@ -1027,7 +1871,15 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			state.currentTrackGrade = world.gradeAt(distance) * 100;
 			state.currentTrackSection = world.isTunnelAt(distance) ? 'Tunnel' : world.isRampAt(distance) ? 'Ramp' : 'Surface';
 			const key = `${state.trainCoaches?.length || 1}:${window.trainColors?.locomotive}:${window.trainColors?.coach}`;
-			if (key !== trainKey) { trainKey = key; rebuildTrain(); cell = null; }
+			if (key !== trainKey) { trainKey = key; rebuildTrain(); effects.patchScene(train); cell = null; }
+			const pose = world.path.poseAt(distance);
+			const environmentDate = resolveEnvironmentDate(new Date(), pose.lng, state.world3dEnvironment);
+			const nextTheme = resolveBiome(world.path.pointAt(0), environmentDate, state.world3dEnvironment?.biome);
+			const nextBiomeKey = `${nextTheme.biome.id}:${nextTheme.season}`;
+			if (nextBiomeKey !== biomeKey) {
+				biomeKey = nextBiomeKey;
+				applyTheme(nextTheme);
+			}
 			const nextCell = Math.floor(distance / SCENERY_CHUNK_METRES);
 			if (nextCell !== cell) {
 				cell = nextCell;
@@ -1046,12 +1898,17 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				train.children[i].quaternion.copy(t.quaternion);
 				train.children[i].visible = mode !== 'cab' || i !== 0;
 			}
-			const pose = world.path.poseAt(distance);
 			const heading = pose.bearing * DEG;
 			const forward = new THREE.Vector3(Math.sin(heading), 0, -Math.cos(heading));
 			const vehicleTransform = transformAt(distance);
 			const vehicle = vehicleTransform.position;
 			const underground = world.isTunnelAt(distance);
+			const trainLength = train.children.length > 1 ? 35 + (train.children.length - 2) * 23 : 12;
+			const cameraDistance = mode === 'cab' ? distance + 7 : mode === 'front' ? distance + 45 / zoom
+				: ['chase', 'free'].includes(mode) ? distance - Math.max(32 * zoom, trainLength + 22) : distance;
+			tunnelBlend = world.tunnelBlendAt(cameraDistance);
+			if ((mode === 'roof' && world.heightAt(distance) + 16 * zoom > 0) ||
+				(mode === 'side' && world.heightAt(distance) + 8 * zoom > 0)) tunnelBlend = 0;
 			const shadows = graphics.shadows;
 			renderer.shadowMap.enabled = shadows;
 			const cabManual = mode === 'cab' && !!state.manualControlState?.isManualMode;
@@ -1070,45 +1927,54 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 					showWorldNotice('world3dWeather', condition ? `Weather: ${condition}` : 'Weather unavailable');
 				}
 			}
-			const environmentDate = resolveEnvironmentDate(new Date(), pose.lng, state.world3dEnvironment);
 			const solar = solarDirection(environmentDate, pose.lat, pose.lng);
 			const elevation = Math.asin(Math.max(-1, Math.min(1, solar.up)));
 			const daylight = Math.max(0, Math.min(1, (elevation + 0.08) / 0.35));
-			sun.castShadow = shadows && !underground && daylight > 0;
+			sun.castShadow = shadows && tunnelBlend < 1 && daylight > 0;
 			const overcast = /rain|drizzle|thunder|cloud|snow|fog|mist/i.test(weatherKey || '');
-			const shelter = THREE.MathUtils.smoothstep(-world.heightAt(distance), 5, 9);
+			const shelter = tunnelBlend;
 			const intensity = daylight * (overcast ? 0.48 : 1);
-			ambient.intensity = THREE.MathUtils.lerp(0.16 + intensity * 1.25, underground ? 0.035 : 0.09, shelter);
+			ambient.intensity = THREE.MathUtils.lerp(0.16 + intensity * 1.25, 0.2, shelter);
+			const sunset = sunsetStrength(elevation, overcast);
+			const warmLight = 0.2 + 0.8 * Math.min(1, daylight * 2.5);
 			sun.intensity = intensity * 2.2 * (1 - shelter);
+			sun.color.setHex(0xffe2a8).lerp(sunsetSunColour, sunset * 0.55);
 			sun.position.set(solar.east * 220, Math.max(1, solar.up * 220), -solar.north * 220);
-			skyColor.setHex(underground ? 0x080b0c : (overcast ? 0x8297a0 : 0xa6cce2)).multiplyScalar(underground ? 1 : 0.18 + daylight * 0.82);
+			sunDirection.set(solar.east, solar.up, -solar.north).normalize();
+			const biomeSky = theme.biome.sky;
+			skyColor.setHex(overcast ? biomeSky.overcastHorizon : biomeSky.horizon).multiplyScalar(0.05 + daylight * 0.95);
+			skyColor.lerp(warmHorizon.setHex(0xf2a66e).multiplyScalar(warmLight), sunset * 0.35);
 			scene.background.copy(skyColor);
-			scene.fog.color.copy(skyColor);
-			scene.fog.near = underground ? 65 : (overcast ? Math.min(260, graphics.fogNear) : graphics.fogNear);
-			scene.fog.far = underground ? 430 : (overcast ? Math.min(850, graphics.fogFar) : graphics.fogFar);
-			sky.position.copy(camera.position);
-			skyUniforms.zenith.value.setHex(overcast ? 0x536975 : 0x4f91bf).multiplyScalar(0.35 + daylight * 0.65);
+			scene.fog.color.copy(skyColor).lerp(scratchColour.setHex(0x131b1c), shelter);
+			scene.fog.near = THREE.MathUtils.lerp(overcast ? Math.min(260, graphics.fogNear) : graphics.fogNear, 80, shelter);
+			scene.fog.far = THREE.MathUtils.lerp(overcast ? Math.min(850, graphics.fogFar) : graphics.fogFar, 620, shelter);
+			skyUniforms.zenith.value.setHex(overcast ? biomeSky.overcastZenith : biomeSky.zenith).multiplyScalar(0.03 + daylight * 0.97);
 			skyUniforms.horizon.value.copy(skyColor);
-			skyUniforms.sunDirection.value.set(solar.east, solar.up, -solar.north);
+			skyUniforms.sunDirection.value.copy(sunDirection);
 			skyUniforms.sunIntensity.value = daylight * (overcast ? 0.12 : 1);
-			renderer.toneMappingExposure = underground ? 0.72 : THREE.MathUtils.lerp(0.78 + daylight * 0.25, 1.12, 1 - shelter);
+			skyUniforms.sunset.value = sunset;
+			skyUniforms.sunsetOrange.value.setHex(0xff7a32).multiplyScalar(warmLight);
+			skyUniforms.sunsetPink.value.setHex(0xe98aa6).multiplyScalar(warmLight);
+			skyUniforms.glowIntensity.value = daylight * (0.12 + 0.7 * sunset) * (overcast ? 0.2 : 1);
+			renderer.toneMappingExposure = THREE.MathUtils.lerp(1.05, 0.92, shelter);
 			headlight.position.copy(vehicle).add(new THREE.Vector3(0, 2.2, 0));
 			headlight.target.position.copy(transformAt(distance + 100, 1.2).position);
-			headlight.intensity = underground ? 760 : (daylight < 0.3 ? 650 : 180);
+			headlight.intensity = THREE.MathUtils.lerp(120 + (1 - daylight) * 200, 300, world.tunnelBlendAt(distance));
 			headlight.target.updateMatrixWorld();
-			if (underground) {
-				const activeLamps = nearestTunnelLampDistances(distance, tunnelLights.length).sort((a, b) => a - b);
-				for (let index = 0; index < tunnelLights.length; index++) {
-					const lampDistance = activeLamps[index] ?? distance;
-					const stationPool = tunnelLightingBand(lampDistance, world.stations) === 3;
-					tunnelLights[index].position.copy(transformAt(lampDistance, 6.5).position);
-					tunnelLights[index].intensity = stationPool ? 520 : 300 * (0.97 + 0.03 * Math.sin(timestamp * 0.0007 + lampDistance));
-					tunnelLights[index].userData.distance = lampDistance;
-				}
-			} else {
-				tunnelLights.forEach(light => { light.intensity = 0; });
+			const lightDistance = Math.max(0, Math.min(world.path.length, cameraDistance));
+			const activeLamps = nearestTunnelLampDistances(lightDistance, tunnelLights.length).sort((a, b) => a - b);
+			for (let index = 0; index < tunnelLights.length; index++) {
+				const lampDistance = activeLamps[index] ?? cameraDistance;
+				const fixture = tunnelFixture(lampDistance, world.stations);
+				const t = transformAt(lampDistance);
+				tunnelLights[index].position.copy(t.position).add(new THREE.Vector3(fixture.x * 0.65, fixture.y - 0.55, 0).applyQuaternion(t.quaternion));
+				tunnelLights[index].color.setHex(fixture.colour);
+				tunnelLights[index].intensity = lampDistance <= world.path.length && world.isTunnelAt(lampDistance)
+					? fixture.intensity * fixture.strength * tunnelLightFade(lightDistance, lampDistance) : 0;
+				tunnelLights[index].userData.distance = lampDistance;
 			}
-			precipitation.visible = !underground && /rain|drizzle|thunder|snow/i.test(weatherKey || '');
+			precipitation.visible = shelter < 1 && /rain|drizzle|thunder|snow/i.test(weatherKey || '');
+			precipitation.material.opacity = 0.7 * (1 - shelter);
 			const isSnow = /snow/i.test(weatherKey || '');
 			precipitation.material.size = isSnow ? 0.45 : 0.18;
 			const positions = precipGeometry.attributes.position.array;
@@ -1126,6 +1992,28 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			groundSnow.position.y = -0.085 + snowDepth * 0.045;
 			groundSnow.material.needsUpdate = true;
 			terrainSnow.position.y = 0.035 + snowDepth * 0.045;
+			cloudLayer.visible = true;
+			cloudLayer.rotation.y += deltaSeconds * 0.004;
+			const cloudLight = 0.08 + daylight * 0.92;
+			cloudMaterial.color.setHex(overcast ? 0xb6c0c6 : 0xffffff).multiplyScalar(cloudLight);
+			cloudMaterial.emissive.setHex(overcast ? 0x59646b : 0x97a2ac).multiplyScalar(0.06 + daylight * 0.94)
+				.lerp(cloudWarm.setHex(0xffb07a).multiplyScalar(warmLight), sunset * 0.6);
+			cloudUnderside.value.setRGB(1, 0.62, 0.3).multiplyScalar(sunset * Math.min(1, daylight * 3) * (overcast ? 0.3 : 0.85));
+			const speedKmh = Math.max(0, Number(state.manualControlState?.isManualMode
+				? state.manualControlState.currentSpeed : state.currentDisplaySpeed) || 0);
+			effectsTime += deltaSeconds;
+			const effectUniforms = effects.uniforms;
+			effectUniforms.uTime.value = effectsTime;
+			const windTarget = windStrength(state.weatherCardState?.currentWeatherData?.windSpeed, weatherKey);
+			effectUniforms.uWind.value = THREE.MathUtils.lerp(effectUniforms.uWind.value, windTarget, Math.min(1, deltaSeconds * 0.5));
+			effectUniforms.uTrainPosition.value.copy(vehicle);
+			effectUniforms.uTrainGust.value = Math.min(1, speedKmh / 120) * 0.6;
+			const lowSun = elevation > -0.03 ? 1 - THREE.MathUtils.smoothstep(elevation, 0.08, 0.5) : 0;
+			effectUniforms.uHeightFogDensity.value = heightFogDensity(weatherKey, sunset) * (1 - shelter);
+			effectUniforms.uFogBase.value = -12;
+			effectUniforms.uFogSunDirection.value.copy(sunDirection);
+			effectUniforms.uFogSunColor.value.setRGB(1, 0.78, 0.55).multiplyScalar(0.35 + daylight * 0.65);
+			effectUniforms.uFogSunStrength.value = (1 - shelter) * daylight * (0.35 + 0.65 * sunset) * (overcast ? 0.3 : 1);
 			if (mode === 'cab') {
 				camera.fov = cabFov;
 				camera.updateProjectionMatrix();
@@ -1153,7 +2041,6 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			} else {
 				camera.fov = 57;
 				camera.updateProjectionMatrix();
-				const trainLength = train.children.length > 1 ? 35 + (train.children.length - 2) * 23 : 12;
 				const back = Math.max(32 * zoom, trainLength + 22);
 				const rearDistance = distance - back;
 				const rear = transformAt(rearDistance).position;
@@ -1166,23 +2053,83 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				cameraGoalTarget.copy(transformAt(distance + 8, 2).position);
 			}
 			cameraGoalPosition.copy(camera.position);
-			const cameraResponse = mode === 'cab' ? 100 : underground ? 4.5 : 9;
+			const cameraResponse = mode === 'cab' ? 100 : THREE.MathUtils.lerp(9, 4.5, shelter);
 			const cameraBlend = cameraPoseReady ? 1 - Math.exp(-cameraResponse * deltaSeconds) : 1;
 			smoothedCameraPosition.lerp(cameraGoalPosition, cameraBlend);
 			smoothedCameraTarget.lerp(cameraGoalTarget, cameraBlend);
 			camera.position.copy(smoothedCameraPosition);
 			camera.lookAt(smoothedCameraTarget);
 			cameraPoseReady = true;
-			const dampAtmosphere = /fog|mist|rain|drizzle|cloud/i.test(weatherKey || '');
-			const lowSun = daylight > 0.02 && daylight < 0.34;
-			const mistTarget = underground ? 0 : dampAtmosphere ? 0.13 : lowSun ? 0.07 : 0;
-			mistOpacity = THREE.MathUtils.lerp(mistOpacity, mistTarget, Math.min(1, deltaSeconds * 0.8));
-			mist.material.opacity = mistOpacity;
-			mist.position.x = vehicle.x;
-			mist.position.z = vehicle.z;
-			mist.rotation.y += deltaSeconds * 0.002;
+			sky.position.copy(camera.position);
+			cloudLayer.position.x = camera.position.x;
+			cloudLayer.position.z = camera.position.z;
+			const starFade = Math.max(0, Math.min(1, 1 - daylight / 0.1)) * (overcast ? 0.15 : 1);
+			stars.visible = starFade > 0.01;
+			if (stars.visible) {
+				stars.material.color.setScalar(starFade);
+				starMatrix.fromArray(celestialToScene(environmentDate, pose.lat, pose.lng));
+				stars.matrix.setFromMatrix3(starMatrix).scale(starScale.setScalar(camera.far * 0.78)).setPosition(camera.position);
+				stars.matrixWorldNeedsUpdate = true;
+			}
+			const lunar = lunarDirection(environmentDate, pose.lat, pose.lng);
+			moonDirection.set(lunar.east, lunar.up, -lunar.north).normalize();
+			moon.visible = lunar.up > -0.02;
+			if (moon.visible) {
+				const moonDistance = camera.far * 0.76;
+				moon.position.copy(camera.position).addScaledVector(moonDirection, moonDistance);
+				moon.scale.setScalar(moonDistance * 0.04);
+				moon.lookAt(camera.position);
+				moonUniforms.uSunLocal.value.copy(sunDirection).applyQuaternion(scratchQuaternion.copy(moon.quaternion).invert());
+				moonUniforms.uBrightness.value = (1 - 0.85 * daylight) * (overcast ? 0.25 : 1);
+			}
+			moonLight.intensity = 0.35 * moonIllumination(solar, lunar) * (1 - daylight)
+				* THREE.MathUtils.smoothstep(lunar.up, 0, 0.15) * (1 - shelter) * (overcast ? 0.3 : 1);
+			moonLight.position.copy(vehicle).addScaledVector(moonDirection, 200);
+			moonLight.target.position.copy(vehicle);
+			moonLight.target.updateMatrixWorld();
+			const routeStart = world.path.pointAt(0);
+			const nextMountainKey = `${theme.biome.id}:${Math.round(camera.far)}:${routeStart.lat.toFixed(2)}:${routeStart.lng.toFixed(2)}`;
+			if (nextMountainKey !== mountainKey) {
+				mountainKey = nextMountainKey;
+				const seed = (Math.round(routeStart.lat * 100) * 73856093) ^ (Math.round(routeStart.lng * 100) * 19349663);
+				mountains.rebuild({ seed, heightScale: theme.biome.mountains.scale, far: camera.far });
+				mountains.uniforms.uBody.value.setHex(theme.biome.mountains.body);
+			}
+			mountains.uniforms.uSnowLine.value = theme.biome.mountains.snowLine - snowDepth * 0.3;
+			mountains.uniforms.uSunDirection.value.copy(sunDirection);
+			mountains.uniforms.uSunColor.value.copy(sun.color).multiplyScalar(intensity * 0.9);
+			mountains.uniforms.uAmbient.value.setRGB(0.32, 0.36, 0.42).multiplyScalar(0.12 + daylight * 0.88);
+			mountains.uniforms.uHorizon.value.copy(skyColor);
+			mountains.uniforms.uHazeBoost.value = /fog|mist/i.test(weatherKey || '') ? 0.6 : overcast ? 0.22 : 0;
+			mountains.follow(camera);
+			mountains.mesh.visible = true;
+			updateGroundCover(distance, underground);
+			birds.update(effectsTime, camera.position, 0,
+				!underground && daylight > 0.05 && !/rain|drizzle|shower|thunder|storm|snow/i.test(weatherKey || ''));
+			const dusty = shouldRaiseDust(speedKmh, weatherKey, wetness, underground || snowDepth > 0.3 || theme.biome.id === 'snow');
+			const dustSources = [];
+			if (dusty) {
+				const cars = train.children.length;
+				for (const index of new Set([0, Math.floor(cars / 2), cars - 1])) {
+					const car = train.children[index];
+					if (!car) continue;
+					dustSources.push({ x: car.position.x, y: car.position.y + 0.1, z: car.position.z, driftX: -forward.x * 1.5, driftZ: -forward.z * 1.5 });
+				}
+			}
+			const pixelScale = renderer.domElement.height / (2 * Math.tan(camera.fov * DEG / 2));
+			dust.update(deltaSeconds, dustSources, dusty ? dustEmissionRate(speedKmh) * 0.6 : 0, theme.biome.dust, 0.25 + daylight * 0.75, pixelScale);
+			updateWetness(deltaSeconds, timestamp, underground);
+			updateSpectators(effectsTime, distance);
 			updatePassengerAnimations(timestamp);
-			renderer.render(scene, camera);
+			ensurePostProcessing();
+			renderer.info.reset();
+			if (postProcessing) {
+				postProcessing.update({ daylight, sunset, lowSun, sun: projectedSun(sunDirection), overcast, tunnelBlend, cab: mode === 'cab' });
+				postInfo = postProcessing.render(deltaSeconds);
+			} else {
+				postInfo = null;
+				renderer.render(scene, camera);
+			}
 			frameCount++;
 			if (!fpsStart) fpsStart = timestamp;
 			fpsFrames++;
@@ -1259,6 +2206,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	renderer.domElement.addEventListener('pointermove', pointerMove);
 	renderer.domElement.addEventListener('pointerup', pointerUp);
 	renderer.domElement.addEventListener('pointercancel', pointerUp);
+	// Ground, snow, cab and station dressing built at start-up share the same height-fog patch.
+	effects.patchScene(scene);
 	resize();
 	raf = requestAnimationFrame(render);
 	return {
@@ -1310,25 +2259,53 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			terrainOpenings: terrainOpeningCount,
 			trackHeight: world?.heightAt(world.distanceAt(state.index, state.progress)), cameraHeight: camera.position.y,
 			cameraFov: camera.fov,
+			cameraPosition: camera.position.toArray(),
+			cameraTarget: smoothedCameraTarget.toArray(),
+			origin: origin && { ...origin },
+			tunnelBlend,
+			exposure: renderer.toneMappingExposure,
+			fogNear: scene.fog.near,
+			fogFar: scene.fog.far,
 			targetFPS: state.performanceModeEnabled ? Math.min(state.targetFPS || 60, 30) : state.targetFPS || 60,
 			pixelRatio: renderer.getPixelRatio(),
 			wipers: cabControls.getWipers(),
 			cabDisplays: cabControls.getDisplaysVisible(),
+			cabTelemetry: cabControls.getTelemetry(),
 			passengerAnimations: passengerAnimations.length,
 			precipitation: precipitation.visible, tunnelShadows: false,
 			...readGraphicsTelemetry(renderer, graphics),
+			drawCalls: postInfo ? postInfo.sceneCalls : renderer.info.render.calls,
+			triangles: postInfo ? postInfo.sceneTriangles : renderer.info.render.triangles,
+			postDrawCalls: postInfo?.postCalls || 0,
+			postProcessing: !!postProcessing,
+			sunRays: !!postProcessing?.sunRaysEnabled,
+			biome: theme.biome.id,
+			season: theme.season,
+			groundCover: groundCoverCount,
+			rocks: rockCount,
+			trees: scenery?.userData.treeCount || 0,
+			signs: scenery?.userData.signCount || 0,
+			birds: birds.mesh.visible,
+			wetness,
+			reflections: envActive,
+			dustParticles: dust.alive,
+			spectators: spectators.length,
+			mountains: mountains.mesh.visible,
+			stars: stars.visible,
+			moon: moon.visible,
+			moonLight: moonLight.intensity,
 			frameTime: frameAverage,
 			train: train?.userData.trainDiagnostics || null,
 			ramp: world?.isRampAt(world.distanceAt(state.index, state.progress)),
 			gradePercent: (world?.gradeAt(world.distanceAt(state.index, state.progress)) || 0) * 100,
 			tunnelLights: tunnelLights.filter(light => light.intensity > 0).map(light => ({ distance: light.userData.distance, intensity: light.intensity })),
 			headlightIntensity: headlight.intensity,
-			dynamicLights: (tunnelLights.some(light => light.intensity > 0) ? 1 : 0) + (headlight.intensity > 0 ? 1 : 0),
+			dynamicLights: tunnelLights.filter(light => light.intensity > 0).length + (headlight.intensity > 0 ? 1 : 0),
 			visibleStationCount: scenery?.children.filter(child => Number.isInteger(child.userData.stationIndex)).length || 0,
 			satelliteTiles: satelliteScenery?.loaded || 0,
 			stationMeshCount: scenery?.children.filter(child => Number.isInteger(child.userData.stationIndex))
 				.reduce((count, station) => count + station.children.filter(child => child.isMesh).length, 0) || 0,
-			drawCalls: renderer.info.render.calls, mappedFeatures: scenery?.userData.mappedFeatureCount || 0 }; },
+			mappedFeatures: scenery?.userData.mappedFeatureCount || 0 }; },
 		dispose() {
 			disposed = true;
 			if (raf) cancelAnimationFrame(raf);
@@ -1350,6 +2327,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			cabControls.dispose();
 			sky.geometry.dispose();
 			sky.material.dispose();
+			clouds.dispose();
+			cloudGeometry.dispose();
+			cloudMaterial.dispose();
 			cab.traverse(object => object.geometry?.dispose());
 			precipGeometry.dispose();
 			precipitation.material.dispose();
@@ -1359,13 +2339,30 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 					terrain.geometry.dispose();
 					terrainSnow.geometry.dispose();
 					terrain.material.dispose();
-			mist.geometry.dispose();
-			mist.material.dispose();
+			underlay.geometry.dispose();
+			underlay.material.dispose();
 			hills.traverse(object => object.geometry?.dispose());
 			hillInstances.dispose();
-			treeModels.forEach(model => { model.bark.dispose(); model.leaves.dispose(); });
+			treeModels.forEach(model => { model.bark?.dispose(); model.leaves?.dispose(); });
+			stars.geometry.dispose();
+			stars.material.dispose();
+			moon.geometry.dispose();
+			moon.material.dispose();
+			mountains.dispose();
+			birds.dispose();
+			dust.dispose();
+			Object.values(groundCoverMeshes).forEach(mesh => mesh.dispose());
+			Object.values(groundCoverModels).forEach(geometry => geometry.dispose());
+			[spectatorMeshes.body, spectatorMeshes.head, spectatorMeshes.arms].forEach(mesh => mesh.dispose());
+			spectatorArmGeometry.dispose();
+			sharedSceneryGeometries.forEach(geometry => geometry.dispose());
+			rockGeometries.forEach(geometry => geometry.dispose());
+			Object.values(buildingKits).forEach(geometry => geometry.dispose());
+			releasePostProcessing();
+			envTarget?.dispose();
+			pmremGenerator?.dispose();
+			birchTexture.dispose();
 			grassTexture.dispose();
-			terrainTexture.dispose();
 			satelliteTexture?.dispose();
 			concreteTexture.dispose();
 			Object.values(materials).forEach(material => material.dispose());

@@ -70,7 +70,7 @@ describe('3D locomotive cab controls', () => {
 			nextStopIndex: 2,
 			distanceKm: 22.5,
 			eta: '18m 45s',
-			schedule: 'Manual control',
+			schedule: '1m 20s late',
 			weather: 'Light rain 26°C',
 			doors: 'OPEN',
 			mode: 'AUTOPILOT',
@@ -83,8 +83,42 @@ describe('3D locomotive cab controls', () => {
 		});
 	});
 
+	it('uses active automatic telemetry rather than idle or stale manual controls', () => {
+		const state = testState();
+		Object.assign(state.manualControlState, { isManualMode: false, autopilotActive: false, currentSpeed: 0, targetSpeed: 0, userDefinedMaxSpeed: 140 });
+		state.currentDisplaySpeed = 86;
+		state.timeCalculations = { timeToNextStop: 420 };
+		expect(buildCabTelemetry(state)).toMatchObject({ speed: 86, limit: 140, mode: 'AUTO', eta: '7m 0s', power: null, brake: null });
+		state.semiAutoMode = true;
+		state.currentDisplaySpeed = 0;
+		state.manualControlState.currentSpeed = 86;
+		expect(buildCabTelemetry(state)).toMatchObject({ speed: 0, mode: 'SEMI-AUTO' });
+	});
+
+	it('keeps a stopped manual train at zero and ignores stale automatic ETA and smooth distances', () => {
+		const state = testState();
+		Object.assign(state.manualControlState, { autopilotActive: false, currentSpeed: 0, targetSpeed: 0 });
+		state.currentDisplaySpeed = 90;
+		state.timeCalculations = { timeToNextStop: 123 };
+		state.segmentSmoothDistances = [100, 150];
+		expect(buildCabTelemetry(state)).toMatchObject({ speed: 0, limit: 0, eta: '--', distanceKm: 22.5 });
+		state.manualControlState.currentSpeed = 45;
+		expect(buildCabTelemetry(state)).toMatchObject({ eta: '30m 0s', speed: 45 });
+		state.index = 2;
+		state.progress = 1;
+		expect(buildCabTelemetry(state)).toMatchObject({ distanceKm: 0, eta: '--' });
+	});
+
+	it('centres straight routes inside the navigation screen instead of behind its bottom bezel', () => {
+		const state = testState();
+		state.route.forEach(point => { point.latlng.lat = 11; });
+		const nav = projectRouteNavigation(state, 512, 320, 30);
+		for (const point of [...nav.points, nav.marker]) expect(point.y).toBeCloseTo(160);
+	});
+
 	it('projects route geometry, the train and the next station into the GPS canvas', () => {
 		const state = testState();
+		state.manualUsesSmoothRoute = true;
 		state.smoothRoute = [
 			{ lat: 11, lng: 78, originalIndex: 0, originalProgress: 0 },
 			{ lat: 11.05, lng: 78.07, originalIndex: 0, originalProgress: 0.5 },
@@ -120,7 +154,7 @@ describe('3D locomotive cab controls', () => {
 		cab.update(0, true);
 
 		const dmi = surfaces.find(surface => surface.width === 960).context;
-		expect(dmi.fillText).toHaveBeenCalledWith('LOCOMOTIVE DRIVER MACHINE INTERFACE', 24, 31, undefined);
+		expect(dmi.fillText).toHaveBeenCalledWith('DRIVER DISPLAY', 24, 31, undefined);
 		expect(dmi.fillText).toHaveBeenCalledWith('Light rain 26°C', 24, 362, 195);
 		expect(dmi.fillText).toHaveBeenCalledWith('-2.4%', expect.any(Number), 362, 130 - 10);
 		const initialDmiDraws = dmi.fillRect.mock.calls.length;
@@ -166,7 +200,7 @@ describe('3D locomotive cab controls', () => {
 		const initialAngle = wiper.rotation.z;
 		cab.update(1500, true);
 		expect(wiper.rotation.z).not.toBe(initialAngle);
-		cab.toggleWipers();
+		expect(cab.toggleWipers()).toBe(false);
 		expect(actions.wipers).toHaveBeenLastCalledWith(false);
 
 		const limit = point('limit');

@@ -134,6 +134,7 @@ const state = {
         timeMode: 'live',
         customTime: '12:00',
         weather: 'live',
+        biome: 'auto',
         hudVisible: true
     },
 

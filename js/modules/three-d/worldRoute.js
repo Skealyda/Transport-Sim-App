@@ -115,7 +115,15 @@ export function createWorldRoute(route, smoothRoute, manual) {
 				&& position >= section.start - RAMP_LENGTH && position <= section.end + RAMP_LENGTH);
 	}
 
-	return { path, stations, portals, boundaries, heightAt, distanceAt, isTunnelAt,
+	function tunnelBlendAt(distance) {
+		const position = Math.max(0, Math.min(path.length, distance));
+		const nearest = portals.reduce((gap, portal) => Math.min(gap, Math.abs(position - portal.coverDistance)), Infinity);
+		const signedDistance = isTunnelAt(position) ? nearest : -nearest;
+		const t = Math.max(0, Math.min(1, (signedDistance + 45) / 110));
+		return t * t * (3 - 2 * t);
+	}
+
+	return { path, stations, portals, boundaries, heightAt, distanceAt, isTunnelAt, tunnelBlendAt,
 		isRampAt: distance => heightAt(distance) < -0.05 && !isTunnelAt(distance),
 		gradeAt: distance => (heightAt(distance + 1) - heightAt(distance - 1)) / 2 };
 }

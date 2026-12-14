@@ -74,6 +74,21 @@ describe('3D world route', () => {
 		expect(world.gradeAt(exiting.distance - 250)).toBeGreaterThan(0.02);
 	});
 
+	it('blends lighting across the actual roof opening in both directions', () => {
+		const world = createWorldRoute(route, null, true);
+		for (const portal of world.portals) {
+			expect(world.tunnelBlendAt(portal.coverDistance - portal.direction * 50)).toBe(0);
+			expect(world.tunnelBlendAt(portal.coverDistance + portal.direction * 70)).toBe(1);
+			let previous = 0;
+			for (let metres = -50; metres <= 70; metres++) {
+				const value = world.tunnelBlendAt(portal.coverDistance + portal.direction * metres);
+				expect(value).toBeGreaterThanOrEqual(previous - 1e-6);
+				expect(value - previous).toBeLessThan(0.014);
+				previous = value;
+			}
+		}
+	});
+
 	it('does not make dummy route points underground stations', () => {
 		const withDummy = route.map((point, index) => index === 1 ? { ...point, type: 'dummy' } : point);
 		expect(createWorldRoute(withDummy, null, true).stations.map(station => station.index)).toEqual([0, 2]);

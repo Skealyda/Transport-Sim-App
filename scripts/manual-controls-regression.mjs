@@ -245,7 +245,8 @@ async function exercise(viewport) {
 					sameTrain: train === s.trainCoaches[0], tracking: s.isTracking, active: s.manualControlState.autopilotActive };
 			});
 			assert.deepEqual(curvedHandover.after, curvedHandover.before, 'curved-track handover preserves pose and speed');
-			assert.ok(curvedHandover.sameTrain && curvedHandover.tracking && curvedHandover.active, 'handover preserves train and tracking');
+			assert.ok(curvedHandover.sameTrain && curvedHandover.tracking && curvedHandover.active,
+				`handover preserves train and tracking: ${JSON.stringify(curvedHandover)}`);
 			await page.waitForTimeout(500);
 			const autoCurve = await page.evaluate(async () => {
 				const s = window.state;

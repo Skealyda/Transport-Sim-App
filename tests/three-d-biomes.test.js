@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import {
+	BIOME_IDS, BIOMES, foliagePalette, normalizeBiomeSetting, pickSpecies, resolveBiome, seasonFor, selectBiome, treeMixFor, variedColour
+} from '../js/modules/three-d/biomes.js';
+import { SPECIES, TREE_SPECIES } from '../js/modules/three-d/treeModels.js';
+import { lunarDirection, moonIllumination, celestialToScene } from '../js/modules/three-d/celestial.js';
+import { solarDirection } from '../js/modules/three-d/worldView.js';
+
+const july = new Date('2024-07-15T12:00:00Z');
+const october = new Date('2024-10-15T12:00:00Z');
+const january = new Date('2024-01-15T12:00:00Z');
+
+describe('landscape themes', () => {
+	it('chooses a theme from latitude, longitude and month', () => {
+		expect(selectBiome({ lat: 46.8, lng: 8.2 }, july)).toBe('pine');
+		expect(selectBiome({ lat: 46.8, lng: 8.2 }, october)).toBe('autumn');
+		expect(selectBiome({ lat: 51.5, lng: 13 }, january)).toBe('snow');
+		expect(selectBiome({ lat: 68, lng: 20 }, july)).toBe('snow');
+		expect(selectBiome({ lat: 25, lng: 30 }, july)).toBe('desert');
+		expect(selectBiome({ lat: 35, lng: 135 }, july)).toBe('bamboo');
+		expect(selectBiome({ lat: 11, lng: 78 }, july)).toBe('savanna');
+		expect(selectBiome({ lat: 54.5, lng: -3 }, january)).toBe('moor');
+		expect(selectBiome({ lat: 43.3, lng: 5.4 }, july)).toBe('coast');
+		expect(selectBiome({ lat: -33, lng: 140 }, july)).toBe('coast');
+	});
+
+	it('honours a manual Landscape setting and rejects unknown values', () => {
+		expect(selectBiome({ lat: 25, lng: 30 }, july, 'snow')).toBe('snow');
+		expect(normalizeBiomeSetting('volcano')).toBe('auto');
+		expect(resolveBiome({ lat: 46.8, lng: 8.2 }, july, 'autumn').season).toBe('autumn');
+	});
+
+	it('reverses seasons south of the equator and keeps the tropics in summer', () => {
+		expect(seasonFor(july, 45)).toBe('summer');
+		expect(seasonFor(july, -45)).toBe('winter');
+		expect(seasonFor(january, 5)).toBe('summer');
+	});
+
+	it('defines complete palettes and valid tree mixes for every theme', () => {
+		for (const id of BIOME_IDS) {
+			const biome = BIOMES[id];
+			expect(biome.ground.patches.length).toBeGreaterThanOrEqual(3);
+			expect(biome.treeMix.length).toBeGreaterThan(1);
+			for (const [species, weight] of biome.treeMix) {
+				expect(TREE_SPECIES[species]).toBeDefined();
+				expect(weight).toBeGreaterThan(0);
+			}
+		}
+		const desert = BIOMES.desert.treeMix.map(([species]) => species);
+		expect(desert).toContain(SPECIES.cactus);
+		for (const id of BIOME_IDS.filter(other => other !== 'desert')) {
+			expect(BIOMES[id].treeMix.map(([species]) => species)).not.toContain(SPECIES.cactus);
+		}
+	});
+
+	it('adds blossom in spring and picks species by weight', () => {
+		const spring = treeMixFor(BIOMES.autumn, 'spring');
+		expect(spring.map(([species]) => species)).toContain(SPECIES.blossom);
+		const picks = Array.from({ length: 200 }, (_, i) => pickSpecies(BIOMES.desert.treeMix, i / 200));
+		expect(new Set(picks)).toEqual(new Set([SPECIES.scrub, SPECIES.cactus, SPECIES.palm]));
+	});
+
+	it('mixes gold, red and green autumn foliage with per-tree variation', () => {
+		const palette = foliagePalette('deciduous', 'autumn');
+		const colours = Array.from({ length: 60 }, (_, seed) => variedColour(palette, seed));
+		expect(new Set(colours).size).toBeGreaterThan(40);
+		const redDominant = colours.filter(colour => ((colour >> 16) & 255) > ((colour >> 8) & 255) + 40);
+		const greenDominant = colours.filter(colour => ((colour >> 8) & 255) > ((colour >> 16) & 255));
+		expect(redDominant.length).toBeGreaterThan(10);
+		expect(greenDominant.length).toBeGreaterThan(3);
+		expect(variedColour(palette, 7)).toBe(variedColour(palette, 7));
+	});
+});
+
+describe('night sky positions', () => {
+	const elongation = date => {
+		const sun = solarDirection(date, 51.5, 0);
+		const moon = lunarDirection(date, 51.5, 0);
+		return Math.acos(sun.east * moon.east + sun.north * moon.north + sun.up * moon.up) * 180 / Math.PI;
+	};
+
+	it('places a full moon opposite the sun and a new moon beside it', () => {
+		expect(elongation(new Date('2024-01-25T17:54:00Z'))).toBeGreaterThan(160);
+		expect(elongation(new Date('2024-01-11T11:57:00Z'))).toBeLessThan(15);
+		const full = new Date('2024-01-25T17:54:00Z');
+		expect(moonIllumination(solarDirection(full, 51.5, 0), lunarDirection(full, 51.5, 0))).toBeGreaterThan(0.95);
+	});
+
+	it('rotates the celestial pole to the observer latitude', () => {
+		const matrix = celestialToScene(new Date('2024-03-01T22:00:00Z'), 51.5, 0);
+		const pole = matrix.slice(6, 9);
+		expect(pole[0]).toBeCloseTo(0, 6);
+		expect(Math.asin(pole[1]) * 180 / Math.PI).toBeCloseTo(51.5, 4);
+		expect(pole[2]).toBeLessThan(0);
+	});
+});

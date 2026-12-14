@@ -1310,6 +1310,19 @@
                             <option value="fog">Fog</option>
                         </select>
                     </label>
+                    <label for="world3dBiomeSetting">Landscape
+                        <select id="world3dBiomeSetting" onchange="set3DEnvironmentBiome(this.value)">
+                            <option value="auto">Automatic (location and month)</option>
+                            <option value="pine">Pine Woods</option>
+                            <option value="autumn">Autumn Woods</option>
+                            <option value="desert">Desert Canyon</option>
+                            <option value="bamboo">Bamboo</option>
+                            <option value="savanna">Savanna</option>
+                            <option value="snow">Snow</option>
+                            <option value="moor">Moor</option>
+                            <option value="coast">Coast</option>
+                        </select>
+                    </label>
                     <label class="world3d-hud-toggle" for="world3dHudVisibleSetting">
                         <span>Digital HUD</span>
                         <input id="world3dHudVisibleSetting" type="checkbox" checked onchange="set3DEnvironmentHud(this.checked)">
@@ -1585,7 +1598,7 @@
             </div>
             <section id="world3dMobileHud" class="world3d-mobile-hud" aria-label="Compact digital driving information" hidden>
                 <div><span id="world3dHudSpeed">0</span><small>km/h</small></div>
-                <div><small>NEXT</small><strong id="world3dHudNext">End of line</strong></div>
+                <div class="world3d-hud-next"><strong id="world3dHudNext">End of line</strong><small><b id="world3dHudDistance">0 m</b> · <b id="world3dHudEta">ETA --</b></small></div>
                 <div><small>LIMIT</small><strong id="world3dHudLimit">0</strong></div>
             </section>
             <section id="world3dMobileDrive" class="world3d-mobile-drive" aria-label="Mobile train controls" hidden>

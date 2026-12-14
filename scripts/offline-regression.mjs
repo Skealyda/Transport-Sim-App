@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+
+const baseURL = process.env.WORLD_TEST_URL || 'http://localhost:4173';
+const browser = await chromium.launch({
+	channel: 'msedge', headless: true,
+	args: ['--enable-webgl', '--use-gl=angle', '--use-angle=swiftshader']
+});
+try {
+	const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+	const page = await context.newPage();
+	const errors = [];
+	page.on('pageerror', error => errors.push(error.message));
+	await page.addInitScript(() => localStorage.setItem('voiceAnnouncements', 'false'));
+	await page.goto(baseURL, { waitUntil: 'load' });
+	await page.evaluate(() => navigator.serviceWorker.ready);
+	await page.reload({ waitUntil: 'load' });
+	await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+	const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('transportSimulatorWebApp_routes_v1')));
+	assert.ok(Object.keys(saved.routes).length > 0, 'bundled routes seed the device');
+	await context.setOffline(true);
+	await page.reload({ waitUntil: 'load' });
+	await page.waitForFunction(() => typeof window.toggle3DMode === 'function');
+	const restored = await page.evaluate(() => JSON.parse(localStorage.getItem('transportSimulatorWebApp_routes_v1')));
+	assert.deepEqual(Object.keys(restored.routes), Object.keys(saved.routes), 'saved routes survive offline reload');
+	assert.equal(JSON.stringify(restored.routes), JSON.stringify(saved.routes), 'saved route data is unchanged');
+	assert.equal(restored.seededAt, saved.seededAt, 'routes are not seeded again');
+	await page.evaluate(() => {
+		const state = window.state;
+		state.route = [0, 0.02, 0.04].map((offset, index) => ({
+			latlng: { lat: 11, lng: 78 + offset }, placeName: 'ABC'[index],
+			type: index === 1 ? 'waypoint' : 'stop'
+		}));
+		state.currentRouteType = 'rail';
+		state.world3dEnvironment = { ...state.world3dEnvironment, timeMode: 'custom', customTime: '12:00', weather: 'clear' };
+		window.showSimulateDialog();
+	});
+	await page.locator('label[for="manualMode"]').click();
+	await page.locator('#transportMode').selectOption('train');
+	await page.locator('#simulateDialog .btn-primary-compact').click();
+	await page.locator('#toggle3DBtn').click();
+	await page.waitForFunction(() => window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
+	await page.locator('#world3dCab').click();
+	await page.evaluate(() => {
+		window.setTargetSpeedDirect(40);
+		window.updateAccelerationFromSlider(30);
+	});
+	await page.waitForFunction(() => window.state.world3D.getStats().cabTelemetry.speed > 1, null, { timeout: 30000 });
+	const maps = await page.evaluate(async () => {
+		const cache = await caches.open('transport-map-tiles');
+		const entries = await cache.keys();
+		const cachedTile = entries[0] && await cache.match(entries[0]);
+		const newTileAvailable = await fetch('https://tile.openstreetmap.org/19/0/0.png').then(response => response.ok, () => false);
+		return { cachedTiles: entries.length, cachedTileAvailable: !!cachedTile, newTileAvailable };
+	});
+	assert.equal(maps.newTileAvailable, false, 'new map data still needs connectivity');
+	assert.deepEqual(errors, [], 'no uncaught offline gameplay errors');
+	console.log('Offline app-shell reload, saved routes, lazy 3D assets, cab HUD and train movement passed');
+	console.log('Offline map availability:', JSON.stringify(maps));
+	await context.close();
+} finally {
+	await browser.close();
+}

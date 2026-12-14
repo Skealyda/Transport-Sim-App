@@ -9,6 +9,7 @@ import { setSpeedometerMode, updateSpeedometer } from './speedometer.js';
 import { updateSegmentSpeedSign } from './segmentSpeedSign.js';
 import { refreshActiveVehicleStyles } from './vehicle.js';
 import { defaultGraphicsQuality, normalizeGraphicsQuality, resolveGraphicsQuality } from './graphicsQuality.js';
+import { normalizeBiomeSetting } from './three-d/biomes.js';
 import { getLocalClientConfig, saveLocalClientConfig, clearLocalClientConfig } from './net/config.js';
 import { resetGoogleSatelliteConfiguration } from './net/googleTiles.js';
 
@@ -167,6 +168,8 @@ function update3DEnvironmentUI() {
 		time.disabled = environment.timeMode !== 'custom';
 	}
 	if (weather) weather.value = environment.weather;
+	const biome = document.getElementById('world3dBiomeSetting');
+	if (biome) biome.value = normalizeBiomeSetting(environment.biome);
 	const hud = document.getElementById('world3dHudVisibleSetting');
 	if (hud) hud.checked = environment.hudVisible !== false;
 }
@@ -189,6 +192,12 @@ function set3DEnvironmentWeather(value) {
 	update3DEnvironmentUI();
 }
 
+function set3DEnvironmentBiome(value) {
+	state.world3dEnvironment.biome = normalizeBiomeSetting(value);
+	persist3DEnvironment();
+	update3DEnvironmentUI();
+}
+
 function set3DEnvironmentHud(visible) {
 	state.world3dEnvironment.hudVisible = !!visible;
 	persist3DEnvironment();
@@ -205,11 +214,12 @@ function load3DEnvironmentFromStorage() {
 				timeMode: saved.timeMode === 'custom' ? 'custom' : 'live',
 				customTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(saved.customTime || '') ? saved.customTime : '12:00',
 				weather: WORLD3D_WEATHER_OPTIONS.includes(saved.weather) ? saved.weather : 'live',
+				biome: normalizeBiomeSetting(saved.biome),
 				hudVisible: saved.hudVisible !== false
 			};
 		}
 	} catch {
-		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', hudVisible: true };
+		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', hudVisible: true };
 	}
 	update3DEnvironmentUI();
 }
@@ -716,7 +726,7 @@ function groupSettingsByPurpose() {
 		const text = (element.textContent || '').toLowerCase();
 		const id = element.id || '';
 		if (id === 'careerSettingsSection') return 'Career';
-		if (element.querySelector('#graphicsQualitySelect, #world3dTimeMode, #world3dTime, #world3dWeatherSetting, #world3dHudVisibleSetting')) return '3D World';
+		if (element.querySelector('#graphicsQualitySelect, #world3dTimeMode, #world3dTime, #world3dWeatherSetting, #world3dBiomeSetting, #world3dHudVisibleSetting')) return '3D World';
 		if (element.querySelector('#voiceAnnouncementsToggle, #ttsVoiceSelect, #trainSoundProfileSelect')) return 'Audio & Announcements';
 		if (element.querySelector('#googleMapsApiKeySetting, #weatherProxyUrlSetting, #routeStorageStatus')) return 'Routes & Integrations';
 		if (element.querySelector('#vehicleSizeSlider, #coachTypeSelect, #stationSizeSlider, #defaultMaxSpeed, #defaultAccelGForce, #defaultDecelGForce, #speedometerModeSelect')) return 'Driving & Simulation';
@@ -766,4 +776,4 @@ document.addEventListener('DOMContentLoaded', () => {
 	updateStationSizeUI();
 });
 
-export { loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches, toggleCareerSettingsSection, refreshCareerSettingsVisibility, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentHud, setPowerSavingMode };
+export { loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches, toggleCareerSettingsSection, refreshCareerSettingsVisibility, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentBiome, set3DEnvironmentHud, setPowerSavingMode };

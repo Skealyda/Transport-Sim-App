@@ -10,7 +10,10 @@ export const GRAPHICS_QUALITY_PRESETS = Object.freeze({
 		fogFar: 900,
 		shadowMapSize: 512,
 		maxAnisotropy: 1,
-		shadows: false
+		shadows: false,
+		postProcessing: false,
+		reflections: false,
+		groundCoverDensity: 0.35
 	}),
 	balanced: Object.freeze({
 		maxPixelRatio: 1.5,
@@ -23,7 +26,10 @@ export const GRAPHICS_QUALITY_PRESETS = Object.freeze({
 		fogFar: 1200,
 		shadowMapSize: 1024,
 		maxAnisotropy: 4,
-		shadows: true
+		shadows: true,
+		postProcessing: true,
+		reflections: true,
+		groundCoverDensity: 0.75
 	}),
 	high: Object.freeze({
 		maxPixelRatio: 1.5,
@@ -36,7 +42,10 @@ export const GRAPHICS_QUALITY_PRESETS = Object.freeze({
 		fogFar: 1400,
 		shadowMapSize: 2048,
 		maxAnisotropy: 8,
-		shadows: true
+		shadows: true,
+		postProcessing: true,
+		reflections: true,
+		groundCoverDensity: 1
 	})
 });
 
@@ -77,6 +86,10 @@ export function resolveGraphicsQuality(value, {
 		shadowMapSize: mobileCap ? 1024 : preset.shadowMapSize,
 		maxAnisotropy: performanceMode ? 1 : (mobileCap ? 4 : preset.maxAnisotropy),
 		shadows,
+		// Bloom, grading and sun rays are full-screen passes, so low-end and mobile devices skip them.
+		postProcessing: preset.postProcessing && !performanceMode && !mobile,
+		reflections: preset.reflections && !performanceMode,
+		groundCoverDensity: performanceMode ? Math.min(preset.groundCoverDensity, 0.35) : (mobileCap ? 0.6 : preset.groundCoverDensity),
 		performanceCapped: performanceMode || (mobile && quality === 'high')
 	};
 }

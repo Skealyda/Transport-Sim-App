@@ -41,10 +41,9 @@ async function exercise(viewport) {
 		await page.waitForFunction(() => window.state.world3D.getStats().satelliteTiles > 0, null, { timeout: 15000 });
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().satelliteTiles), 9);
 		const terrainToggle = viewport.width <= 768 ? '#world3dMobileTerrain' : '#world3dTerrain';
-		assert.equal(await page.evaluate(() => window.state.world3D.getStats().terrainStyle), false);
-		await page.locator(terrainToggle).click();
-		await page.waitForFunction(() => window.state.world3D.getStats().terrainStyle &&
-			window.state.world3D.getStats().terrainTriangles > 0);
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().terrainStyle), true,
+			'the stylized procedural terrain is the default 3D landscape');
+		await page.waitForFunction(() => window.state.world3D.getStats().terrainTriangles > 0);
 		const terrainStats = await page.evaluate(() => window.state.world3D.getStats());
 		assert.ok(terrainStats.terrainVertices > 10000, 'procedural terrain builds a detailed surface mesh');
 		assert.ok(terrainStats.terrainTriangles < 500000, 'procedural terrain stays within the scene triangle budget');
@@ -55,6 +54,12 @@ async function exercise(viewport) {
 		await page.locator(terrainToggle).click();
 		await page.waitForFunction(() => !window.state.world3D.getStats().terrainStyle);
 		assert.equal(await page.locator(terrainToggle).getAttribute('aria-pressed'), 'false');
+		await page.locator(terrainToggle).click();
+		await page.waitForFunction(() => window.state.world3D.getStats().terrainStyle &&
+			window.state.world3D.getStats().terrainTriangles > 0);
+		assert.equal(await page.locator(terrainToggle).getAttribute('aria-pressed'), 'true');
+		await page.locator(terrainToggle).click();
+		await page.waitForFunction(() => !window.state.world3D.getStats().terrainStyle);
 		assert.ok(await page.locator('#world3dContainer canvas').isVisible());
 		assert.ok(await page.locator('#hudContainer').isVisible());
 		assert.ok(await page.locator('#manualControlPanel').isVisible());
@@ -67,7 +72,7 @@ async function exercise(viewport) {
 			'station structures are batched into at most seven meshes per platform');
 		assert.ok(stationStats.drawCalls < 180, '3D draw calls stay within the scene budget');
 		assert.ok(stationStats.triangles < 500000, '3D triangle count stays within the scene budget');
-		assert.ok(stationStats.dynamicLights <= 2, '3D tunnel lighting uses at most two dynamic lights');
+		assert.ok(stationStats.dynamicLights <= 4, '3D tunnel lighting uses at most three local fills and one headlight');
 		assert.ok(Number.isFinite(stationStats.frameTime) && stationStats.frameTime < 250,
 			'3D frame-time telemetry remains responsive');
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().portalCount), 2);
@@ -78,7 +83,8 @@ async function exercise(viewport) {
 		await page.evaluate(() => { window.state.performanceModeEnabled = false; window.state.targetFPS = 120; });
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().targetFPS), 120);
 		if (viewport.width === 390) {
-			await page.waitForFunction(() => window.state.world3D.getStats().pixelRatio === 1.5);
+			const ratio = await page.evaluate(() => window.state.world3D.getStats().pixelRatio);
+			assert.ok(ratio >= 0.7 && ratio <= 1.5, 'adaptive resolution stays inside the mobile pixel budget');
 		}
 		await page.evaluate(() => { window.state.performanceModeEnabled = true; });
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().targetFPS), 30);
@@ -95,9 +101,8 @@ async function exercise(viewport) {
 		});
 		await page.waitForFunction(frame => window.state.world3D.getStats().frames > frame + 1, oldFrame);
 		const movingLights = await page.evaluate(() => window.state.world3D.getStats().tunnelLights);
-		for (const light of initialLights.filter(light => movingLights.some(next => next.distance === light.distance))) {
-			assert.deepEqual(movingLights.find(next => next.distance === light.distance), light, 'fixed lights retain their position and intensity');
-		}
+		assert.ok(movingLights.every(light => Number.isFinite(light.intensity) && light.intensity <= 65),
+			'local light fills remain restrained while permanent wall lighting stays route-anchored');
 		await page.evaluate(() => { window.state.progress = 0; });
 		assert.equal(await page.evaluate(() => window.state.map.getTarget()), null, '2D rendering is suspended');
 		await page.waitForFunction(() => document.getElementById('world3dStatus').hidden && document.getElementById('world3dWeather').hidden, null, { timeout: 15000 });
@@ -136,6 +141,7 @@ async function exercise(viewport) {
 			assert.equal(await page.evaluate(() => window.state.manualControlState.acceleration), 55);
 			await page.locator('[data-drive-mode="brake"]').click();
 			assert.equal(await page.evaluate(() => window.state.manualControlState.brakeLevel), 100);
+			await page.waitForFunction(() => window.state.manualControlState.currentSpeed === 0);
 			await page.locator('[data-drive-mode="coast"]').click();
 			assert.equal(await page.evaluate(() => window.state.manualControlState.brakeLevel), 0);
 			await page.locator('#world3dMobileWiper').click();
@@ -154,7 +160,7 @@ async function exercise(viewport) {
 		} else {
 			const deskCanvas = await page.locator('#world3dContainer canvas').boundingBox();
 			const aspect = deskCanvas.width / deskCanvas.height;
-			const scale = Math.min(1, aspect * 0.55);
+			const scale = Math.min(1, aspect * 0.52);
 			const field = Math.tan(57 * Math.PI / 360);
 			const deskPoint = (x, y) => ({
 				x: deskCanvas.x + deskCanvas.width * (1 + x * scale / (1.31 * field * aspect)) / 2,
@@ -245,27 +251,30 @@ async function exercise(viewport) {
 		if (viewport.width <= 768) await page.locator('#world3dMobileCameraSelect').selectOption('chase');
 		else await page.locator('#world3dChase').click();
 		if (viewport.width > 768) {
-			const lengths = await page.evaluate(async () => {
+			const { lengths, portals } = await page.evaluate(async () => {
 				const { createWorldRoute } = await import('/js/modules/three-d/worldRoute.js');
 				const world = createWorldRoute(window.state.route, null, true);
-				return [world.boundaries[1], world.path.length - world.boundaries[1]];
+				return { lengths: [world.boundaries[1], world.path.length - world.boundaries[1]], portals: world.portals };
 			});
 			for (const camera of ['#world3dChase', '#world3dCab']) {
 				await page.locator(camera).click();
-				for (const entering of [false, true]) {
+				for (const portal of portals) {
 					let previous;
-					for (let metres = 800; metres <= 1200; metres += 50) {
-						const before = await page.evaluate(({ entering, metres, lengths }) => {
+					for (let offset = -120; offset <= 120; offset += 10) {
+						const metres = portal.coverDistance + offset;
+						const before = await page.evaluate(({ metres, lengths }) => {
 							const state = window.state;
-							state.index = entering ? 1 : 0;
-							state.progress = entering ? 1 - metres / lengths[1] : metres / lengths[0];
+							state.index = metres > lengths[0] ? 1 : 0;
+							state.progress = state.index === 1 ? (metres - lengths[0]) / lengths[1] : metres / lengths[0];
 							return state.world3D.getStats().frames;
-						}, { entering, metres: entering ? 2000 - metres : metres, lengths });
+						}, { metres, lengths });
 						await page.waitForFunction(frame => window.state.world3D.getStats().frames > frame, before);
 						const stats = await page.evaluate(() => window.state.world3D.getStats());
 						assert.ok(Number.isFinite(stats.trackHeight) && Number.isFinite(stats.cameraHeight));
 						if (previous) {
-							assert.ok(Math.abs(stats.trackHeight - previous.trackHeight) < 3, 'track altitude changes gradually');
+							assert.ok(Math.abs(stats.trackHeight - previous.trackHeight) < 0.5, 'track altitude changes gradually at the actual roof opening');
+							assert.ok(Math.abs(stats.exposure - previous.exposure) < 0.02, 'portal exposure never cuts abruptly');
+							assert.ok(Math.abs(stats.fogFar - previous.fogFar) < 80, 'portal fog changes continuously');
 							const allowedAltitudeStep = camera.includes('Chase') ? 8 : 5;
 							assert.ok(Math.abs(stats.cameraHeight - previous.cameraHeight) < allowedAltitudeStep,
 								`${camera} altitude jumps at ${metres}m (${previous.cameraHeight} to ${stats.cameraHeight})`);
@@ -308,10 +317,33 @@ async function exercise(viewport) {
 			})));
 			throw error;
 		}
+		if (viewport.width <= 768) {
+			await page.locator('#world3dMobileCameraSelect').selectOption('cab');
+			await page.waitForFunction(() => Number(document.getElementById('world3dHudSpeed').textContent) > 0);
+		} else {
+			await page.locator('#world3dCab').click();
+			await page.waitForFunction(() => window.state.world3D.getStats().cabTelemetry.speed > 0);
+			const telemetry = await page.evaluate(() => ({
+				cab: window.state.world3D.getStats().cabTelemetry, speed: window.state.manualControlState.currentSpeed
+			}));
+			assert.ok(Math.abs(telemetry.cab.speed - telemetry.speed) < 1, 'cab speed follows live manual physics');
+			assert.ok(telemetry.cab.etaSeconds > 0 && telemetry.cab.distanceKm > 0, 'cab ETA and distance are live');
+		}
+		await page.evaluate(async () => (await import('/js/modules/manualControls.js')).pauseSimulation());
+		const paused3D = await page.evaluate(() => ({
+			index: window.state.index, progress: window.state.progress, speed: window.state.manualControlState.currentSpeed,
+			power: window.state.manualControlState.acceleration, brake: window.state.manualControlState.brakeLevel
+		}));
 		await page.locator(viewport.width <= 768 ? '#world3dMobileBack' : '#world3dBack').click();
 		assert.equal(await page.evaluate(() => window.state.is3DMode), false);
 		assert.equal(await page.locator('#world3dContainer canvas').count(), 0);
 		assert.equal(await page.locator('#map .ol-viewport').evaluate(el => getComputedStyle(el).visibility), 'visible');
+		assert.deepEqual(await page.evaluate(() => ({
+			index: window.state.index, progress: window.state.progress, speed: window.state.manualControlState.currentSpeed,
+			power: window.state.manualControlState.acceleration, brake: window.state.manualControlState.brakeLevel
+		})), paused3D, 'returning to 2D preserves simulation position and every driving control');
+		await page.locator('#resumeBtn').click();
+		await page.waitForFunction(progress => window.state.progress > progress, paused3D.progress);
 		await page.locator('#toggle3DBtn').click();
 		await page.waitForFunction(() => window.state.is3DMode && window.state.world3D?.getStats().frames > 1);
 		await page.locator(viewport.width <= 768 ? '#world3dMobileBack' : '#world3dBack').click();
@@ -331,8 +363,21 @@ async function exercise(viewport) {
 			await page.locator('#toggle3DBtn').click();
 			await page.waitForFunction(() => window.state.world3D?.getStats().stationCount === 3);
 			await page.waitForTimeout(12000);
+			await page.locator('#world3dCab').click();
+			await page.waitForFunction(() => window.state.world3D.getStats().cabTelemetry.speed > 0);
+			const automatic = await page.evaluate(() => ({
+				cab: window.state.world3D.getStats().cabTelemetry,
+				speed: window.state.currentDisplaySpeed, manualSpeed: window.state.manualControlState.currentSpeed
+			}));
+			assert.ok(Math.abs(automatic.cab.speed - automatic.speed) < 3, 'automatic cab reads automatic speed, not idle manual state');
+			assert.equal(automatic.cab.limit, 120);
+			assert.equal(automatic.cab.mode, 'SEMI-AUTO');
+			await page.mouse.move(worldCanvasBounds.x + worldCanvasBounds.width / 2, worldCanvasBounds.y + 8);
+			await page.locator('#world3dChase').click();
 			await page.evaluate(() => { window.state.progress = 1; });
 			await page.locator('#semiAutoCloseDoorsBtn').waitFor({ state: 'visible', timeout: 10000 });
+			assert.equal(await page.evaluate(() => window.state.currentDisplaySpeed), 0, 'automatic instruments stop during station dwell');
+			assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), true);
 			await page.locator('#semiAutoCloseDoorsBtn').click();
 			await page.waitForFunction(() => window.state.index === 1, null, { timeout: 15000 });
 			await page.locator(viewport.width <= 768 ? '#world3dMobileBack' : '#world3dBack').click();

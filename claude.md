@@ -20,6 +20,11 @@ This is the standalone, serverless sibling of the original Transport Simulator. 
 - `js/modules/browserDependencies.js`: browser globals for bundled OpenLayers/Lucide
 - `js/modules/routeStore.js`: browser storage, folder mirror, backup import/export
 - `js/modules/net/config.js`: build-time public configuration
+- `js/modules/three-d/worldView.js`: 3D renderer, render loop, sky, lighting and scene wiring
+- `js/modules/three-d/tunnel.js`: joined tunnel lining, deterministic irregular fixtures and continuous light pools; portal blending lives in `worldRoute.js`
+- `js/modules/three-d/cabControls.js`: cab instruments and navigation; select telemetry by active simulation mode, never by speed truthiness or the presence of idle manual fields
+- `js/modules/three-d/biomes.js`: landscape themes (palettes, tree mix, ground cover, seasons); the Landscape setting is `world3dEnvironment.biome`
+- `js/modules/three-d/`: other pure generators and builders: `scenery.js`, `treeModels.js`, `buildingModels.js`, `groundCover.js`, `outcrops.js`, `trackside.js`, `mountains.js`, `celestial.js`, `birds.js`, `dust.js`, `materialEffects.js` (wind sway and height fog shader patches), and `postProcessing.js`, which is loaded on demand and gated by `GRAPHICS_QUALITY_PRESETS.postProcessing`
 
 ## Standalone rules
 

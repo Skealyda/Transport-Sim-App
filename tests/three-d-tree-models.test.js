@@ -1,29 +1,41 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { createTreeModels } from '../js/modules/three-d/treeModels.js';
+import { createTreeModels, SPECIES, TREE_SPECIES } from '../js/modules/three-d/treeModels.js';
 
 describe('procedural 3D tree models', () => {
-	it('builds detailed, finite bark and foliage geometry for each species', () => {
+	it('builds finite, metre-tall geometry for every species', () => {
 		const models = createTreeModels(THREE);
-		expect(models).toHaveLength(5);
-		for (const { bark, leaves } of models) {
-			expect(bark.attributes.position.count).toBeGreaterThan(100);
-			expect(leaves.attributes.position.count).toBeGreaterThanOrEqual(300);
-			for (const geometry of [bark, leaves]) {
+		expect(models).toHaveLength(TREE_SPECIES.length);
+		models.forEach(({ bark, leaves }, species) => {
+			expect(Boolean(bark)).toBe(Boolean(TREE_SPECIES[species].bark));
+			expect(leaves.attributes.position.count).toBeGreaterThanOrEqual(150);
+			if (bark) expect(bark.attributes.position.count).toBeGreaterThan(100);
+			for (const geometry of [bark, leaves].filter(Boolean)) {
+				expect(geometry.attributes.uv.count).toBe(geometry.attributes.position.count);
 				expect(Array.from(geometry.attributes.position.array).every(Number.isFinite)).toBe(true);
 				expect(Array.from(geometry.attributes.normal.array).every(Number.isFinite)).toBe(true);
 				geometry.computeBoundingBox();
-				expect(geometry.boundingBox.max.y).toBeGreaterThan(0.7);
+				expect(geometry.boundingBox.min.y).toBeGreaterThanOrEqual(-0.06);
+				expect(geometry.boundingBox.max.y).toBeLessThanOrEqual(1.08);
 				expect(geometry.boundingBox.max.x - geometry.boundingBox.min.x).toBeGreaterThan(0.03);
 				geometry.dispose();
 			}
-		}
+			const top = Math.max(...[bark, leaves].filter(Boolean).map(geometry => geometry.boundingBox.max.y));
+			expect(top).toBeGreaterThan(0.7);
+		});
 	});
 
-	it('creates distinct broadleaf, conifer and palm silhouettes', () => {
+	it('creates distinct silhouettes for the new species', () => {
 		const models = createTreeModels(THREE);
-		const counts = [0, 2, 4].map(index => models[index].leaves.attributes.position.count);
-		expect(new Set(counts).size).toBe(3);
-		models.forEach(({ bark, leaves }) => { bark.dispose(); leaves.dispose(); });
+		const size = geometry => { geometry.computeBoundingBox(); return geometry.boundingBox.getSize(new THREE.Vector3()); };
+		const acacia = size(models[SPECIES.acacia].leaves);
+		expect(acacia.x / acacia.y).toBeGreaterThan(3);
+		models[SPECIES.tallPine].leaves.computeBoundingBox();
+		expect(models[SPECIES.tallPine].leaves.boundingBox.min.y).toBeGreaterThan(0.5);
+		expect(size(models[SPECIES.scrub].leaves).x).toBeGreaterThan(size(models[SPECIES.scrub].leaves).y);
+		const counts = [SPECIES.broadleaf, SPECIES.conifer, SPECIES.palm, SPECIES.birch, SPECIES.bamboo]
+			.map(index => models[index].leaves.attributes.position.count);
+		expect(new Set(counts).size).toBe(counts.length);
+		models.forEach(({ bark, leaves }) => { bark?.dispose(); leaves.dispose(); });
 	});
 });

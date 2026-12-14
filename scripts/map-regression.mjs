@@ -194,6 +194,7 @@ async function checkDisplayPreferences(mobile) {
 		const initial = await prefsPage.evaluate(() => ({ quality: window.state.mapQuality, fps: window.state.targetFPS }));
 		assert.deepEqual(initial, mobile ? { quality: 'low', fps: 30 } : { quality: 'high', fps: 60 }, 'Device-appropriate defaults');
 		await prefsPage.evaluate(() => window.showSettingsDialog());
+		await prefsPage.locator('#settingsDialog summary').filter({ hasText: 'Display & Map' }).click();
 		await prefsPage.locator('#mapQualitySelect').selectOption(mobile ? 'high' : 'low');
 		await prefsPage.locator('#targetFPSSelect').selectOption('120');
 		await prefsPage.reload({ waitUntil: 'load' });

@@ -1,5 +1,6 @@
 import state from './state.js';
 import { createGeoScenery } from './three-d/geoScenery.js';
+import { buildCabTelemetry } from './three-d/cabControls.js';
 import { showWorldNotice, clearWorldNotices } from './three-d/worldNotices.js';
 import { setTargetSpeedDirect, updateAccelerationFromSlider, updateBrakeFromSlider, toggleDoors, emergencyBrake, soundManualHorn, toggleManualAutopilot } from './manualControls.js';
 import { deriveSatelliteScenery, fetchSatelliteMosaic, fetchWorldScenery } from './net/worldScenery.js';
@@ -36,25 +37,24 @@ function setMobileDriveMode(next) {
 function updateMobileDriveUI() {
 	if (!state.is3DMode || mode !== 'cab' || !isMobileCabLayout()) return;
 	const control = state.manualControlState || {};
+	const telemetry = buildCabTelemetry(state);
 	const dock = document.getElementById('world3dMobileDrive');
 	const speed = document.getElementById('world3dMobileSpeed');
 	const limit = document.getElementById('world3dMobileLimit');
 	const hint = document.getElementById('world3dMobileHint');
-	if (speed) speed.textContent = String(Math.round(control.currentSpeed || state.currentDisplaySpeed || 0));
-	if (limit) limit.textContent = String(Math.round(control.targetSpeed || 0));
+	if (speed) speed.textContent = String(Math.round(telemetry.speed));
+	if (limit) limit.textContent = String(Math.round(telemetry.limit));
 	const hud = document.getElementById('world3dMobileHud');
 	const hudVisible = state.world3dEnvironment?.hudVisible !== false;
 	hud.hidden = !hudVisible;
 	const hudSpeed = document.getElementById('world3dHudSpeed');
 	const hudLimit = document.getElementById('world3dHudLimit');
 	const hudNext = document.getElementById('world3dHudNext');
-	if (hudSpeed) hudSpeed.textContent = String(Math.round(control.currentSpeed || state.currentDisplaySpeed || 0));
-	if (hudLimit) hudLimit.textContent = String(Math.round(control.targetSpeed || 0));
-	if (hudNext) {
-		const route = state.route || [];
-		const nextIndex = route.findIndex((point, index) => index > Math.floor(state.index || 0) && (point.type || 'stop') === 'stop');
-		hudNext.textContent = nextIndex >= 0 ? route[nextIndex]?.placeName || 'Next stop' : route.at(-1)?.placeName || 'End of line';
-	}
+	if (hudSpeed) hudSpeed.textContent = String(Math.round(telemetry.speed));
+	if (hudLimit) hudLimit.textContent = String(Math.round(telemetry.limit));
+	if (hudNext) hudNext.textContent = telemetry.nextStop;
+	document.getElementById('world3dHudDistance').textContent = telemetry.distance;
+	document.getElementById('world3dHudEta').textContent = `ETA ${telemetry.eta}`;
 	const hudToggle = document.getElementById('world3dMobileHudToggle');
 	hudToggle?.setAttribute('aria-pressed', String(hudVisible));
 	const manual = !!control.isManualMode;
@@ -216,7 +216,7 @@ export async function toggle3DMode() {
 		document.getElementById('compactWiper').setAttribute('aria-pressed', 'false');
 		state.world3D = view;
 		state.is3DMode = true;
-		setTerrainStyle(false);
+		setTerrainStyle(true);
 		document.getElementById('renderFps').parentElement.title = '3D frames rendered per second; actual display FPS depends on hardware.';
 		document.getElementById('map').classList.add('is-3d');
 		if (state.map) {

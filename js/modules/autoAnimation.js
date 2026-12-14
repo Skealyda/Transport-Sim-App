@@ -83,6 +83,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 	if (!resume) state.index = 0;
 	let green_flag = true
 	let currentSpeed = resume ? resume.speed : 0;
+	let handoverAcceleration = resume?.acceleration ?? 0;
 	let active = true;
 	let removeTracking = null;
 	let stationTimer = null;
@@ -96,6 +97,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 			stationSkip = null;
 			if (initialDepartureTimer) clearTimeout(initialDepartureTimer);
 			if (stationTimer) clearTimeout(stationTimer);
+			if (backgroundPump) clearInterval(backgroundPump);
 			if (state.animationInterval) cancelAnimationFrame(state.animationInterval);
 			state.animationInterval = null;
 			removeTracking?.();
@@ -120,6 +122,9 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 		state.progress = 0;
 		state.totalDistanceCovered = 0;
 		state.totalRouteDistance = 0;
+		state.currentDisplaySpeed = 0;
+		state.currentGForce = 0;
+		state.manualControlState.doorsOpen = mode === 'train';
 	}
 	let distanceToNextStop;
 	let totalDistanceRemaining;
@@ -217,7 +222,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 		view.setZoom(Math.max(currentZoom, targetZoom - 1));
 		view.animate({ zoom: targetZoom, duration: 800 });
 		autoZoomed = true;
-		setTimeout(() => {
+		initialDepartureTimer = setTimeout(() => {
 			if (!active) return;
 			const departureReady = mode === 'train' ? prepareTrainDeparture() : (StopAmbience.pause(), Promise.resolve());
 			realignTrainCoachesInstant(state.currentBearing || calculateRotationAngle(state.route[0].latlng, state.route[1].latlng));
@@ -234,6 +239,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 						clearAtStop();
 						if (window.updateCoachBtnState) window.updateCoachBtnState();
 					}
+					state.manualControlState.doorsOpen = false;
 					moveToNextPoint();
 				};
 				waitForBoarding();
@@ -979,11 +985,13 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 					} else if ((state.index + 1) > 0 && state.index < state.route.length - 1) {
 						// === STOP: force speed to 0 and trigger station logic ===
 						currentSpeed = 0; // FORCE to zero — no more lingering at 4km/h
+						state.currentDisplaySpeed = 0;
+						state.currentGForce = 0;
+						state.manualControlState.doorsOpen = mode === 'train' && !terminalWaypoint;
 						if (resume) {
 							handoverAcceleration = 0;
 							resume.onSpeed(0, 0);
 							if (!terminalWaypoint) {
-								state.manualControlState.doorsOpen = true;
 								resume.onDoors();
 							}
 						}
@@ -1078,8 +1086,8 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 							state.progress = 0;
 							updateSegmentSpeedSign(state.index < state.route.length - 1 ? state.index : (state.isLooping ? 0 : state.index));
 							currentSpeed = 0;
+							state.manualControlState.doorsOpen = false;
 							if (resume) {
-								state.manualControlState.doorsOpen = false;
 								resume.onDoors();
 							}
 							animationPaused = false;
@@ -1596,6 +1604,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 
 			// Start the animation loop
 			state.animationInterval = requestAnimationFrame(animateFrame);
+			if (backgroundPump) clearInterval(backgroundPump);
 			backgroundPump = setInterval(() => {
 				if (active && document.hidden && !animationPaused) animateFrame(performance.now());
 			}, 1000);

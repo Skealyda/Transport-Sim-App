@@ -1,23 +1,45 @@
+// Indices match the instance buckets in worldView.js and the species ids used by scenery.js.
+export const SPECIES = Object.freeze({
+	broadleaf: 0, tallBroadleaf: 1, conifer: 2, blossom: 3, palm: 4,
+	tallPine: 5, birch: 6, acacia: 7, bamboo: 8, cactus: 9, scrub: 10
+});
+
+// `bark`/`leaves` name entries in the worldView materials table; `foliage` names a biome palette.
+export const TREE_SPECIES = Object.freeze([
+	{ id: 'broadleaf', bark: 'trunk', leaves: 'leaf', foliage: 'deciduous', height: [7, 18], width: [0.9, 1.15] },
+	{ id: 'tallBroadleaf', bark: 'trunk', leaves: 'leaf', foliage: 'deciduous', height: [9, 20], width: [0.85, 1.05] },
+	{ id: 'conifer', bark: 'trunk', leaves: 'leaf', foliage: 'evergreen', height: [9, 20], width: [0.85, 1.1] },
+	{ id: 'blossom', bark: 'trunk', leaves: 'leaf', foliage: 'blossom', height: [6, 12], width: [0.95, 1.2] },
+	{ id: 'palm', bark: 'trunk', leaves: 'palmLeaf', foliage: 'palm', height: [8, 16], width: [0.9, 1.1] },
+	{ id: 'tallPine', bark: 'trunk', leaves: 'leaf', foliage: 'pine', height: [20, 40], width: [0.85, 1.1] },
+	{ id: 'birch', bark: 'birchBark', leaves: 'leaf', foliage: 'birch', height: [10, 20], width: [0.85, 1.1] },
+	{ id: 'acacia', bark: 'trunk', leaves: 'leaf', foliage: 'acacia', height: [6, 11], width: [0.9, 1.25] },
+	{ id: 'bamboo', bark: 'bamboo', leaves: 'palmLeaf', foliage: 'bamboo', height: [9, 16], width: [0.9, 1.2] },
+	{ id: 'cactus', bark: null, leaves: 'cactus', foliage: 'cactus', height: [3, 9], width: [0.9, 1.1] },
+	{ id: 'scrub', bark: null, leaves: 'leaf', foliage: 'scrub', height: [0.8, 2.2], width: [1.1, 1.6] }
+].map(Object.freeze));
+
 // The models are one metre tall; instances scale them to their chosen height.
 export function createTreeModels(THREE) {
 	const up = new THREE.Vector3(0, 1, 0);
 
-	function addPart(parts, geometry, position, scale, quaternion = new THREE.Quaternion()) {
+	function addPart(parts, geometry, position, scale, quaternion = new THREE.Quaternion(), flat = false) {
 		const mesh = geometry.index ? geometry.toNonIndexed() : geometry;
 		if (mesh !== geometry) geometry.dispose();
 		mesh.applyMatrix4(new THREE.Matrix4().compose(position, quaternion, scale));
+		if (flat) mesh.computeVertexNormals();
 		parts.push(mesh);
 	}
 
-	function branch(parts, start, end, radius, tip = radius * 0.45) {
+	function branch(parts, start, end, radius, tip = radius * 0.45, segments = 5, flat = false) {
 		const delta = end.clone().sub(start);
-		addPart(parts, new THREE.CylinderGeometry(tip, radius, 1, 5),
+		addPart(parts, new THREE.CylinderGeometry(tip, radius, 1, segments),
 			start.clone().add(end).multiplyScalar(0.5),
 			new THREE.Vector3(1, delta.length(), 1),
-			new THREE.Quaternion().setFromUnitVectors(up, delta.normalize()));
+			new THREE.Quaternion().setFromUnitVectors(up, delta.normalize()), flat);
 	}
 
-	function foliage(parts, x, y, z, width, height, seed) {
+	function foliage(parts, x, y, z, width, height, seed, depth = width) {
 		const geometry = new THREE.IcosahedronGeometry(1, 0);
 		const positions = geometry.attributes.position;
 		for (let i = 0; i < positions.count; i++) {
@@ -25,7 +47,14 @@ export function createTreeModels(THREE) {
 			positions.setXYZ(i, positions.getX(i) * variation, positions.getY(i) * variation, positions.getZ(i) * variation);
 		}
 		geometry.computeVertexNormals();
-		addPart(parts, geometry, new THREE.Vector3(x, y, z), new THREE.Vector3(width, height, width));
+		addPart(parts, geometry, new THREE.Vector3(x, y, z), new THREE.Vector3(width, height, depth));
+	}
+
+	function triangles(parts, vertices) {
+		const geometry = new THREE.BufferGeometry();
+		geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+		geometry.computeVertexNormals();
+		parts.push(geometry);
 	}
 
 	function broadleaf(bark, leaves, species) {
@@ -84,30 +113,128 @@ export function createTreeModels(THREE) {
 				}
 			}
 		}
-		const geometry = new THREE.BufferGeometry();
-		geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-		geometry.computeVertexNormals();
-		leaves.push(geometry);
+		triangles(leaves, vertices);
+	}
+
+	// Bare column for the lower ~60%, then a small stack of six-sided cones.
+	function tallPine(bark, leaves) {
+		branch(bark, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.004, 0.97, 0), 0.016, 0.005, 6);
+		for (let i = 0; i < 4; i++) {
+			const angle = i * 2.1;
+			const y = 0.66 + i * 0.075;
+			branch(bark, new THREE.Vector3(0, y - 0.04, 0), new THREE.Vector3(Math.cos(angle) * 0.05, y - 0.02, Math.sin(angle) * 0.05), 0.004, 0.0015, 4);
+		}
+		const layers = [[0.645, 0.115, 0.15], [0.735, 0.095, 0.14], [0.82, 0.075, 0.13], [0.9, 0.05, 0.13]];
+		layers.forEach(([y, radius, height], i) => {
+			addPart(leaves, new THREE.ConeGeometry(radius, height, 6), new THREE.Vector3((i % 2) * 0.006, y, 0),
+				new THREE.Vector3(1, 1, 1), new THREE.Quaternion().setFromAxisAngle(up, i * 0.5), true);
+		});
+		addPart(leaves, new THREE.ConeGeometry(0.028, 0.08, 6), new THREE.Vector3(0.004, 0.975, 0), new THREE.Vector3(1, 1, 1), undefined, true);
+	}
+
+	function birch(bark, leaves) {
+		const trunk = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.012, 0.35, 0.004), new THREE.Vector3(-0.006, 0.7, 0.01), new THREE.Vector3(0.008, 0.96, 0)];
+		for (let i = 0; i < trunk.length - 1; i++) branch(bark, trunk[i], trunk[i + 1], 0.017 - i * 0.004, 0.014 - i * 0.004, 6);
+		const clumps = [[0.07, 0.62, 0.02, 0.085], [-0.06, 0.7, -0.04, 0.08], [0.03, 0.78, -0.07, 0.075], [-0.05, 0.84, 0.06, 0.07], [0.05, 0.89, 0.04, 0.065], [0, 0.96, 0, 0.055]];
+		clumps.forEach(([x, y, z, size], i) => {
+			const stem = new THREE.Vector3(0, y - 0.12, 0);
+			if (i < 5) branch(bark, stem, new THREE.Vector3(x * 0.8, y - 0.02, z * 0.8), 0.005, 0.002, 4);
+			foliage(leaves, x, y, z, size, size * 1.25, i * 5 + 3, size * 0.9);
+		});
+	}
+
+	// Forked trunk under a wide, flat umbrella crown.
+	function acacia(bark, leaves) {
+		const fork = new THREE.Vector3(0.01, 0.42, 0);
+		branch(bark, new THREE.Vector3(0, 0, 0), fork, 0.04, 0.026);
+		const tops = [new THREE.Vector3(0.2, 0.8, 0.05), new THREE.Vector3(-0.17, 0.78, -0.08), new THREE.Vector3(0.02, 0.84, 0.19)];
+		for (const top of tops) branch(bark, fork, top, 0.022, 0.009);
+		foliage(leaves, 0.01, 0.86, 0.04, 0.5, 0.08, 7);
+		foliage(leaves, 0.2, 0.82, 0.03, 0.24, 0.06, 11);
+		foliage(leaves, -0.18, 0.8, -0.07, 0.22, 0.055, 17);
+		foliage(leaves, 0.03, 0.83, 0.2, 0.2, 0.05, 29);
+	}
+
+	// A clump of jointed, tapered stems with small blades near the tops.
+	function bamboo(bark, leaves) {
+		const blades = [];
+		for (let i = 0; i < 11; i++) {
+			const angle = i * 2.399;
+			const spread = 0.018 + (i % 4) * 0.012;
+			const base = new THREE.Vector3(Math.cos(angle) * spread, 0, Math.sin(angle) * spread);
+			const height = 0.78 + ((i * 7) % 5) * 0.055;
+			const top = new THREE.Vector3(base.x * 2.6, height, base.z * 2.6);
+			branch(bark, base, top, 0.0065, 0.0035, 4);
+			const axis = top.clone().sub(base).normalize();
+			for (let j = 1; j <= 5; j++) {
+				const t = j / 6.2;
+				const joint = base.clone().lerp(top, t);
+				addPart(bark, new THREE.CylinderGeometry(0.0072 - t * 0.0028, 0.0072 - t * 0.0028, 0.008, 4, 1, true), joint,
+					new THREE.Vector3(1, 1, 1), new THREE.Quaternion().setFromUnitVectors(up, axis));
+			}
+			for (let j = 0; j < 4; j++) {
+				const at = base.clone().lerp(top, 0.72 + j * 0.07);
+				const bladeAngle = angle + j * 1.7;
+				const out = new THREE.Vector3(Math.cos(bladeAngle), -0.25, Math.sin(bladeAngle)).multiplyScalar(0.075);
+				const side = new THREE.Vector3(-Math.sin(bladeAngle), 0, Math.cos(bladeAngle)).multiplyScalar(0.009);
+				const mid = at.clone().addScaledVector(out, 0.45);
+				const tip = at.clone().add(out);
+				blades.push(at.x, at.y, at.z, mid.x + side.x, mid.y, mid.z + side.z, tip.x, tip.y, tip.z);
+				blades.push(at.x, at.y, at.z, tip.x, tip.y, tip.z, mid.x - side.x, mid.y, mid.z - side.z);
+			}
+		}
+		triangles(leaves, blades);
+	}
+
+	// Saguaro column with two bent arms; the body takes the instance colour.
+	function cactus(body) {
+		branch(body, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.92, 0), 0.085, 0.075, 8, true);
+		addPart(body, new THREE.SphereGeometry(0.075, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.Vector3(0, 0.92, 0),
+			new THREE.Vector3(1, 0.9, 1), undefined, true);
+		for (const [side, y, reach, rise] of [[1, 0.38, 0.19, 0.33], [-1, 0.52, 0.16, 0.24]]) {
+			const elbow = new THREE.Vector3(side * reach, y + 0.05, 0.01);
+			const top = new THREE.Vector3(side * (reach + 0.015), y + 0.05 + rise, 0.01);
+			branch(body, new THREE.Vector3(0, y, 0), elbow, 0.05, 0.048, 8, true);
+			addPart(body, new THREE.SphereGeometry(0.049, 8, 4), elbow, new THREE.Vector3(1, 1, 1), undefined, true);
+			branch(body, elbow, top, 0.049, 0.044, 8, true);
+			addPart(body, new THREE.SphereGeometry(0.044, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), top, new THREE.Vector3(1, 0.9, 1), undefined, true);
+		}
+	}
+
+	// Low desert/moor bush built from squashed icosahedra.
+	function scrub(body) {
+		const clumps = [[0, 0.42, 0, 0.42, 0.42], [0.26, 0.3, 0.12, 0.3, 0.3], [-0.24, 0.3, -0.08, 0.32, 0.28], [0.08, 0.32, -0.27, 0.28, 0.27], [-0.1, 0.62, 0.1, 0.26, 0.36]];
+		clumps.forEach(([x, y, z, width, height], i) => foliage(body, x, y, z, width, height, i * 3 + 1, width * 0.92));
 	}
 
 	function combine(parts) {
-		const positions = [], normals = [];
+		if (!parts.length) return null;
+		const positions = [], normals = [], uvs = [];
 		for (const geometry of parts) {
 			positions.push(...geometry.attributes.position.array);
 			normals.push(...geometry.attributes.normal.array);
+			if (geometry.attributes.uv) uvs.push(...geometry.attributes.uv.array);
+			else for (let i = 0; i < geometry.attributes.position.count; i++) uvs.push(0, 0);
 			geometry.dispose();
 		}
 		const geometry = new THREE.BufferGeometry();
 		geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
 		geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+		geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
 		geometry.computeBoundingSphere();
 		return geometry;
 	}
 
-	return Array.from({ length: 5 }, (_, species) => {
+	return TREE_SPECIES.map((_, species) => {
 		const bark = [], leaves = [];
-		if (species === 2) conifer(bark, leaves);
-		else if (species === 4) palm(bark, leaves);
+		if (species === SPECIES.conifer) conifer(bark, leaves);
+		else if (species === SPECIES.palm) palm(bark, leaves);
+		else if (species === SPECIES.tallPine) tallPine(bark, leaves);
+		else if (species === SPECIES.birch) birch(bark, leaves);
+		else if (species === SPECIES.acacia) acacia(bark, leaves);
+		else if (species === SPECIES.bamboo) bamboo(bark, leaves);
+		else if (species === SPECIES.cactus) cactus(leaves);
+		else if (species === SPECIES.scrub) scrub(leaves);
 		else broadleaf(bark, leaves, species);
 		return { bark: combine(bark), leaves: combine(leaves) };
 	});

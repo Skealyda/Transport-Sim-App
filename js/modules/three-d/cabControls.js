@@ -1,3 +1,5 @@
+import { sampleRoutePosition } from '../routePosition.js';
+
 const CONTROL_ACTIONS = ['limit', 'power', 'brake', 'doors', 'horn', 'wiper', 'autopilot', 'emergency', 'screens'];
 const TELEMETRY_INTERVAL = 100;
 const NAV_INTERVAL = 180;
@@ -23,7 +25,7 @@ function pointCoordinates(point) {
 function segmentDistanceKm(state, index) {
 	const smooth = state.segmentSmoothDistances?.[index];
 	const normal = state.segmentDistances?.[index];
-	if (Number.isFinite(smooth) && smooth > 0) return smooth;
+	if ((!state.manualControlState?.isManualMode || state.manualUsesSmoothRoute) && Number.isFinite(smooth) && smooth > 0) return smooth;
 	if (Number.isFinite(normal) && normal > 0) return normal;
 	const from = pointCoordinates(state.route?.[index]);
 	const to = pointCoordinates(state.route?.[index + 1]);
@@ -40,7 +42,7 @@ function nextStop(state) {
 	const route = state.route || [];
 	const start = Math.min(route.length - 1, Math.max(0, Math.floor(finiteNumber(state.index)) + 1));
 	for (let index = start; index < route.length; index++) {
-		if ((route[index]?.type || 'stop') === 'stop') return { index, point: route[index] };
+		if (!['waypoint', 'dummy'].includes(route[index]?.type)) return { index, point: route[index] };
 	}
 	return route.length ? { index: route.length - 1, point: route.at(-1) } : { index: -1, point: null };
 }
@@ -80,40 +82,12 @@ function scheduleValue(state) {
 
 function trainPosition(state) {
 	const route = state.route || [];
+	if (!route.length) return null;
 	const index = clamp(Math.floor(finiteNumber(state.index)), 0, Math.max(0, route.length - 1));
 	const progress = clamp(finiteNumber(state.progress), 0, 1);
-	const smooth = state.smoothRoute || [];
-	if (smooth.length > 2 && smooth.every(point => Number.isFinite(Number(point.originalIndex)))) {
-		let low = 0;
-		let high = smooth.length - 1;
-		while (low < high) {
-			const middle = (low + high) >>> 1;
-			const point = smooth[middle];
-			const belongsBefore = point.originalIndex < index
-				|| (point.originalIndex === index && finiteNumber(point.originalProgress) < progress);
-			if (belongsBefore) low = middle + 1;
-			else high = middle;
-		}
-		const current = smooth[low];
-		const previous = smooth[Math.max(0, low - 1)];
-		const currentPoint = pointCoordinates(current);
-		const previousPoint = pointCoordinates(previous);
-		let fraction = 0;
-		if (current.originalIndex === previous.originalIndex && current.originalProgress !== previous.originalProgress) {
-			fraction = (progress - finiteNumber(previous.originalProgress))
-				/ (finiteNumber(current.originalProgress) - finiteNumber(previous.originalProgress));
-		} else if (current.originalIndex > index && previous.originalIndex === index) {
-			const gap = 1 - finiteNumber(previous.originalProgress);
-			fraction = gap > 0.0001 ? (progress - finiteNumber(previous.originalProgress)) / gap : 1;
-		} else if (current !== previous) {
-			fraction = 1;
-		}
-		fraction = clamp(fraction, 0, 1);
-		return currentPoint && previousPoint ? {
-			lat: previousPoint.lat + (currentPoint.lat - previousPoint.lat) * fraction,
-			lng: previousPoint.lng + (currentPoint.lng - previousPoint.lng) * fraction
-		} : null;
-	}
+	if (index === route.length - 1) return pointCoordinates(route[index]);
+	const smooth = !state.manualControlState?.isManualMode || state.manualUsesSmoothRoute ? state.smoothRoute : null;
+	if (smooth?.length > 2) return sampleRoutePosition(route, smooth, index, progress);
 	const from = pointCoordinates(route[index]);
 	const to = pointCoordinates(route[Math.min(index + 1, route.length - 1)]) || from;
 	return from && to ? {
@@ -126,14 +100,16 @@ export function buildCabTelemetry(state = {}) {
 	const control = state.manualControlState || {};
 	const stop = nextStop(state);
 	const distance = distanceToStopKm(state, stop.index);
-	const speed = Math.max(0, finiteNumber(control.currentSpeed, finiteNumber(state.currentDisplaySpeed)));
-	const limit = Math.max(0, finiteNumber(control.targetSpeed, finiteNumber(control.maxSpeed)));
+	const manual = !!control.isManualMode;
+	const speed = Math.max(0, finiteNumber(manual ? control.currentSpeed : state.currentDisplaySpeed));
+	const limit = Math.max(0, finiteNumber(manual ? control.targetSpeed
+		: control.userDefinedMaxSpeed ?? state.defaultMaxSpeed ?? control.maxSpeed));
 	const calculation = state.timeCalculations || globalThis.window?.timeCalculations;
-	let etaSeconds = Number(calculation?.timeToNextStop);
+	let etaSeconds = manual && !control.autopilotActive ? NaN : Number(calculation?.timeToNextStop);
 	if (!Number.isFinite(etaSeconds) || etaSeconds < 0) {
-		const estimateSpeed = speed > 1 ? speed : limit > 0 ? limit : 30;
-		etaSeconds = distance / Math.max(1, estimateSpeed) * 3600;
+		etaSeconds = speed > 0.1 ? distance / speed * 3600 : 0;
 	}
+	if (distance < 0.001) etaSeconds = 0;
 	const weather = state.weatherCardState?.currentWeatherData;
 	const temperature = weather?.temperature;
 	const condition = weather && !weather.unavailable
@@ -149,13 +125,13 @@ export function buildCabTelemetry(state = {}) {
 		distance: distanceLabel(distance),
 		etaSeconds,
 		eta: durationLabel(etaSeconds),
-		schedule: control.isManualMode ? 'Manual control' : scheduleValue(state),
+		schedule: manual && !control.autopilotActive ? 'Manual control' : scheduleValue(state),
 		weather: condition,
 		doorsOpen: !!control.doorsOpen,
 		doors: control.doorsOpen ? 'OPEN' : 'CLOSED',
-		mode: control.autopilotActive ? 'AUTOPILOT' : control.isManualMode ? 'MANUAL' : 'DRIVE',
-		power: clamp(finiteNumber(control.acceleration), 0, 100),
-		brake: clamp(finiteNumber(control.brakeLevel), 0, 100),
+		mode: control.isPaused ? 'PAUSED' : control.autopilotActive ? 'AUTOPILOT' : manual ? 'MANUAL' : state.semiAutoMode ? 'SEMI-AUTO' : 'AUTO',
+		power: manual ? clamp(finiteNumber(control.acceleration), 0, 100) : null,
+		brake: manual ? clamp(finiteNumber(control.brakeLevel), 0, 100) : null,
 		gForce: finiteNumber(state.currentGForce),
 		gradePercent: finiteNumber(state.currentTrackGrade),
 		tunnelDepth: Math.max(0, finiteNumber(state.currentTunnelDepth)),
@@ -165,7 +141,8 @@ export function buildCabTelemetry(state = {}) {
 }
 
 export function projectRouteNavigation(state = {}, width = 480, height = 360, padding = 28) {
-	const source = state.smoothRoute?.length > 1 ? state.smoothRoute : state.route || [];
+	const useSmooth = !state.manualControlState?.isManualMode || state.manualUsesSmoothRoute;
+	const source = useSmooth && state.smoothRoute?.length > 2 ? state.smoothRoute : state.route || [];
 	const route = source.map(pointCoordinates).filter(Boolean);
 	if (!route.length || width <= padding * 2 || height <= padding * 2) {
 		return { points: [], marker: null, nextStation: null, nextStopIndex: -1 };
@@ -182,8 +159,8 @@ export function projectRouteNavigation(state = {}, width = 480, height = 360, pa
 		(height - padding * 2) / Math.max(0.000001, bounds.maxY - bounds.minY)
 	);
 	const project = point => ({
-		x: padding + (point.lng * longitudeScale - bounds.minX) * scale,
-		y: height - padding - (point.lat - bounds.minY) * scale
+		x: width / 2 + (point.lng * longitudeScale - (bounds.minX + bounds.maxX) / 2) * scale,
+		y: height / 2 - (point.lat - (bounds.minY + bounds.maxY) / 2) * scale
 	});
 	const points = route.map(project);
 	const train = trainPosition(state);
@@ -210,10 +187,10 @@ export function createCabControls(THREE, camera, canvas, state, actions) {
 	camera.add(root);
 	const materials = {
 		desk: new THREE.MeshStandardMaterial({ color: 0x253039, roughness: 0.68, metalness: 0.32 }),
-		edge: new THREE.MeshStandardMaterial({ color: 0x7e8c91, roughness: 0.34, metalness: 0.78 }),
+		edge: new THREE.MeshStandardMaterial({ color: 0x58676e, roughness: 0.72, metalness: 0.25 }),
 		panel: new THREE.MeshStandardMaterial({ color: 0x11191f, roughness: 0.82, metalness: 0.2 }),
 		rubber: new THREE.MeshStandardMaterial({ color: 0x090d10, roughness: 0.95 }),
-		metal: new THREE.MeshStandardMaterial({ color: 0xa9b3b6, roughness: 0.28, metalness: 0.82 }),
+		metal: new THREE.MeshStandardMaterial({ color: 0x839399, roughness: 0.65, metalness: 0.3 }),
 		guard: new THREE.MeshStandardMaterial({ color: 0xf0b72d, roughness: 0.4, metalness: 0.45 }),
 		white: new THREE.MeshStandardMaterial({ color: 0xdbe3df, emissive: 0x16211d, emissiveIntensity: 0.35, roughness: 0.44 }),
 		red: new THREE.MeshStandardMaterial({ color: 0xc72f2a, emissive: 0x5b0604, emissiveIntensity: 0.55, roughness: 0.36 }),
@@ -279,13 +256,12 @@ export function createCabControls(THREE, camera, canvas, state, actions) {
 	}
 
 	// Sloped console shell, glass and structural trim.
-	box(3.34, 0.55, 0.34, materials.desk, [0, -0.63, -1.58]);
-	box(3.22, 0.035, 0.36, materials.edge, [0, -0.345, -1.58]);
+	box(3.34, 0.4, 0.34, materials.desk, [0, -0.74, -1.58]);
+	box(3.22, 0.035, 0.36, materials.edge, [0, -0.53, -1.58]);
 	box(3.12, 0.045, 0.035, materials.rubber, [0, -0.885, -1.39]);
-	box(3.0, 0.025, 0.025, materials.edge, [0, -0.21, -1.59]);
 	box(0.055, 0.68, 0.33, materials.edge, [-1.61, -0.56, -1.57]);
 	box(0.055, 0.68, 0.33, materials.edge, [1.61, -0.56, -1.57]);
-	mesh(new THREE.PlaneGeometry(3.45, 1.55), materials.glass, [0, 0.14, -2.02]);
+	mesh(cachedGeometry('windscreen', () => new THREE.PlaneGeometry(3.45, 1.55)), materials.glass, [0, 0.14, -2.02]);
 
 	// Windscreen wiper stays camera-relative but is animated independently.
 	const wiper = new THREE.Group();
@@ -339,10 +315,10 @@ export function createCabControls(THREE, camera, canvas, state, actions) {
 	dmiTexture.colorSpace = THREE.SRGBColorSpace;
 	dmiTexture.generateMipmaps = false;
 	dmiTexture.minFilter = THREE.LinearFilter;
-	const dmiMaterial = new THREE.MeshBasicMaterial({ map: dmiTexture, toneMapped: false });
+	const dmiMaterial = new THREE.MeshBasicMaterial({ map: dmiTexture, toneMapped: false, fog: false });
 	textureResources.push({ texture: dmiTexture, material: dmiMaterial });
-	box(1.12, 0.58, 0.065, materials.panel, [-0.05, -0.2, -1.48], displays);
-	mesh(cachedGeometry('dmi-plane', () => new THREE.PlaneGeometry(1.04, 0.5)), dmiMaterial, [-0.05, -0.2, -1.438], displays);
+	box(1.32, 0.6, 0.065, materials.panel, [0.06, -0.16, -1.48], displays);
+	mesh(cachedGeometry('dmi-plane', () => new THREE.PlaneGeometry(1.24, 0.52)), dmiMaterial, [0.06, -0.16, -1.438], displays);
 
 	const navCanvas = document.createElement('canvas');
 	navCanvas.width = 512;
@@ -352,10 +328,10 @@ export function createCabControls(THREE, camera, canvas, state, actions) {
 	navTexture.colorSpace = THREE.SRGBColorSpace;
 	navTexture.generateMipmaps = false;
 	navTexture.minFilter = THREE.LinearFilter;
-	const navMaterial = new THREE.MeshBasicMaterial({ map: navTexture, toneMapped: false });
+	const navMaterial = new THREE.MeshBasicMaterial({ map: navTexture, toneMapped: false, fog: false });
 	textureResources.push({ texture: navTexture, material: navMaterial });
-	box(0.78, 0.58, 0.065, materials.panel, [0.99, -0.2, -1.48], displays);
-	mesh(cachedGeometry('nav-plane', () => new THREE.PlaneGeometry(0.7, 0.5)), navMaterial, [0.99, -0.2, -1.438], displays);
+	box(0.78, 0.6, 0.065, materials.panel, [1.09, -0.16, -1.48], displays);
+	mesh(cachedGeometry('nav-plane', () => new THREE.PlaneGeometry(0.7, 0.52)), navMaterial, [1.09, -0.16, -1.438], displays);
 
 	const switchLights = {};
 	function pushSwitch(action, x, label, lightMaterial) {
@@ -409,8 +385,8 @@ export function createCabControls(THREE, camera, canvas, state, actions) {
 		if (!context?.fillRect) return;
 		panel(context, 0, 0, 960, 400, '#071217');
 		panel(context, 0, 0, 960, 46, '#10252d');
-		text(context, 'LOCOMOTIVE DRIVER MACHINE INTERFACE', 24, 31, '700 23px sans-serif', '#9bc7c9');
-		text(context, data.emergency ? 'EMERGENCY' : 'SYSTEM NOMINAL', 936, 31, '700 20px sans-serif', data.emergency ? '#ff5c52' : '#6fe2a5', 'right');
+		text(context, 'DRIVER DISPLAY', 24, 31, '700 24px sans-serif', '#9bc7c9');
+		text(context, data.emergency ? 'EMERGENCY BRAKE' : data.mode, 936, 31, '700 24px sans-serif', data.emergency ? '#ff5c52' : '#6fe2a5', 'right');
 
 		panel(context, 18, 62, 255, 210, '#0d2027');
 		text(context, 'SPEED', 40, 93, '600 20px sans-serif', '#8eb4b8');
@@ -436,8 +412,8 @@ export function createCabControls(THREE, camera, canvas, state, actions) {
 			['WEATHER', data.weather, '#dcefeb'],
 			['DOORS', data.doors, data.doorsOpen ? '#ffbb61' : '#6fe2a5'],
 			['MODE', data.mode, '#8bd8ed'],
-			['POWER', `${Math.round(data.power)}%`, '#6fe2a5'],
-			['BRAKE', `${Math.round(data.brake)}%`, data.brake > 0 ? '#ffb45e' : '#8fb1b6'],
+			['POWER', data.power === null ? 'AUTO' : `${Math.round(data.power)}%`, '#6fe2a5'],
+			['BRAKE', data.brake === null ? 'AUTO' : `${Math.round(data.brake)}%`, data.brake > 0 ? '#ffb45e' : '#8fb1b6'],
 			['G', `${data.gForce.toFixed(2)}`, Math.abs(data.gForce) > 0.2 ? '#ffb45e' : '#dcefeb'],
 			['GRADE', `${data.gradePercent >= 0 ? '+' : ''}${data.gradePercent.toFixed(1)}%`, '#dcefeb']
 		];
@@ -511,7 +487,7 @@ export function createCabControls(THREE, camera, canvas, state, actions) {
 
 	function setSwitch(material, lit, color) {
 		material.emissive?.setHex(lit ? color : 0x000000);
-		material.emissiveIntensity = lit ? 2.4 : 0.15;
+		material.emissiveIntensity = lit ? 0.45 : 0.08;
 	}
 
 	function actionAt(event) {
@@ -541,6 +517,7 @@ export function createCabControls(THREE, camera, canvas, state, actions) {
 	function toggleWipers() {
 		wipers = !wipers;
 		safeAction(actions, 'wipers', wipers);
+		return wipers;
 	}
 
 	function toggleDisplays(visible) {
@@ -599,10 +576,11 @@ export function createCabControls(THREE, camera, canvas, state, actions) {
 			}
 			if (now - lastNavAt >= NAV_INTERVAL) {
 				lastNavAt = now;
-				const route = projectRouteNavigation(state, navCanvas.width, navCanvas.height - 30, 30);
+				const route = projectRouteNavigation(state, navCanvas.width, navCanvas.height - 80, 30);
 				const key = [
 					state.route?.length || 0, state.smoothRoute?.length || 0,
-					state.index, Math.round(finiteNumber(state.progress) * 100), route.nextStopIndex
+					state.index, Math.round(finiteNumber(state.progress) * 1000), route.nextStopIndex,
+					telemetry.trackSection, Math.round(telemetry.tunnelDepth), Math.round(telemetry.gradePercent * 10)
 				].join('|');
 				const referencesChanged = navRouteReference !== state.route || navSmoothReference !== state.smoothRoute ||
 					navSatelliteReference !== state.worldSatelliteMosaic;
