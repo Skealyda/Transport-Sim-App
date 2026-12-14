@@ -19,6 +19,10 @@ An installable, offline-capable transport simulator for desktop and mobile. It i
 
 No Python or Flask server is required.
 
+## Quick start on Windows
+
+Double-click `run.bat`. It installs dependencies when they are missing or `package-lock.json` changes, builds the app, starts it at `http://localhost:4173`, and opens the browser. Keep its window open while using the app; close it to stop. If the build fails, it starts the previous build when one exists. Open the app once while online so it can cache itself for offline use.
+
 ## Develop
 
 ```bash
