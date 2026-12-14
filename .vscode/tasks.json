@@ -1,0 +1,23 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run Transport Simulator",
+			"type": "process",
+			"command": "${env:ComSpec}",
+			"args": ["/c", "${workspaceFolder}\\run.bat"],
+			"options": { "cwd": "${workspaceFolder}" },
+			"group": { "kind": "build", "isDefault": true },
+			"isBackground": true,
+			"problemMatcher": {
+				"owner": "transport-simulator",
+				"pattern": { "regexp": "^__never_matches__$" },
+				"background": {
+					"activatesOn": "^(Installing dependencies|Building the app)",
+					"endsOn": "(Local:\\s+http|already running)"
+				}
+			},
+			"presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+		}
+	]
+}

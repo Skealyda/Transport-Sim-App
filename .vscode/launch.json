@@ -1,0 +1,12 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Run Transport Simulator",
+			"type": "node-terminal",
+			"request": "launch",
+			"command": "cmd /c run.bat",
+			"cwd": "${workspaceFolder}"
+		}
+	]
+}
