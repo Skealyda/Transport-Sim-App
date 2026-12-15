@@ -24,9 +24,10 @@ export function createCabMiniMap(target, state) {
 	vehicle.setStyle(new Style({ image: arrow, zIndex: 2 }));
 	const source = new VectorSource({ features: [routeFeature, vehicle] });
 	const routeLayer = new VectorLayer({ source });
+	const credits = document.getElementById('world3dMiniMapAttribution');
 	const map = new Map({
 		target, pixelRatio: 1, interactions: [], controls: [
-			new Attribution({ target: 'world3dMiniMapAttribution', collapsible: false })
+			new Attribution({ target: credits, collapsible: false })
 		],
 		layers: [base, routeLayer],
 		view: new View({ center: [0, 0], zoom: 15, minZoom: 10, maxZoom: 18, rotation: 0, constrainRotation: false })
@@ -79,12 +80,14 @@ export function createCabMiniMap(target, state) {
 			vehicle.changed();
 		},
 		setVisible(visible) {
+			credits.hidden = !visible;
 			if (!!map.getTarget() === visible) return;
 			map.setTarget(visible ? target : undefined);
 			if (visible) map.updateSize();
 		},
 		getStats: () => ({ rotation: map.getView().getRotation(), heading, arrowRotation: arrow.getRotation(), center: map.getView().getCenter(), visible: !!map.getTarget(), zoom: map.getView().getZoom(), layer: settings.miniMapLayer, sourceUrls: baseSource?.getUrls?.() || [] }),
 		dispose() {
+			credits.hidden = true;
 			if (tileError) unByKey(tileError);
 			map.setTarget(undefined);
 			map.getLayers().clear();

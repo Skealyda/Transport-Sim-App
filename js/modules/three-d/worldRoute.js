@@ -1,13 +1,12 @@
 import { calculateDistance } from '../utils.js';
 import { platformSpan } from '../railPlatform.js';
+import { FLYOVER_LENGTHS, normalizeRailScenery, TUNNEL_LENGTHS } from './railScenerySettings.js';
 import { createRoutePath } from './routePath.js';
 import { trainCarLength, trainCarOffset } from './trainModel.js';
 
 const STATION_DEPTH = 28;
 const RAMP_LENGTH = 900;
 const TUNNEL_COVER_DEPTH = 8.5;
-const MIN_TUNNEL_LENGTH = 2000;
-const MAX_TUNNEL_LENGTH = 6000;
 const MIN_SURFACE_GAP = 160;
 
 const depthOnRamp = fraction => STATION_DEPTH * (1 - fraction * fraction * (3 - 2 * fraction));
@@ -35,66 +34,101 @@ function routeRandom(path) {
 	};
 }
 
-function tunnelLayout(path, stations, random) {
-	const lengthFor = slot => MIN_TUNNEL_LENGTH + random(slot) * (MAX_TUNNEL_LENGTH - MIN_TUNNEL_LENGTH);
+function tunnelLayout(path, stations, random, { tunnelFrequency, tunnelLength }) {
+	if (tunnelFrequency === 'off') return [];
+	const [minimum, maximum] = TUNNEL_LENGTHS[tunnelLength];
+	const lengthFor = slot => minimum + random(slot) * (maximum - minimum);
 	const tunnels = [];
+	const occasional = [];
+	const infill = [];
 	function add(start, end) {
 		const surfaceStart = start === 0 ? 0 : start - OPEN_RAMP;
 		const surfaceEnd = end === path.length ? path.length : end + OPEN_RAMP;
-		if (end - start < MIN_TUNNEL_LENGTH || surfaceStart < 0 || surfaceEnd > path.length) return;
+		if (end - start < minimum || surfaceStart < 0 || surfaceEnd > path.length) return;
 		if (tunnels.some(section => surfaceStart < section.surfaceEnd + MIN_SURFACE_GAP &&
 			surfaceEnd > section.surfaceStart - MIN_SURFACE_GAP)) return;
 		const startFlat = start === 0 ? 0 : start + COVER_INSET;
 		const endFlat = end === path.length ? end : end - COVER_INSET;
 		if (stations.some(({ platform }) => platform.end > surfaceStart && platform.start < surfaceEnd &&
 			(start > 0 && platform.start < startFlat || end < path.length && platform.end > endFlat))) return;
-		tunnels.push({ start, end, surfaceStart, surfaceEnd, startFlat, endFlat });
+		const section = { start, end, surfaceStart, surfaceEnd, startFlat, endFlat };
+		tunnels.push(section);
+		return section;
+	}
+	function consider(start, end, roll, low, standard, high) {
+		if (roll <= standard) {
+			const section = add(start, end);
+			if (section && roll <= low) occasional.push(section);
+		} else if (tunnelFrequency === 'high' && roll <= high) {
+			infill.push([start, end]);
+		}
 	}
 	const stationAtStart = stations[0]?.distance === 0;
 	const stationAtEnd = stations.at(-1)?.distance === path.length;
-	const roomForBoth = path.length >= 2 * (MIN_TUNNEL_LENGTH + OPEN_RAMP) + MIN_SURFACE_GAP;
+	const roomForBoth = path.length >= 2 * (minimum + OPEN_RAMP) + MIN_SURFACE_GAP;
 	const terminalCap = stationAtStart && stationAtEnd && roomForBoth
 		? (path.length - MIN_SURFACE_GAP) / 2 - OPEN_RAMP : path.length - OPEN_RAMP;
-	if (stationAtStart) add(0, Math.min(terminalCap, lengthFor(1)));
-	if (stationAtEnd) add(path.length - Math.min(terminalCap, lengthFor(2)), path.length);
+	if (stationAtStart) consider(0, Math.min(terminalCap, lengthFor(1)), random(3), 0.5, 1, 1);
+	if (stationAtEnd) consider(path.length - Math.min(terminalCap, lengthFor(2)), path.length, random(4), 0.5, 1, 1);
 	for (const station of stations) {
-		if (station.distance === 0 || station.distance === path.length || random(station.index * 4 + 30) > 0.5) continue;
-		const length = lengthFor(station.index * 4 + 31);
-		const start = station.distance - length * (0.4 + random(station.index * 4 + 32) * 0.2);
-		add(start, start + length);
+		if (station.distance === 0 || station.distance === path.length) continue;
+		const slot = station.index * 4 + 30;
+		const length = lengthFor(slot + 1);
+		const start = station.distance - length * (0.4 + random(slot + 2) * 0.2);
+		consider(start, start + length, random(slot), 0.25, 0.5, 0.85);
 	}
 	for (let block = 0; block * 11000 < path.length; block++) {
-		if (random(block * 4 + 100001) > 0.55) continue;
-		const start = block * 11000 + 1000 + random(block * 4 + 100002) * 3600;
-		add(start, start + lengthFor(block * 4 + 100003));
+		const slot = block * 4 + 100001;
+		const start = block * 11000 + 1000 + random(slot + 1) * 3600;
+		consider(start, start + lengthFor(slot + 2), random(slot), 0.22, 0.55, 0.9);
 	}
-	return tunnels.sort((a, b) => a.start - b.start);
+	// Denser settings fill gaps without displacing standard tunnels.
+	infill.forEach(([start, end]) => add(start, end));
+	return (tunnelFrequency === 'low' ? occasional : tunnels).sort((a, b) => a.start - b.start);
 }
 
-function elevatedLayout(path, stations, tunnels, random) {
+function elevatedLayout(path, stations, tunnels, random, { flyoverFrequency, flyoverLength }) {
 	const blocked = [{ start: 0, end: 100 }, { start: path.length - 100, end: path.length },
 		...stations.map(({ platform }) => ({ start: platform.start - 20, end: platform.end + 20 })),
 		...tunnels.map(tunnel => ({ start: tunnel.surfaceStart - 45, end: tunnel.surfaceEnd + 45 }))]
 		.sort((a, b) => a.start - b.start);
 	const elevated = [];
+	const standard = FLYOVER_LENGTHS.standard;
+	const flyover = flyoverFrequency === 'off' ? standard : FLYOVER_LENGTHS[flyoverLength];
+	function fillGap(from, gapEnd, slot, frequent, sections) {
+		let start = from + (frequent ? 25 : 45) + random(slot++) * (frequent ? 100 : 260);
+		while (gapEnd - start >= Math.min(standard.minimum, flyover.minimum)) {
+			const lengthRoll = random(slot++);
+			const kind = random(slot++) < 0.27 ? 'bridge' : 'flyover';
+			const { minimum, sampleMinimum = minimum, maximum } = kind === 'bridge' ? standard : flyover;
+			const span = Math.min(gapEnd - start, sampleMinimum + lengthRoll * (maximum - sampleMinimum));
+			const height = Math.min(7 + random(slot++) * 6, Math.min(380, span / 3) * 0.035);
+			const spacingRoll = random(slot++);
+			const skipFlyover = flyoverFrequency === 'off' || (flyoverFrequency === 'low' && random(slot ^ 0x5ca1) >= 0.45);
+			if (span >= minimum && (kind === 'bridge' || !skipFlyover)) {
+				sections?.push({ start, end: start + span, kind, height });
+			}
+			start += span + (frequent ? 80 : 180) + spacingRoll * (frequent ? 170 : 550);
+		}
+		return slot;
+	}
 	let cursor = 0;
 	let slot = 400001;
 	for (const obstacle of blocked) {
 		const gapEnd = Math.min(path.length, obstacle.start);
-		let start = cursor + 45 + random(slot++) * 260;
-		while (gapEnd - start >= 620) {
-			const span = Math.min(gapEnd - start, 700 + random(slot++) * 2100);
-			const kind = random(slot++) < 0.27 ? 'bridge' : 'flyover';
-			const height = Math.min(7 + random(slot++) * 6, Math.min(380, span / 3) * 0.035);
-			elevated.push({ start, end: start + span, kind, height });
-			start += span + 180 + random(slot++) * 550;
+		if (flyoverFrequency === 'high') {
+			fillGap(cursor, gapEnd, slot, true, elevated);
+			// Keep each gap's random sequence independent of the extra spans in earlier gaps.
+			slot = fillGap(cursor, gapEnd, slot, false);
+		} else {
+			slot = fillGap(cursor, gapEnd, slot, false, elevated);
 		}
 		cursor = Math.max(cursor, obstacle.end);
 	}
 	return elevated;
 }
 
-export function createWorldRoute(route, smoothRoute, manual, coachCount = 10) {
+export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, railScenery) {
 	if (!Array.isArray(route) || route.length < 2) throw new Error('A route with at least two points is required.');
 	const smooth = !manual && Array.isArray(smoothRoute) && smoothRoute.length > 2;
 	const source = smooth ? smoothRoute : route.map(point => point.latlng || point);
@@ -142,8 +176,9 @@ export function createWorldRoute(route, smoothRoute, manual, coachCount = 10) {
 		}
 	});
 	const random = routeRandom(path);
-	const tunnels = tunnelLayout(path, stations, random);
-	const elevated = elevatedLayout(path, stations, tunnels, random);
+	const scenery = normalizeRailScenery(railScenery);
+	const tunnels = tunnelLayout(path, stations, random, scenery);
+	const elevated = elevatedLayout(path, stations, tunnels, random, scenery);
 	function sectionAt(distance) {
 		let low = 0, high = tunnels.length;
 		while (low < high) {

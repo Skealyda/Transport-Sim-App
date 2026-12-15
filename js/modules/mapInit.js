@@ -7,6 +7,7 @@ import { getClientConfig } from './net/config.js';
 import { createGoogleSatelliteLayer, ensureGoogleSatelliteSession, getGoogleSatelliteStatus } from './net/googleTiles.js';
 import { MAP_QUALITY_OPTIONS } from './constants.js';
 import { createEsriSatelliteLayer } from './net/esriTiles.js';
+import { esriAttributions, OSM_ATTRIBUTION, THUNDERFOREST_ATTRIBUTION } from './mapAttribution.js';
 
 let satelliteStatusControl = null;
 
@@ -37,7 +38,7 @@ export function initMap() {
     const fpsSelect = document.getElementById('targetFPSSelect');
     if (fpsSelect) fpsSelect.value = String(state.targetFPS);
     // Define base map sources
-    const osmSource = new ol.source.OSM({ maxZoom: Math.min(19, MAP_QUALITY_OPTIONS[state.mapQuality].maxZoom) });
+    const osmSource = new ol.source.OSM({ maxZoom: Math.min(19, MAP_QUALITY_OPTIONS[state.mapQuality].maxZoom), attributions: OSM_ATTRIBUTION });
 
     // Initialize vectorSource now that ol is available
     state.vectorSource = new ol.source.Vector();
@@ -293,8 +294,6 @@ export function initMap() {
     };
 }
 
-const ESRI_ATTRIBUTION = 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, Maxar, &copy; OpenStreetMap contributors, and the GIS User Community';
-
 function xyzLayer(url, maxZoom, attributions, className) {
     maxZoom = Math.min(maxZoom, MAP_QUALITY_OPTIONS[state.mapQuality].maxZoom);
     return new ol.layer.Tile({ source: new ol.source.XYZ({ url, maxZoom, attributions }), ...(className && { className }) });
@@ -302,14 +301,16 @@ function xyzLayer(url, maxZoom, attributions, className) {
 
 // Esri basemaps are keyless; CARTO now watermarks tiles without an API key.
 const esri = (service, maxZoom = 19, className) => xyzLayer(
-    `https://server.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/{z}/{y}/{x}`, maxZoom, ESRI_ATTRIBUTION, className);
+    `https://server.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/{z}/{y}/{x}`, maxZoom, esriAttributions(service), className);
 const withLabels = (base, labels) => new ol.layer.Group({ layers: [base, labels] });
 
 // Returns [baseLayer, suggestedHUDTheme]. Theme ids are persisted in localStorage, so legacy
 // ids (apple_*) are kept and mapped to providers whose terms allow direct tile access.
 function createBaseLayer(theme) {
     switch (theme) {
-        case 'osm': return [new ol.layer.Tile({ source: new ol.source.OSM({ maxZoom: Math.min(19, MAP_QUALITY_OPTIONS[state.mapQuality].maxZoom) }) }), 'default'];
+        case 'osm': return [new ol.layer.Tile({ source: new ol.source.OSM({
+            maxZoom: Math.min(19, MAP_QUALITY_OPTIONS[state.mapQuality].maxZoom), attributions: OSM_ATTRIBUTION
+        }) }), 'default'];
         case 'satellite': {
             const quality = state.mapQuality;
             const google = createGoogleSatelliteLayer(() => {
@@ -332,7 +333,7 @@ function createBaseLayer(theme) {
         case 'esri_satellite': {
             const quality = state.mapQuality;
             updateSatelliteStatus('Esri Satellite - loading available detail');
-            return [createEsriSatelliteLayer(quality, ESRI_ATTRIBUTION, message => {
+            return [createEsriSatelliteLayer(quality, esriAttributions('World_Imagery'), message => {
                 if (state.currentMapTheme === 'esri_satellite' && state.mapQuality === quality) updateSatelliteStatus(message);
             }), 'gold'];
         }
@@ -348,22 +349,22 @@ function createBaseLayer(theme) {
             return [withLabels(esri('World_Imagery'), esri('Reference/World_Boundaries_and_Places')), 'orange'];
         case 'humanitarian':
             return [xyzLayer('https://{a-c}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', 19,
-                '&copy; OpenStreetMap contributors, Tiles style by Humanitarian OpenStreetMap Team'), 'default'];
+                [OSM_ATTRIBUTION, 'Tiles style by Humanitarian OpenStreetMap Team']), 'default'];
         case 'cyclosm': return [xyzLayer('https://{a-c}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png', 20,
-            '&copy; OpenStreetMap contributors, CyclOSM'), 'green'];
+            [OSM_ATTRIBUTION, 'CyclOSM']), 'green'];
         case 'cyclemap':
         case 'transportmap': {
             const key = getClientConfig().thunderforestApiKey;
             if (!key) return createBaseLayer(theme === 'cyclemap' ? 'cyclosm' : 'opnvkarte');
             const style = theme === 'cyclemap' ? 'cycle' : 'transport';
             return [xyzLayer(`https://tile.thunderforest.com/${style}/{z}/{x}/{y}.png?apikey=${encodeURIComponent(key)}`, 20,
-                'Maps &copy; Thunderforest, Data &copy; OpenStreetMap contributors'), theme === 'cyclemap' ? 'purple' : 'default'];
+                THUNDERFOREST_ATTRIBUTION), theme === 'cyclemap' ? 'purple' : 'default'];
         }
         case 'opnvkarte': return [xyzLayer('https://tile.memomaps.de/tilegen/{z}/{x}/{y}.png', 19,
-            '&copy; OpenStreetMap contributors, &copy; memomaps.de'), 'purple'];
+            [OSM_ATTRIBUTION, '&copy; memomaps.de (CC-BY-SA)']), 'purple'];
         default:
             console.warn("Invalid theme, using default OSM theme");
-            return [new ol.layer.Tile({ source: new ol.source.OSM() }), 'default'];
+            return [new ol.layer.Tile({ source: new ol.source.OSM({ attributions: OSM_ATTRIBUTION }) }), 'default'];
     }
 }
 

@@ -1,3 +1,5 @@
+import { TUNNEL_STYLES } from './tunnelFinishes.js';
+
 function hash(cell) {
 	const value = Math.sin(cell * 91.17 + 13.71) * 43758.5453;
 	return value - Math.floor(value);
@@ -32,12 +34,20 @@ export function platformGap(distance, station) {
 	return Math.max(start - distance, distance - end);
 }
 
-export function tunnelFixture(distance, stations) {
+export function tunnelFixture(distance, stations, tunnels) {
 	const cell = Math.floor(distance / 32);
 	const station = stationLightBlend(distance, stations);
+	let lateral = 6.6 * (1 - station);
+	const y = 6 + station * 0.65;
+	if (tunnels) {
+		const profile = tunnelProfile(distance, stations, tunnelFinish(distance, tunnels, stations));
+		const [crown, shoulder] = [profile[3], profile[4]];
+		const rise = Math.max(0, Math.min(1, (y - shoulder[1]) / Math.max(0.01, crown[1] - shoulder[1])));
+		lateral = Math.min(lateral, shoulder[0] + (crown[0] - shoulder[0]) * rise - 0.24);
+	}
 	return {
-		x: (hash(cell + 71) < 0.5 ? -1 : 1) * 6.6 * (1 - station),
-		y: 6 + station * 0.65,
+		x: (hash(cell + 71) < 0.5 ? -1 : 1) * lateral,
+		y,
 		length: 1.2 + hash(cell + 31) * 0.8,
 		strength: 0.65 + hash(cell + 17) * 0.35,
 		colour: hash(cell + 47) < 0.3 ? 0xd5e1dc : 0xe7d9bb,
@@ -67,29 +77,37 @@ const smooth = value => {
 	return t * t * (3 - 2 * t);
 };
 
-export function tunnelFinish(distance, tunnels, stations) {
-	const tunnel = tunnels.find(({ start, end }) => distance >= start && distance <= end);
-	if (!tunnel) return [0, 0];
-	const offset = distance - tunnel.start;
-	const span = 260 + 150 * hash(tunnel.end + tunnel.start);
-	const seed = Math.floor(hash(tunnel.end - tunnel.start) * 3);
-	const order = hash(tunnel.start + 14) < 0.5 ? 1 : 2;
-	const cell = Math.floor((offset + 18) / span);
-	const before = (seed + order * (cell + 2)) % 3;
-	const after = (seed + order * cell) % 3;
-	const blend = smooth(((offset + 18) % span) / 36);
-	const stationGap = stations.reduce((gap, station) => Math.min(gap, platformGap(distance, station)), Infinity);
-	const interior = smooth((Math.min(offset, tunnel.end - distance) - 25) / 65) *
-		smooth((stationGap - 10) / 45);
-	return [1, 2].map(kind => interior * ((before === kind ? 1 - blend : 0) + (after === kind ? blend : 0)));
+const CONCRETE_FINISH = { style: 0, interior: 0 };
+
+function styleForTunnel(tunnels, index) {
+	const count = TUNNEL_STYLES.length;
+	const first = tunnels[0];
+	const seed = Math.floor(hash(first.end - first.start) * count);
+	// With 13 styles, any nonzero stride visits every style before repeating.
+	const stride = 1 + Math.floor(hash(first.start + 14) * (count - 1));
+	return (seed + stride * index) % count;
 }
 
-export function tunnelProfile(distance, stations, [brick, rock] = [0, 0]) {
+function finishAt(distance, tunnel, stations, style) {
+	const stationGap = stations.reduce((gap, station) => Math.min(gap, platformGap(distance, station)), Infinity);
+	const interior = smooth((Math.min(distance - tunnel.start, tunnel.end - distance) - 25) / 65) *
+		smooth((stationGap - 10) / 45);
+	return { style, interior };
+}
+
+export function tunnelFinish(distance, tunnels, stations) {
+	const index = tunnels.findIndex(({ start, end }) => distance >= start && distance <= end);
+	return index < 0 ? CONCRETE_FINISH : finishAt(distance, tunnels[index], stations, styleForTunnel(tunnels, index));
+}
+
+export function tunnelProfile(distance, stations, finish = CONCRETE_FINISH) {
 	const station = stationLightBlend(distance, stations);
-	const shoulder = 4.9 + station * 2.3 - brick * 0.54 + rock * 0.7;
-	const crown = 6 + station * 1.8 - brick * 1.45 - rock * 0.65;
-	const height = 7.2 + brick * 0.65 + rock * 0.35;
-	const uneven = Math.sin(distance * 0.13) * rock * 0.22;
+	const profile = TUNNEL_STYLES[finish.style].profile;
+	const offset = index => profile[index] * finish.interior;
+	const shoulder = 4.9 + station * 2.3 + offset(0);
+	const crown = 6 + station * 1.8 + offset(1);
+	const height = 7.2 + offset(2);
+	const uneven = Math.sin(distance * 0.13) * offset(3);
 	return [[-7.8, -0.05], [-7.8, shoulder + uneven], [-crown, height - uneven],
 		[crown, height + uneven], [7.8, shoulder - uneven], [7.8, -0.05]];
 }
@@ -121,15 +139,47 @@ export function tunnelRockPockets(start, end) {
 	return pockets;
 }
 
-export function tunnelWorkSpots(start, end) {
+export function tunnelWorkSpots(start, end, seed = 0) {
 	const spots = [];
-	for (let cell = Math.floor(start / 170); cell * 170 <= end; cell++) {
-		const along = cell * 170 + 30 + hash(cell + 392) * 112;
-		if (along >= start && along <= end && hash(cell + 511) < 0.42) {
-			spots.push({ along, side: hash(cell + 601) < 0.5 ? -1 : 1, phase: hash(cell + 731) * Math.PI * 2 });
-		}
+	for (let cell = Math.floor(start / 520); cell * 520 <= end; cell++) {
+		const key = cell + seed;
+		const along = cell * 520 + 160 + hash(key + 392) * 200;
+		if (along < start || along > end || hash(key + 511) >= 0.36) continue;
+		const crewRoll = hash(key + 881);
+		const size = crewRoll < 0.55 ? 1 : crewRoll < 0.87 ? 2 : 3;
+		const members = Array.from({ length: size }, (_, index) => {
+			const member = key * 3 + index;
+			const walking = index === 1 || ((index > 0 || size === 1) && hash(member + 2021) < 0.5);
+			const offset = index === 2 ? -5.5 : walking ? 5.5 : 0;
+			return {
+				along: along + offset,
+				walking, headlamp: hash(member + 2291) < (walking ? 0.72 : 0.38),
+				phase: hash(member + 731) * Math.PI * 2
+			};
+		});
+		spots.push({ along, side: hash(key + 601) < 0.5 ? -1 : 1, members });
 	}
 	return spots;
+}
+
+export function tunnelAccessLadders(start, end, seed = 0) {
+	const ladders = [];
+	for (let cell = Math.floor(start / 640); cell * 640 <= end; cell++) {
+		const key = cell + seed;
+		const along = cell * 640 + 190 + hash(key + 451) * 240;
+		if (along >= start && along <= end && hash(key + 745) < 0.31) {
+			ladders.push({ along, side: hash(key + 903) < 0.5 ? -1 : 1 });
+		}
+	}
+	return ladders;
+}
+
+export function tunnelWorkerMotion(worker, time) {
+	const cycle = time * 0.35 + worker.phase;
+	const pace = Math.cos(cycle);
+	const offset = 2.4 * Math.sin(cycle);
+	return { along: worker.along + offset, forward: pace >= 0,
+		stride: Math.sin(offset * 10) * Math.min(1, Math.abs(pace) * 2.5) };
 }
 
 // Joined, chamfered lining with exact portal ends and route-anchored light pools.
@@ -151,12 +201,15 @@ export function createTunnelLining(THREE, world, start, end, transformAt) {
 		tint.setRGB(light * 0.95, light, light * 0.97);
 		colours.push(tint.r, tint.g, tint.b);
 		uvs.push(u / 6, distance / 9);
-		finishes.push(...finish);
+		finishes.push(finish.style, finish.interior);
 	}
 	for (let index = 1; index < cuts.length; index++) {
 		const a = cuts[index - 1], b = cuts[index];
-		if (b - a < 0.001 || !world.isTunnelAt((a + b) / 2)) continue;
-		const finishA = tunnelFinish(a, world.tunnels, world.stations), finishB = tunnelFinish(b, world.tunnels, world.stations);
+		const midpoint = (a + b) / 2;
+		const tunnelIndex = world.tunnels.findIndex(({ start, end }) => midpoint >= start && midpoint <= end);
+		if (b - a < 0.001 || tunnelIndex < 0) continue;
+		const tunnel = world.tunnels[tunnelIndex], style = styleForTunnel(world.tunnels, tunnelIndex);
+		const finishA = finishAt(a, tunnel, world.stations, style), finishB = finishAt(b, tunnel, world.stations, style);
 		const from = tunnelProfile(a, world.stations, finishA), to = tunnelProfile(b, world.stations, finishB);
 		const ta = transformAt(a), tb = transformAt(b);
 		for (let side = 0; side < from.length; side++) {

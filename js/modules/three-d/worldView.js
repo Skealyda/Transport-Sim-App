@@ -1,6 +1,7 @@
 import { createWorldRoute } from './worldRoute.js';
 import { generateCorridorSceneryRange } from './scenery.js';
-import { createTunnelLining, nearestTunnelLampDistances, tunnelLampDistance, tunnelLightingBand, tunnelFixture, tunnelFinish, tunnelLightFade, tunnelProfile, tunnelRockPockets, tunnelSigns, tunnelWorkSpots, platformGap } from './tunnel.js';
+import { createTunnelLining, nearestTunnelLampDistances, tunnelAccessLadders, tunnelLampDistance, tunnelLightingBand, tunnelFixture, tunnelFinish, tunnelLightFade, tunnelProfile, tunnelRockPockets, tunnelSigns, tunnelWorkerMotion, tunnelWorkSpots, platformGap } from './tunnel.js';
+import { patchTunnelFinish, TUNNEL_STYLES } from './tunnelFinishes.js';
 export { nearestTunnelLampDistances, tunnelLampDistance, tunnelLightingBand } from './tunnel.js';
 import { pointInPolygon } from './geoScenery.js';
 import { createTreeModels, SPECIES, TREE_SPECIES } from './treeModels.js';
@@ -433,38 +434,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		dark: new THREE.MeshLambertMaterial({ color: 0x303a3e }),
 		white: new THREE.MeshLambertMaterial({ color: 0xe4ded0 })
 	};
-	materials.tunnelLining.onBeforeCompile = shader => {
-		shader.vertexShader = `attribute vec2 tunnelFinish;
-			varying vec2 vTunnelFinish;\n${shader.vertexShader}`.replace('#include <begin_vertex>',
-			'#include <begin_vertex>\n vTunnelFinish = tunnelFinish;');
-		shader.fragmentShader = `varying vec2 vTunnelFinish;\n${shader.fragmentShader}`
-			.replace('#include <map_fragment>', `#include <map_fragment>
-				vec2 lining = vec2(vMapUv.y * 9.0, vMapUv.x * 6.0);
-				float joint = smoothstep(0.0, 0.035 + fwidth(lining.x) * 0.5,
-					abs(fract(lining.x * 0.2 + 0.5) - 0.5) * 5.0);
-				vec3 concreteFinish = mix(vec3(0.56, 0.61, 0.63), vec3(1.02, 1.05, 1.07), joint);
-
-				vec2 brickUV = lining / vec2(0.62, 0.25);
-				vec2 brickCell = vec2(brickUV.x + 0.5 * mod(floor(brickUV.y), 2.0), brickUV.y);
-				vec2 edge = 0.5 - abs(fract(brickCell) - 0.5);
-				vec2 mortar = smoothstep(vec2(0.023, 0.046), vec2(0.047, 0.09) + fwidth(brickUV) * 0.65, edge);
-				float firing = fract(sin(dot(floor(brickCell), vec2(91.17, 47.31))) * 4375.86);
-				vec3 brickFinish = mix(vec3(0.48, 0.40, 0.32),
-					mix(vec3(0.55, 0.25, 0.15), vec3(1.02, 0.57, 0.37), firing), mortar.x * mortar.y);
-				brickFinish = mix(brickFinish, vec3(0.72, 0.39, 0.27),
-					smoothstep(0.3, 0.85, max(fwidth(brickUV.x), fwidth(brickUV.y))));
-
-				float strata = lining.y * 2.6 + lining.x * 0.22 + 0.8 * sin(lining.x * 0.49)
-					+ 0.24 * sin(lining.x * 2.1 + lining.y * 1.2);
-				float mineral = 0.53 + 0.27 * sin(strata) + 0.13 * sin(strata * 2.4 + lining.x * 0.71);
-				vec3 rockFinish = mix(vec3(0.31, 0.32, 0.31), vec3(1.04, 0.87, 0.63), mineral);
-				vec3 finishTint = concreteFinish * (1.0 - vTunnelFinish.x - vTunnelFinish.y)
-					+ brickFinish * vTunnelFinish.x + rockFinish * vTunnelFinish.y;
-				finishTint = mix(finishTint, vec3(0.67, 0.65, 0.60), step(28.0, lining.y));
-				diffuseColor.rgb *= finishTint;`)
-			.replace('#include <emissivemap_fragment>',
-				'#include <emissivemap_fragment>\n totalEmissiveRadiance *= vColor * finishTint;');
-	};
+	materials.tunnelLining.onBeforeCompile = patchTunnelFinish;
 	// Shared shader patches: valley height fog with a sun-side tint, plus wind sway for plants.
 	const effects = createMaterialEffects(THREE);
 	const SWAY = { trunk: 0.012, leaf: 0.012, birchBark: 0.012, palmLeaf: 0.016, bamboo: 0.016, groundCover: 0.35 };
@@ -704,15 +674,16 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		const head = make(passengerHeadGeometry, passengerHeadMaterial, SPECTATOR_CAPACITY);
 		const arms = make(spectatorArmGeometry, materials.spectator, SPECTATOR_CAPACITY * 2);
 		const lowerBody = make(unitBox, materials.dark, SPECTATOR_CAPACITY * 4);
-		const reflectiveBands = make(unitBox, materials.edge, 16 * 2);
-		const helmets = make(passengerHeadGeometry, materials.edge, 16);
-		arms.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+		const reflectiveBands = make(unitBox, materials.edge, SPECTATOR_CAPACITY * 2);
+		const helmets = make(passengerHeadGeometry, materials.edge, SPECTATOR_CAPACITY);
+		const headlamps = make(unitBox, materials.lamp, SPECTATOR_CAPACITY);
 		body.setColorAt(0, spectatorColours[0]);
 		arms.setColorAt(0, spectatorColours[0]);
 		const group = new THREE.Group();
-		group.add(body, head, arms, lowerBody, reflectiveBands, helmets);
+		group.add(body, head, arms, lowerBody, reflectiveBands, helmets, headlamps);
+		for (const mesh of group.children) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 		scene.add(group);
-		return { group, body, head, arms, lowerBody, reflectiveBands, helmets };
+		return { group, body, head, arms, lowerBody, reflectiveBands, helmets, headlamps };
 	}
 	spectatorMeshes = createSpectatorMeshes();
 
@@ -1724,23 +1695,57 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		addInstances(scenery, unitBox, materials.dark, hardware, true);
 	}
 
-	// Small groups at platform ends and level crossings; arms are posed every frame in updateSpectators().
-	function maintenanceSpots(start, end) {
-		return tunnelWorkSpots(Math.max(0, start), Math.min(world.path.length, end))
-			.filter(({ along }) => world.isTunnelAt(along - 5) && world.isTunnelAt(along + 5) &&
-				!world.stations.some(station => platformGap(along, station) < 25) &&
-				!world.portals.some(portal => Math.abs(portal.coverDistance - along) < 50));
+	function serviceAreaClear({ along }) {
+		return along >= 12 && along + 12 <= world.path.length &&
+			world.isTunnelAt(along - 12) && world.isTunnelAt(along + 12) &&
+			!world.stations.some(station => platformGap(along, station) < 30) &&
+			!world.portals.some(portal => Math.abs(portal.coverDistance - along) < 55);
 	}
 
-	function layoutSpectators(distance, crossings) {
-		spectators = [];
-		const workers = maintenanceSpots(distance - 200, distance + corridorAhead() - 115);
-		for (const worker of workers) {
-			const t = transformAt(worker.along);
-			const position = t.position.clone().add(new THREE.Vector3(worker.side * 6.65, 0.35, 0).applyQuaternion(t.quaternion));
-			const yaw = t.quaternion.clone().multiply(yawQuaternion(worker.side * Math.PI / 2));
-			spectators.push({ ...worker, position, yaw, height: 0.94 + Math.abs(Math.sin(worker.phase)) * 0.10, colour: 4, worker: true });
+	function poseSpectator(person, index, stride = 0) {
+		const { body, head, lowerBody, reflectiveBands, helmets, headlamps } = spectatorMeshes;
+		const h = person.height;
+		const bob = Math.abs(stride) * 0.035;
+		const attach = (x, y, z) => scratchPosition.set(x * h, y * h, z * h).applyQuaternion(person.yaw).add(person.position);
+		setInstance(body, index, attach(0, 1.10 + bob, 0), person.yaw, scratchScale.set(h, h, h * 0.69));
+		setInstance(head, index, attach(0, 1.51 + bob, 0), person.yaw, scratchScale.setScalar(h));
+		for (const side of [-1, 1]) {
+			const foot = index * 4 + (side + 1);
+			const step = side * stride;
+			const swing = person.walking ? step * 0.26 : side * (0.03 + 0.05 * Math.sin(person.phase));
+			const lift = Math.max(0, step) * 0.075;
+			scratchQuaternion.copy(person.yaw).multiply(scratchTurn.setFromAxisAngle(xAxis, -step * 0.32));
+			setInstance(lowerBody, foot, attach(side * 0.101, 0.445 + lift * 0.5, swing * (person.walking ? 0.48 : 1)),
+				scratchQuaternion, scratchScale.set(0.165, 0.72, 0.17).multiplyScalar(h));
+			setInstance(lowerBody, foot + 1, attach(side * 0.101, 0.07 + lift, swing + 0.055), person.yaw,
+				scratchScale.set(0.175, 0.14, 0.29).multiplyScalar(h));
 		}
+		if (!person.worker) return;
+		setInstance(helmets, index, attach(0, 1.62 + bob, 0), person.yaw, scratchScale.set(1.23, 0.62, 1.19).multiplyScalar(h));
+		for (let band = 0; band < 2; band++) {
+			setInstance(reflectiveBands, index * 2 + band, attach(0, 1.03 + bob + band * 0.16, 0), person.yaw,
+				scratchScale.set(0.37 + band * 0.015, 0.032, 0.245).multiplyScalar(h));
+		}
+		if (person.headlampIndex >= 0) {
+			setInstance(headlamps, person.headlampIndex, attach(0, 1.62 + bob, 0.16), person.yaw,
+				scratchScale.set(0.113, 0.064, 0.060).multiplyScalar(h));
+		}
+	}
+
+	function layoutSpectators(distance, crossings, crews) {
+		spectators = [];
+		let headlampCount = 0;
+		for (const { side, members } of crews) {
+			for (const member of members) {
+				if (spectators.length >= SPECTATOR_CAPACITY) break;
+				const t = transformAt(member.along);
+				const position = t.position.clone().add(new THREE.Vector3(side * 6.65, 0.35, 0).applyQuaternion(t.quaternion));
+				const yaw = t.quaternion.clone().multiply(yawQuaternion(side * Math.PI / 2));
+				spectators.push({ ...member, side, position, yaw, height: 0.94 + Math.abs(Math.sin(member.phase)) * 0.10,
+					headlampIndex: member.headlamp ? headlampCount++ : -1, colour: 4, worker: true });
+			}
+		}
+		const workerCount = spectators.length;
 		const spots = spectatorSpots(world.stations, crossings, world.path.length)
 			.filter(spot => Math.abs(spot.along - distance) < 1100);
 		for (const spot of spots) {
@@ -1757,57 +1762,48 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				spectators.push({ position, yaw, along, height: person.height, colour: person.colour, waver: person.waver, phase: person.phase });
 			}
 		}
-		const { body, head, arms, lowerBody, reflectiveBands, helmets } = spectatorMeshes;
+		const { group, body, head, arms, lowerBody, reflectiveBands, helmets, headlamps } = spectatorMeshes;
 		spectators.forEach((person, index) => {
-			const h = person.height;
-			const attach = (x, y, z) => scratchPosition.set(x * h, y * h, z * h).applyQuaternion(person.yaw).add(person.position);
-			setInstance(body, index, attach(0, 1.10, 0), person.yaw, scratchScale.set(h, h, h * 0.69));
-			setInstance(head, index, attach(0, 1.51, 0), person.yaw, scratchScale.setScalar(h));
-			for (const side of [-1, 1]) {
-				const foot = index * 4 + (side + 1);
-				const stagger = side * (0.03 + 0.05 * Math.sin(person.phase));
-				setInstance(lowerBody, foot, attach(side * 0.101, 0.445, stagger), person.yaw,
-					scratchScale.set(0.165, 0.72, 0.17).multiplyScalar(h));
-				setInstance(lowerBody, foot + 1, attach(side * 0.101, 0.07, stagger + 0.055), person.yaw,
-					scratchScale.set(0.175, 0.14, 0.29).multiplyScalar(h));
-			}
+			poseSpectator(person, index);
 			body.setColorAt(index, spectatorColours[person.colour]);
 			arms.setColorAt(index * 2, spectatorColours[person.colour]);
 			arms.setColorAt(index * 2 + 1, spectatorColours[person.colour]);
-			if (person.worker) {
-				setInstance(helmets, index, attach(0, 1.62, 0), person.yaw, scratchScale.set(1.23, 0.62, 1.19).multiplyScalar(h));
-				for (let band = 0; band < 2; band++) {
-					setInstance(reflectiveBands, index * 2 + band, attach(0, 1.03 + band * 0.16, 0), person.yaw,
-						scratchScale.set(0.37 + band * 0.015, 0.032, 0.245).multiplyScalar(h));
-				}
-			}
 		});
 		body.count = head.count = spectators.length;
 		arms.count = spectators.length * 2;
 		lowerBody.count = spectators.length * 4;
-		reflectiveBands.count = workers.length * 2;
-		reflectiveBands.visible = workers.length > 0;
-		reflectiveBands.instanceMatrix.needsUpdate = true;
-		helmets.count = workers.length;
-		helmets.visible = workers.length > 0;
-		helmets.instanceMatrix.needsUpdate = true;
-		for (const mesh of [body, head, arms, lowerBody]) {
-			mesh.visible = spectators.length > 0;
+		reflectiveBands.count = workerCount * 2;
+		helmets.count = workerCount;
+		headlamps.count = headlampCount;
+		for (const mesh of group.children) {
+			mesh.visible = mesh.count > 0;
 			mesh.instanceMatrix.needsUpdate = true;
 			if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 		}
-		updateSpectators(0, -Infinity);
+		updateSpectators(effectsTime, distance);
 	}
 
 	function updateSpectators(time, trainDistance) {
 		if (!spectators.length) return;
-		const { arms } = spectatorMeshes;
+		const { group, arms } = spectatorMeshes;
+		let moved = false;
 		spectators.forEach((person, index) => {
 			const angle = waveAngle(time, person.along - trainDistance, person.phase, person.waver);
 			const h = person.height;
+			let stride = 0;
+			if (person.walking && Math.abs(person.along - trainDistance) < 180) {
+				const motion = tunnelWorkerMotion(person, time);
+				const t = transformAt(motion.along);
+				person.position.set(person.side * 6.58, 0.35, 0).applyQuaternion(t.quaternion).add(t.position);
+				person.yaw.copy(t.quaternion).multiply(scratchTurn.setFromAxisAngle(yAxis, motion.forward ? Math.PI : 0));
+				stride = motion.stride;
+				poseSpectator(person, index, stride);
+				moved = true;
+			}
 			scratchScale.setScalar(h);
 			for (const shoulder of [-1, 1]) {
-				const reach = person.worker ? (shoulder > 0 ? 1.37 + 0.21 * Math.sin(time * 3.4 + person.phase) : 0.82)
+				const reach = person.walking ? -shoulder * stride * 0.37 : person.worker
+					? (shoulder > 0 ? 1.37 + 0.21 * Math.sin(time * 3.4 + person.phase) : 0.82)
 					: shoulder > 0 ? angle * 0.75 : 0.09;
 				scratchQuaternion.copy(person.yaw).multiply(scratchTurn.setFromAxisAngle(xAxis, -reach))
 					.multiply(scratchTurn.setFromAxisAngle(zAxis, shoulder * (person.worker ? 0.12 : angle * 0.24)));
@@ -1816,6 +1812,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			}
 		});
 		arms.instanceMatrix.needsUpdate = true;
+		if (moved) for (const mesh of group.children) mesh.instanceMatrix.needsUpdate = true;
 	}
 
 	// Repaint shared materials for the landscape currently outside the cab.
@@ -1997,13 +1994,26 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			spans.push({ ...pier, position: pier.position.clone().setY(ground + height / 2 - 0.25),
 				quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(1.65, height, 1.65) });
 		}
-		const maintenance = maintenanceSpots(Math.max(start, distance - 200), end);
-		for (const { along, side } of maintenance) {
+		const anchor = world.path.pointAt(0);
+		const serviceSeed = Math.round(anchor.lat * 8192) + Math.round(anchor.lng * 65536);
+		const serviceStart = Math.max(0, start + 12, distance - 200);
+		const serviceEnd = Math.min(end - 12, world.path.length);
+		const maintenance = tunnelWorkSpots(serviceStart, serviceEnd, serviceSeed).filter(serviceAreaClear);
+		const nearbyCrews = tunnelWorkSpots(Math.max(0, serviceStart - 20), serviceEnd + 20, serviceSeed).filter(serviceAreaClear);
+		const ladders = tunnelAccessLadders(serviceStart, serviceEnd, serviceSeed)
+			.filter(spot => serviceAreaClear(spot) && nearbyCrews.every(crew => Math.abs(crew.along - spot.along) >= 20));
+		build.maintenance = maintenance;
+		scenery.userData.ladderCount = ladders.length;
+		const serviceFixtures = [...maintenance, ...ladders];
+		function fixtureParts({ along, side }) {
 			const t = transformAt(along);
-			const part = (list, x, y, z, width, height, length, colour) => list.push({
+			return (list, x, y, z, width, height, length, colour) => list.push({
 				...t, position: t.position.clone().add(new THREE.Vector3(side * x, y, z).applyQuaternion(t.quaternion)),
 				scale: new THREE.Vector3(width, height, length), colour
 			});
+		}
+		for (const crew of maintenance) {
+			const part = fixtureParts(crew);
 			part(tunnelServices, 7.58, 1.48, 0, 0.27, 1.12, 1.48);
 			part(tunnelRibs, 7.425, 1.50, 0, 0.04, 0.96, 1.29);
 			part(tunnelServices, 7.26, 1.50, 0.66, 0.37, 1.05, 0.065);
@@ -2012,11 +2022,25 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			part(tunnelRibs, 7.01, 0.47, -0.75, 0.36, 0.24, 0.48);
 			part(tunnelServices, 7.01, 0.62, -0.75, 0.12, 0.08, 0.25);
 		}
+		for (const ladder of ladders) {
+			const part = fixtureParts(ladder);
+			part(tunnelRibs, 7.66, 2.12, 0, 0.16, 3.65, 1.12);
+			for (const edge of [-0.32, 0.32]) {
+				part(tunnelServices, 7.41, 2.12, edge, 0.09, 3.52, 0.09);
+				for (const height of [0.58, 2.12, 3.61]) {
+					part(tunnelRibs, 7.55, height, edge, 0.29, 0.08, 0.13);
+					part(fixtures, 7.34, height, edge, 0.06, 0.10, 0.07, height < 1 ? 0xffc270 : 0x92eef1);
+				}
+			}
+			for (let rung = 0; rung < 10; rung++) part(tunnelServices, 7.42, 0.63 + 0.32 * rung, 0, 0.075, 0.06, 0.64);
+			part(fixtures, 7.51, 3.89, 0, 0.10, 0.085, 0.44, 0x92eef1);
+		}
 		for (const pocket of tunnelRockPockets(Math.max(0, start - 24), end)) {
 			const d = pocket.along;
-			if (d < start || tunnelFinish(d, world.tunnels, world.stations)[1] < 0.65 ||
+			const { style, interior } = tunnelFinish(d, world.tunnels, world.stations);
+			if (d < start || interior < 0.65 || !TUNNEL_STYLES[style].natural ||
 				world.stations.some(station => platformGap(d, station) < 25) ||
-				maintenance.some(spot => Math.abs(spot.along - d) < 12)) continue;
+				serviceFixtures.some(spot => Math.abs(spot.along - d) < 12)) continue;
 			const t = transformAt(d);
 			for (const rock of rockCluster({ seed: pocket.seed, size: 1.15 }, true)) {
 				const offset = pocket.side * (7.55 + rock.dx * 0.10);
@@ -2030,7 +2054,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			if (lampCell % 16 === 0) yield;
 			const d = tunnelLampDistance(lampCell);
 			if (d < start || d > end || d > world.path.length || !world.isTunnelAt(d)) continue;
-			const fixture = tunnelFixture(d, world.stations);
+			const fixture = tunnelFixture(d, world.stations, world.tunnels);
 			const t = transformAt(d);
 			const position = t.position.clone().add(new THREE.Vector3(fixture.x, fixture.y, 0).applyQuaternion(t.quaternion));
 			fixtures.push({ ...t, position, scale: new THREE.Vector3(0.32, 0.08, fixture.length),
@@ -2169,7 +2193,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		hillInstances.instanceMatrix.needsUpdate = true;
 		hillInstances.computeBoundingSphere();
 		rebuildGround(build.distance);
-		layoutSpectators(build.distance, activeCrossings);
+		layoutSpectators(build.distance, activeCrossings, build.maintenance);
 		scene.add(scenery);
 		for (let i = passengerAnimations.length - 1; i >= 0; i--) {
 			const animation = passengerAnimations[i];
@@ -2210,10 +2234,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	function updateRoute() {
 		const manual = !!state.manualControlState?.isManualMode;
 		const platformCapacity = Math.max(10, state.trainCoaches?.length || 1);
+		const railScenery = state.world3dEnvironment?.railScenery;
 		if (routeSnapshot && routeSnapshot.route === state.route && routeSnapshot.smooth === state.smoothRoute &&
-			routeSnapshot.platformCapacity === platformCapacity &&
+			routeSnapshot.platformCapacity === platformCapacity && routeSnapshot.railScenery === railScenery &&
 			(routeSnapshot.manual === manual || (!manual && state.index >= state.route.length - 1))) return;
-		world = createWorldRoute(state.route, state.smoothRoute, manual && !state.manualUsesSmoothRoute, platformCapacity);
+		world = createWorldRoute(state.route, state.smoothRoute, manual && !state.manualUsesSmoothRoute, platformCapacity, railScenery);
 		streaming.clear();
 		sceneryCellCache.clear();
 		sceneryRevision++;
@@ -2227,7 +2252,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			originTerrain = terrainField.toWorld(origin);
 		}
 		terrainBuildKey = '';
-		routeSnapshot = { route: state.route, smooth: state.smoothRoute, platformCapacity, manual };
+		routeSnapshot = { route: state.route, smooth: state.smoothRoute, platformCapacity, railScenery, manual };
 		cell = null;
 		terrainCell = null;
 	}
@@ -2479,7 +2504,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			const activeLamps = nearestTunnelLampDistances(lightDistance, tunnelLights.length).sort((a, b) => a - b);
 			for (let index = 0; index < tunnelLights.length; index++) {
 				const lampDistance = activeLamps[index] ?? cameraDistance;
-				const fixture = tunnelFixture(lampDistance, world.stations);
+				const fixture = tunnelFixture(lampDistance, world.stations, world.tunnels);
 				const t = transformAt(lampDistance);
 				tunnelLights[index].position.copy(t.position).add(new THREE.Vector3(fixture.x * 0.65, fixture.y - 0.55, 0).applyQuaternion(t.quaternion));
 				tunnelLights[index].color.setHex(fixture.colour);
@@ -2852,6 +2877,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			cabDisplays: cabControls.getDisplaysVisible(),
 			cabTelemetry: cabControls.getTelemetry(),
 			passengerAnimations: passengerAnimations.length,
+			tunnelWorkers: spectatorMeshes.helmets.count,
+			workerHeadlamps: spectatorMeshes.headlamps.count,
+			tunnelLadders: scenery?.userData.ladderCount || 0,
 			precipitation: precipitation.visible, tunnelShadows: false,
 			...readGraphicsTelemetry(renderer, graphics),
 			drawCalls: postInfo ? postInfo.sceneCalls : renderer.info.render.calls,
@@ -2946,8 +2974,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			dust.dispose();
 			Object.values(groundCoverMeshes).forEach(mesh => mesh.dispose());
 			Object.values(groundCoverModels).forEach(geometry => geometry.dispose());
-			[spectatorMeshes.body, spectatorMeshes.head, spectatorMeshes.arms, spectatorMeshes.lowerBody,
-				spectatorMeshes.helmets, spectatorMeshes.reflectiveBands].forEach(mesh => mesh.dispose());
+			spectatorMeshes.group.children.forEach(mesh => mesh.dispose());
 			spectatorArmGeometry.dispose();
 			sharedSceneryGeometries.forEach(geometry => geometry.dispose());
 			rockGeometries.forEach(geometry => geometry.dispose());

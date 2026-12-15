@@ -194,11 +194,30 @@ async function checkDisplayPreferences(mobile) {
 	try {
 		await prefsPage.goto(baseURL, { waitUntil: 'load' });
 		const credits = prefsPage.locator('#mapTileAttribution .ol-attribution');
-		await credits.getByRole('link', { name: 'OpenStreetMap' }).waitFor({ state: 'visible' });
+		const osm = credits.getByRole('link', { name: 'OpenStreetMap' });
+		await osm.waitFor({ state: 'visible' });
+		assert.equal(await osm.getAttribute('href'), 'https://www.openstreetmap.org/copyright');
+		assert.doesNotMatch(await credits.textContent(), /contributors/i);
 		const mapBounds = await prefsPage.locator('#map').boundingBox();
 		const creditBounds = await credits.boundingBox();
 		assert.ok(creditBounds.y >= mapBounds.y && creditBounds.y + creditBounds.height <= mapBounds.y + mapBounds.height,
 			'compact 2D credits overlay the map edge without shrinking the view');
+		await prefsPage.evaluate(() => window.changeMapTheme('darkmatter'));
+		const esri = credits.locator('.esri-sources');
+		await esri.waitFor({ state: 'visible' });
+		assert.equal(await esri.count(), 1, 'basemap and reference layers share one provider list');
+		if (mobile) {
+			const details = esri.locator('details');
+			assert.ok(!(await details.locator('div').isVisible()));
+			await details.locator('summary').click();
+			assert.ok(await details.locator('div').isVisible());
+			assert.match(await details.locator('div').textContent(), /HERE.*GIS User Community/);
+		} else {
+			assert.match(await esri.locator('.esri-source-names').textContent(), /HERE.*GIS User Community/);
+			assert.ok(await esri.locator('.esri-source-names').isVisible());
+		}
+		await prefsPage.evaluate(() => window.changeMapTheme('osm'));
+		await esri.waitFor({ state: 'hidden' });
 		const initial = await prefsPage.evaluate(() => ({ quality: window.state.mapQuality, fps: window.state.targetFPS }));
 		assert.deepEqual(initial, mobile ? { quality: 'low', fps: 30 } : { quality: 'high', fps: 60 }, 'Device-appropriate defaults');
 		await prefsPage.evaluate(() => window.showSettingsDialog());

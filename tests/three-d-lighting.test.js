@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import * as THREE from 'three';
-import { createTunnelLining, tunnelFinish, tunnelFixture, tunnelLightFade, tunnelProfile, tunnelSigns, tunnelSurfaceLight } from '../js/modules/three-d/tunnel.js';
+import { createTunnelLining, tunnelAccessLadders, tunnelFinish, tunnelFixture, tunnelLightFade, tunnelProfile, tunnelSigns, tunnelSurfaceLight, tunnelWorkerMotion, tunnelWorkSpots } from '../js/modules/three-d/tunnel.js';
 import { signLabel } from '../js/modules/three-d/trackside.js';
 import { createWorldRoute } from '../js/modules/three-d/worldRoute.js';
 import { nearestTunnelLampDistances, resolveEnvironmentDate, resolveEnvironmentWeather, solarDirection, solarElevation, tunnelLampDistance, tunnelLightingBand } from '../js/modules/three-d/worldView.js';
@@ -66,10 +66,11 @@ it('ends joined tunnel lining at the physical portal and keeps its overlapping c
 	const next = createTunnelLining(THREE, world, portal - 300, portal + 420, at);
 	const positions = first.getAttribute('position');
 	const distances = Array.from({ length: positions.count }, (_, i) => -positions.getZ(i));
-	expect(Math.max(...distances)).toBeCloseTo(portal, 4);
+	expect(Math.max(...distances)).toBe(Math.fround(portal));
 	function rows(geometry) {
 		const p = geometry.getAttribute('position'), c = geometry.getAttribute('color'), f = geometry.getAttribute('tunnelFinish');
-		return Array.from({ length: p.count }, (_, i) => [p.getX(i), p.getY(i), p.getZ(i), c.getX(i), c.getY(i), c.getZ(i), f.getX(i), f.getY(i)])
+		return Array.from({ length: p.count }, (_, i) => [p.getX(i), p.getY(i), p.getZ(i), c.getX(i), c.getY(i), c.getZ(i),
+			f.getX(i), f.getY(i)])
 			.filter(row => -row[2] >= portal - 260 && -row[2] <= portal - 50);
 	}
 	expect(rows(first).length).toBeGreaterThan(0);
@@ -79,22 +80,45 @@ it('ends joined tunnel lining at the physical portal and keeps its overlapping c
 	next.dispose();
 });
 
-it('blends concrete, brick and rock in long sections without changing portal or platform profiles', () => {
-	const tunnels = [{ start: 475.6, end: 2940.5 }];
+it('uses 13 different styles across bores and keeps each style through the whole tunnel', () => {
+	const tunnels = Array.from({ length: 13 }, (_, index) => ({ start: 475.6 + index * 4800, end: 4475.6 + index * 4800 }));
 	const stations = [{ platform: { start: 1430, end: 1620 } }];
-	const samples = Array.from({ length: 2466 }, (_, index) => tunnelFinish(475.6 + index, tunnels, stations));
-	for (const kind of [(a, b) => a + b === 0, a => a === 1, (_, b) => b === 1]) {
-		expect(samples.findIndex((finish, index) => kind(...finish) &&
-			index + 100 <= samples.length && samples.slice(index, index + 100).every(value => kind(...value))))
-			.toBeGreaterThanOrEqual(0);
+	const styles = new Set();
+	for (const { start, end } of tunnels) {
+		const { style } = tunnelFinish(start + 300, tunnels, stations);
+		styles.add(style);
+		for (let distance = start; distance <= end; distance += 50) {
+			expect(tunnelFinish(distance, tunnels, stations).style).toBe(style);
+		}
+		for (const distance of [start, end]) {
+			expect(tunnelProfile(distance, stations, tunnelFinish(distance, tunnels, stations))).toEqual(tunnelProfile(distance, stations));
+		}
 	}
-	for (let i = 1; i < samples.length; i++) {
-		expect(Math.max(...samples[i].map((weight, j) => Math.abs(weight - samples[i - 1][j])))).toBeLessThan(0.05);
+	expect(styles.size).toBe(13);
+	for (const distance of [1430, 1525, 1620]) {
+		const finish = tunnelFinish(distance, tunnels, stations);
+		expect(tunnelProfile(distance, stations, finish)).toEqual(tunnelProfile(distance, stations));
 	}
-	for (const distance of [475.6, 1430, 1525, 1620, 2940.5]) {
-		expect(tunnelFinish(distance, tunnels, stations)).toEqual([0, 0]);
+});
+
+it('streams sparse ladders and mixed crews at fixed route positions with bounded walking', () => {
+	const seed = 4098, end = 60000;
+	const crews = tunnelWorkSpots(0, end, seed);
+	const ladders = tunnelAccessLadders(0, end, seed);
+	for (const [spots, sample] of [[crews, tunnelWorkSpots], [ladders, tunnelAccessLadders]]) {
+		expect(spots.length).toBeGreaterThan(10);
+		expect(spots.length).toBeLessThan(60);
+		expect(spots.slice(1).every((spot, index) => spot.along - spots[index].along >= 320)).toBe(true);
+		expect(sample(1500, 5100, seed)).toEqual(spots.filter(spot => spot.along >= 1500 && spot.along <= 5100));
 	}
-	expect(tunnelProfile(800, stations, [1, 0])).not.toEqual(tunnelProfile(800, stations, [0, 1]));
+	expect(new Set(crews.map(crew => crew.members.length))).toEqual(new Set([1, 2, 3]));
+	const members = crews.flatMap(crew => crew.members);
+	const worker = members.find(member => member.walking && member.headlamp);
+	expect(worker).toBeDefined();
+	expect(members.some(member => !member.headlamp)).toBe(true);
+	const patrol = Array.from({ length: 30 }, (_, time) => tunnelWorkerMotion(worker, time));
+	expect(new Set(patrol.map(pose => pose.forward))).toEqual(new Set([false, true]));
+	expect(Math.max(...patrol.map(pose => Math.abs(pose.along - worker.along)))).toBeCloseTo(2.4, 1);
 });
 
 it('labels actual distance to the correct exit or terminus and keeps boards fixed across streaming windows', () => {

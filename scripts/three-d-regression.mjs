@@ -50,6 +50,9 @@ async function exercise(viewport) {
 		await page.locator('#toggle3DBtn').click();
 		await page.waitForFunction(() => window.state.is3DMode && window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cameraMode), 'cab');
+		const miniMapCredits = page.locator('#world3dMiniMapAttribution');
+		await miniMapCredits.getByRole('link', { name: 'OpenStreetMap' }).waitFor({ state: 'visible' });
+		assert.doesNotMatch(await miniMapCredits.textContent(), /contributors/i);
 		const nav = await page.locator('.world3d-cab-gps').boundingBox();
 		const minimap = await page.locator('.world3d-cab-minimap-frame').boundingBox();
 		if (viewport.height <= 450) {
@@ -67,6 +70,7 @@ async function exercise(viewport) {
 		await page.waitForFunction(() => window.state.world3D.getStats().maxViewDistance > 900);
 		if (viewport.width <= 768) await page.locator('#world3dMobileCameraSelect').selectOption('chase');
 		else await clickCamera(page, '#world3dChase');
+		await miniMapCredits.waitFor({ state: 'hidden' });
 		await page.waitForFunction(() => window.state.world3D.getStats().satelliteTiles > 0, null, { timeout: 15000 });
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().satelliteTiles), 9);
 		const terrainToggle = viewport.width <= 768 ? '#world3dMobileTerrain' : '#world3dTerrain';
@@ -155,6 +159,16 @@ async function exercise(viewport) {
 			'compact credits overlay the map edge without reserving screen space');
 		assert.ok(!(await page.locator('#mapTileAttribution .ol-attribution').isVisible()), '2D tile credits do not carry over to 3D');
 		assert.ok(await page.locator('#world3dImageryAttribution').isVisible(), 'Esri credit remains when satellite imagery is in use');
+		const imageryDetails = page.locator('#world3dImageryAttribution details');
+		if (viewport.width <= 768 || viewport.height <= 480) {
+			assert.ok(!(await imageryDetails.locator('div').isVisible()));
+			await imageryDetails.locator('summary').click();
+			assert.ok(await imageryDetails.locator('div').isVisible());
+			assert.match(await imageryDetails.locator('div').textContent(), /Earthstar Geographics.*GIS User Community/);
+			await imageryDetails.locator('summary').click();
+		} else {
+			assert.ok(await page.locator('#world3dImageryAttribution .esri-source-names').isVisible());
+		}
 		assert.equal(await page.locator('#world3dZoomIn').isDisabled(), false);
 		await page.waitForFunction(() => document.body.classList.contains('world3d-cab-manual'));
 		await page.waitForFunction(() => {
@@ -514,8 +528,10 @@ async function exerciseCabDashboard(viewport) {
 		assert.equal(await page.evaluate(() => window.state.manualControlState.brakeLevel), 50);
 		await page.locator('#world3dCabScreens').click();
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), false);
+		await page.locator('#world3dMiniMapAttribution').waitFor({ state: 'hidden' });
 		await page.locator('#world3dCabScreens').click();
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), true);
+		await page.locator('#world3dMiniMapAttribution .osm-credit').waitFor({ state: 'visible' });
 		await page.evaluate(() => { window.set3DWindshieldColor('#334455'); window.set3DWindshieldTransparency(85); });
 		assert.equal(await page.locator('#world3dGlass').evaluate(element =>
 			getComputedStyle(element, '::before').opacity), '0.15');

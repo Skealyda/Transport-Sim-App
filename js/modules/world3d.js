@@ -6,6 +6,7 @@ import { createCabMiniMap } from './three-d/cabMiniMap.js';
 import { showWorldNotice, clearWorldNotices } from './three-d/worldNotices.js';
 import { setTargetSpeedDirect, updateAccelerationFromSlider, updateBrakeFromSlider, toggleDoors, emergencyBrake, soundManualHorn, toggleManualAutopilot } from './manualControls.js';
 import { deriveSatelliteScenery, fetchSatelliteMosaic, fetchWorldScenery } from './net/worldScenery.js';
+import { esriAttributions } from './mapAttribution.js';
 
 let view = null;
 let loading = false;
@@ -14,7 +15,7 @@ let geoScenery = null;
 let mapTarget = null;
 let sceneryRequest = 0;
 let satelliteScenery = false;
-let localScenery = false;
+let scenerySource = null;
 let automaticSceneryRoute = null;
 let cabChromeTimer = 0;
 let mobileDriveTimer = 0;
@@ -139,8 +140,10 @@ function showSceneryStatus() {
 		: geoScenery || satelliteScenery
 		? 'Route imagery and OpenStreetMap-derived features are used where available; uncovered areas are procedural.'
 		: 'Route geography loads automatically when available. Use Scenery to replace it with a local OSM-derived GeoJSON extract.';
-	const hasImagery = satelliteScenery && !terrainMode;
-	document.getElementById('world3dAttribution').hidden = !geoScenery && !hasImagery;
+	const hasImagery = satelliteScenery && (!terrainMode || scenerySource === 'satellite');
+	const hasOsm = scenerySource === 'osm' || scenerySource === 'local';
+	document.getElementById('world3dAttribution').hidden = !hasOsm && !hasImagery;
+	document.getElementById('world3dOsmAttribution').hidden = !hasOsm;
 	document.getElementById('world3dImageryAttribution').hidden = !hasImagery;
 }
 
@@ -246,8 +249,9 @@ export async function toggle3DMode() {
 		return;
 	}
 	loading = true;
-	if (!localScenery && automaticSceneryRoute !== state.route) {
+	if (scenerySource !== 'local' && automaticSceneryRoute !== state.route) {
 		geoScenery = null;
+		scenerySource = null;
 		satelliteScenery = false;
 	}
 	automaticSceneryRoute = state.route;
@@ -284,8 +288,9 @@ export async function toggle3DMode() {
 		const center = routePoints[0];
 		fetchWorldScenery(state.route).then(collection => {
 			if (request !== sceneryRequest || view === null || state.is3DMode !== true) return;
-			if (!localScenery && collection?.features?.length) {
+			if (scenerySource !== 'local' && collection?.features?.length) {
 				geoScenery = createGeoScenery(collection);
+				scenerySource = 'osm';
 				view.setGeoScenery(geoScenery);
 			}
 			showSceneryStatus();
@@ -297,10 +302,11 @@ export async function toggle3DMode() {
 			if (imagery?.loaded) {
 				satelliteScenery = true;
 				view.setSatelliteScenery(imagery);
-				if (!geoScenery && !localScenery) {
+				if (!geoScenery) {
 					const derived = deriveSatelliteScenery(imagery, state.route);
 					if (derived.features.length) {
 						geoScenery = createGeoScenery(derived);
+						scenerySource = 'satellite';
 						view.setGeoScenery(geoScenery);
 					}
 				}
@@ -322,6 +328,7 @@ export async function toggle3DMode() {
 }
 
 export function initWorld3DControls() {
+	document.getElementById('world3dImageryAttribution').innerHTML = esriAttributions('World_Imagery').join(' ');
 	for (const name of CAMERA_MODES) {
 		const button = document.getElementById(`world3d${name[0].toUpperCase()}${name.slice(1)}`);
 		if (button) button.onclick = () => setMode(name);
@@ -397,7 +404,7 @@ export function initWorld3DControls() {
 				throw new Error('The extract must contain at most 2,000 features.');
 			}
 			geoScenery = createGeoScenery(collection);
-			localScenery = true;
+			scenerySource = 'local';
 			view?.setGeoScenery(geoScenery);
 			showSceneryStatus();
 		} catch (error) {

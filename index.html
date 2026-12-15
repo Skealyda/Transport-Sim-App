@@ -1370,7 +1370,43 @@
                     </label>
                 </div>
                 <p>These overrides affect the 3D scene only and are saved on this device.</p>
-                <p>Map data: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a>.</p>
+                <p>Map data: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap</a>.</p>
+            </div>
+            <div class="instrument-setting world3d-environment-setting">
+                <label>3D Rail Scenery</label>
+                <div class="world3d-environment-grid world3d-rail-scenery-grid">
+                    <label for="world3dTunnelFrequency">Tunnel frequency
+                        <select id="world3dTunnelFrequency" data-world3d-rail-scenery="tunnelFrequency">
+                            <option value="off">Off</option>
+                            <option value="low">Occasional</option>
+                            <option value="standard" selected>Standard</option>
+                            <option value="high">Frequent</option>
+                        </select>
+                    </label>
+                    <label for="world3dTunnelLength">Tunnel length
+                        <select id="world3dTunnelLength" data-world3d-rail-scenery="tunnelLength">
+                            <option value="short">Short (3-4 km)</option>
+                            <option value="standard" selected>Standard (3-6 km)</option>
+                            <option value="long">Long (4-6 km)</option>
+                        </select>
+                    </label>
+                    <label for="world3dFlyoverFrequency">Flyover frequency
+                        <select id="world3dFlyoverFrequency" data-world3d-rail-scenery="flyoverFrequency">
+                            <option value="off">Off</option>
+                            <option value="low">Occasional</option>
+                            <option value="standard" selected>Standard</option>
+                            <option value="high">Frequent</option>
+                        </select>
+                    </label>
+                    <label for="world3dFlyoverLength">Flyover length
+                        <select id="world3dFlyoverLength" data-world3d-rail-scenery="flyoverLength">
+                            <option value="short">Short (0.4-1 km)</option>
+                            <option value="standard" selected>Standard (0.62-2.8 km)</option>
+                            <option value="long">Long (2-4 km)</option>
+                        </select>
+                    </label>
+                </div>
+                <p>Changes apply to the 3D view and are saved on this device. Structures need enough track to fit without blocking stations or tunnel approaches. Flyover controls do not turn off steel bridges.</p>
             </div>
             <div style="margin-bottom: 20px;">
                 <label for="targetFPSSelect" style="display: block; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: #e2e8f0;">Simulation FPS Limit</label>
@@ -2106,10 +2142,10 @@
 
             <div class="map-credits" role="group" aria-label="Map data credits">
                 <div id="mapTileAttribution"></div>
-                <div id="world3dMiniMapAttribution"></div>
+                <div id="world3dMiniMapAttribution" hidden></div>
                 <div id="world3dAttribution" hidden>
-                    <span id="world3dImageryAttribution" hidden>Imagery &copy; Esri</span>
-                    <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a>
+                    <a id="world3dOsmAttribution" class="osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>&copy; OpenStreetMap</a>
+                    <div id="world3dImageryAttribution" hidden></div>
                 </div>
             </div>
         </div>

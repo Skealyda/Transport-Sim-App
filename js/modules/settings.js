@@ -11,6 +11,7 @@ import { refreshActiveVehicleStyles } from './vehicle.js';
 import { defaultGraphicsQuality, normalizeGraphicsQuality, normalizeRenderDistance, resolveGraphicsQuality } from './graphicsQuality.js';
 import { normalizeBiomeSetting, normalizeBiomeChunkKm } from './three-d/biomes.js';
 import { normalizeCabAppearance, normalizeCabMiniMapSettings } from './three-d/cabAppearance.js';
+import { normalizeRailScenery } from './three-d/railScenerySettings.js';
 import { getLocalClientConfig, saveLocalClientConfig, clearLocalClientConfig } from './net/config.js';
 import { resetGoogleSatelliteConfiguration } from './net/googleTiles.js';
 
@@ -164,6 +165,13 @@ function update3DEnvironmentUI() {
 	document.querySelectorAll('[data-world3d-render-distance]').forEach(select => {
 		select.value = normalizeRenderDistance(environment.renderDistance);
 	});
+	const railScenery = normalizeRailScenery(environment.railScenery);
+	document.querySelectorAll('[data-world3d-rail-scenery]').forEach(select => {
+		const key = select.dataset.world3dRailScenery;
+		select.value = railScenery[key];
+		select.disabled = (key === 'tunnelLength' && railScenery.tunnelFrequency === 'off') ||
+			(key === 'flyoverLength' && railScenery.flyoverFrequency === 'off');
+	});
 	const mode = document.getElementById('world3dTimeMode');
 	const time = document.getElementById('world3dTime');
 	const weather = document.getElementById('world3dWeatherSetting');
@@ -288,6 +296,7 @@ function load3DEnvironmentFromStorage() {
 				biomeChunkKm: normalizeBiomeChunkKm(saved.biomeChunkKm),
 				snowCover: ['auto', 'off', 'light', 'deep'].includes(saved.snowCover) ? saved.snowCover : 'auto',
 				renderDistance: normalizeRenderDistance(saved.renderDistance),
+				railScenery: normalizeRailScenery(saved.railScenery),
 				...normalizeCabAppearance(saved),
 				...normalizeCabMiniMapSettings(saved),
 				hudVisible: saved.hudVisible !== false
@@ -295,7 +304,7 @@ function load3DEnvironmentFromStorage() {
 		}
 	} catch (error) {
 		console.warn('Unable to load 3D environment settings; restoring defaults.', error);
-		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, snowCover: 'auto', renderDistance: 'auto', ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
+		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, snowCover: 'auto', renderDistance: 'auto', railScenery: normalizeRailScenery(), ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
 	}
 	update3DEnvironmentUI();
 }
@@ -803,7 +812,7 @@ function groupSettingsByPurpose() {
 		const text = (element.textContent || '').toLowerCase();
 		const id = element.id || '';
 		if (id === 'careerSettingsSection') return 'Career';
-		if (element.querySelector('#graphicsQualitySelect, #world3dTimeMode, #world3dTime, #world3dWeatherSetting, #world3dBiomeSetting, #world3dBiomeChunkKm, #world3dSnowCover, #world3dHudVisibleSetting, #world3dWindshieldColor, #world3dWindshieldTransparency')) return '3D World';
+		if (element.querySelector('#graphicsQualitySelect, #world3dTimeMode, #world3dTime, #world3dWeatherSetting, #world3dBiomeSetting, #world3dBiomeChunkKm, #world3dSnowCover, #world3dHudVisibleSetting, #world3dWindshieldColor, #world3dWindshieldTransparency, [data-world3d-rail-scenery]')) return '3D World';
 		if (element.querySelector('#voiceAnnouncementsToggle, #ttsVoiceSelect, #trainSoundProfileSelect')) return 'Audio & Announcements';
 		if (element.querySelector('#googleMapsApiKeySetting, #weatherProxyUrlSetting, #routeStorageStatus')) return 'Routes & Integrations';
 		if (element.querySelector('#vehicleSizeSlider, #coachTypeSelect, #stationSizeSlider, #defaultMaxSpeed, #defaultAccelGForce, #defaultDecelGForce, #speedometerModeSelect')) return 'Driving & Simulation';
@@ -834,6 +843,15 @@ function groupSettingsByPurpose() {
 document.addEventListener('DOMContentLoaded', () => {
 	document.querySelectorAll('[data-world3d-render-distance]').forEach(select => select.addEventListener('change', () => {
 		state.world3dEnvironment.renderDistance = normalizeRenderDistance(select.value);
+		persist3DEnvironment();
+		update3DEnvironmentUI();
+	}));
+	document.querySelectorAll('[data-world3d-rail-scenery]').forEach(select => select.addEventListener('change', () => {
+		const environment = state.world3dEnvironment;
+		environment.railScenery = normalizeRailScenery({
+			...environment.railScenery,
+			[select.dataset.world3dRailScenery]: select.value
+		});
 		persist3DEnvironment();
 		update3DEnvironmentUI();
 	}));

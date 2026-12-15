@@ -8,6 +8,11 @@ const route = [
 	{ latlng: { lng: 78.04, lat: 11 }, type: 'waypoint' },
 	{ latlng: { lng: 78.08, lat: 11 }, placeName: 'B', type: 'stop' }
 ];
+const scenicRoute = [0, 0.19, 0.4, 0.63, 1.35].map((offset, index) => ({
+	latlng: { lng: 78 + offset, lat: 11 }, type: index % 2 ? 'stop' : 'waypoint'
+}));
+const scenicWorld = settings => createWorldRoute(scenicRoute, null, true, 10, settings);
+const flyoversOf = world => world.elevated.filter(section => section.kind === 'flyover');
 
 describe('3D world route', () => {
 	it('keeps platform tracks level and maps manual progress to distance', () => {
@@ -37,10 +42,11 @@ describe('3D world route', () => {
 	it('does not make undersized tunnels or bury platforms on short routes', () => {
 		const close = [
 			{ latlng: { lng: 78, lat: 11 } },
-			{ latlng: { lng: 78.018, lat: 11 } }
+			{ latlng: { lng: 78.025, lat: 11 } }
 		];
 		const world = createWorldRoute(close, null, true);
-		expect(world.path.length).toBeLessThan(2000);
+		expect(world.path.length).toBeGreaterThan(2000);
+		expect(world.path.length).toBeLessThan(3000);
 		for (let d = 0; d <= world.path.length; d += 100) {
 			expect(world.heightAt(d)).toBeGreaterThanOrEqual(0);
 			expect(world.isTunnelAt(d)).toBe(false);
@@ -59,7 +65,7 @@ describe('3D world route', () => {
 		expect(world.tunnels.length).toBeGreaterThan(2);
 		expect(new Set(world.tunnels.map(({ start, end }) => Math.round(end - start))).size).toBeGreaterThan(2);
 		for (const { start, end } of world.tunnels) {
-			expect(end - start).toBeGreaterThanOrEqual(2000);
+			expect(end - start).toBeGreaterThanOrEqual(3000);
 			expect(end - start).toBeLessThanOrEqual(6000);
 			expect(world.isTunnelAt((start + end) / 2)).toBe(true);
 		}
@@ -77,6 +83,52 @@ describe('3D world route', () => {
 			expect(world.heightAt((start + end) / 2)).toBeCloseTo(height);
 			expect(world.tunnels.every(tunnel => end < tunnel.surfaceStart || start > tunnel.surfaceEnd)).toBe(true);
 			expect(world.stations.every(station => station.distance + 100 < start || station.distance - 100 > end)).toBe(true);
+		}
+	});
+
+	it('changes tunnel frequency without moving the tunnels shared by adjoining presets', () => {
+		const standard = scenicWorld();
+		const low = scenicWorld({ tunnelFrequency: 'low' });
+		const high = scenicWorld({ tunnelFrequency: 'high' });
+		const off = scenicWorld({ tunnelFrequency: 'off' });
+		expect(low.tunnels.length).toBeLessThan(standard.tunnels.length);
+		expect(standard.tunnels).toEqual(expect.arrayContaining(low.tunnels));
+		expect(high.tunnels.length).toBeGreaterThan(standard.tunnels.length);
+		expect(high.tunnels).toEqual(expect.arrayContaining(standard.tunnels));
+		expect(off.tunnels).toEqual([]);
+		expect(off.portals).toEqual([]);
+		expect(off.boundaries).toEqual(standard.boundaries);
+	});
+
+	it('controls flyover frequency without disabling steel bridges or changing tunnel locations', () => {
+		const standard = scenicWorld();
+		const off = scenicWorld({ flyoverFrequency: 'off', flyoverLength: 'long' });
+		expect(flyoversOf(off)).toEqual([]);
+		expect(off.elevated).toEqual(standard.elevated.filter(section => section.kind === 'bridge'));
+		const low = scenicWorld({ flyoverFrequency: 'low' });
+		const high = scenicWorld({ flyoverFrequency: 'high' });
+		expect(flyoversOf(low).length).toBeLessThan(flyoversOf(standard).length);
+		expect(flyoversOf(high).length).toBeGreaterThan(flyoversOf(standard).length);
+		expect(high.tunnels).toEqual(standard.tunnels);
+	});
+
+	it.each([
+		['short', 3000, 4000, 400, 1000],
+		['long', 4000, 6000, 2000, 4000]
+	])('keeps %s structures within their selected ranges and clear of approaches', (length, tMin, tMax, fMin, fMax) => {
+		const world = scenicWorld({ tunnelLength: length, flyoverLength: length });
+		expect(world.tunnels.length).toBeGreaterThan(0);
+		const flyovers = flyoversOf(world);
+		expect(flyovers.length).toBeGreaterThan(0);
+		for (const { start, end } of world.tunnels) {
+			expect(end - start).toBeGreaterThanOrEqual(tMin);
+			expect(end - start).toBeLessThanOrEqual(tMax);
+		}
+		for (const { start, end } of flyovers) {
+			expect(end - start).toBeGreaterThanOrEqual(fMin);
+			expect(end - start).toBeLessThanOrEqual(fMax);
+			expect(world.stations.every(({ platform }) => end < platform.start || start > platform.end)).toBe(true);
+			expect(world.tunnels.every(tunnel => end < tunnel.surfaceStart || start > tunnel.surfaceEnd)).toBe(true);
 		}
 	});
 

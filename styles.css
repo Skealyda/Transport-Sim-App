@@ -6067,10 +6067,10 @@ body.cockpit {
 }
 .map-credits {
     position: absolute; inset: auto 0 0; z-index: 280;
-    display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 6px;
+    display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 4px;
     pointer-events: none;
     color: #d3dee8;
-    font: 9px/12px 'Segoe UI', sans-serif;
+    font: 12px/1.3 'Segoe UI', sans-serif;
     text-align: right;
     overflow-wrap: anywhere;
 }
@@ -6080,13 +6080,32 @@ body.cockpit {
     max-width: none;
     background: none;
 }
-.map-credits .ol-attribution ul { color: inherit; text-shadow: none; }
-.map-credits .ol-attribution ul, #world3dAttribution { padding: 1px 4px; background: rgba(8, 15, 25, .75); }
+.map-credits .ol-attribution ul { color: inherit; font: inherit; text-shadow: none; }
+.map-credits .ol-attribution ul, #world3dImageryAttribution, #world3dOsmAttribution {
+    padding: 1px 4px; background: rgba(8, 15, 25, .92);
+}
 .map-credits a { pointer-events: auto; }
 .map-credits a, .world3d-environment-setting a { color: var(--ck-accent); }
-#world3dImageryAttribution:not([hidden]) + a { margin-inline-start: .5em; }
+.map-credits [hidden], .esri-source-details { display: none; }
+.esri-sources, #world3dImageryAttribution:not([hidden]) { display: inline-block; }
 #map.is-3d + .map-credits #mapTileAttribution,
-#map:not(.is-3d) + .map-credits #world3dAttribution { display: none; }
+#map:not(.is-3d) + .map-credits :is(#world3dAttribution, #world3dMiniMapAttribution),
+#world3dMiniMapAttribution:not([hidden]):has(.osm-credit) ~ #world3dAttribution #world3dOsmAttribution,
+#world3dMiniMapAttribution:not([hidden]):has(.esri-branding) ~ #world3dAttribution .esri-branding,
+#world3dMiniMapAttribution:not([hidden]):has(.esri-imagery-sources) ~ #world3dAttribution #world3dImageryAttribution { display: none; }
+@media (max-width: 768px), (max-height: 480px) {
+    .esri-source-names { display: none; }
+    .esri-source-details { display: inline-block; }
+    .esri-source-details summary {
+        padding: 4px; cursor: pointer; pointer-events: auto;
+    }
+    .esri-source-details > div {
+        position: absolute; inset: auto 0 100% auto; width: max-content;
+        box-sizing: border-box; max-width: min(100%, 32rem); max-height: 45vh; overflow: auto;
+        padding: 6px 8px; background: #101a26; border: 1px solid #536474; border-radius: 6px;
+        pointer-events: auto;
+    }
+}
 .cockpit button:focus-visible, .cockpit input:focus-visible, .cockpit select:focus-visible {
     outline: 2px solid var(--ck-accent); outline-offset: 3px;
 }
@@ -6706,6 +6725,7 @@ body.cockpit.world3d-cab-manual:has(#manualControlPanel[style*="block"]) .page-c
     gap: 8px;
     margin-top: 8px;
 }
+.world3d-rail-scenery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .world3d-environment-grid label {
     display: grid;
     gap: 5px;
@@ -6828,9 +6848,6 @@ body.world3d-cab-automatic .world3d-cab-stat-screen { grid-row: auto; }
 .world3d-cab-dashboard .world3d-minimap-zoom button { width: 26px; min-height: 26px; padding: 0; font-size: 16px; background: #132630; }
 #world3dMiniMapStatus { position: absolute; left: 3px; bottom: 2px; max-width: calc(100% - 6px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 8px; color: #cadde1; background: rgba(8,21,28,.85); }
 #world3dMobileHint { display: none; }
-#world3dMiniMapAttribution { display: none; }
-#map.is-3d + .map-credits #world3dMiniMapAttribution { display: block; }
-.map-credits #world3dMiniMapAttribution .ol-attribution { position: static; background: none; }
 .world3d-cab-gps strong, .world3d-cab-gps span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .world3d-cab-gps span { color: #a3c6cc; font-size: 11px; }
 .world3d-cab-navigation p { margin: 0; color: #88b5c2; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -7045,7 +7062,7 @@ body:is(.world3d-cab-view, .world3d-passenger-view).world3d-ui-active .world3d-m
     }
     #world3dStatus, #world3dWeather { display: none; }
     .world3d-environment-grid { grid-template-columns: 1fr 1fr; }
-    .world3d-environment-grid label:last-child { grid-column: 1 / -1; }
+    .world3d-environment-grid:not(.world3d-rail-scenery-grid) label:last-child { grid-column: 1 / -1; }
     .world3d-mobile-drive { grid-template-columns: minmax(0, .85fr) minmax(200px, 1.15fr); }
 }
 @media (max-width: 600px) and (orientation: portrait) {

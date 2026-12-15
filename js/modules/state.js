@@ -4,6 +4,8 @@
 // All global `let` variables from scripts.js are consolidated here.
 // Every module imports this object and reads/writes the same references.
 
+import { normalizeRailScenery } from './three-d/railScenerySettings.js';
+
 const state = {
     // ====================================
     // ROUTE STATE
@@ -137,6 +139,7 @@ const state = {
         biome: 'auto',
         biomeChunkKm: 25,
         renderDistance: 'auto',
+        railScenery: normalizeRailScenery(),
         snowCover: 'auto',
         windshieldColor: '#a7d8e8',
         windshieldTransparency: 90,
