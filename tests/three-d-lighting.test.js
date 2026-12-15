@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { createTunnelLining, tunnelAccessLadders, tunnelFinish, tunnelFixture, tunnelLightFade, tunnelProfile, tunnelSigns, tunnelSurfaceLight, tunnelWorkerMotion, tunnelWorkSpots } from '../js/modules/three-d/tunnel.js';
 import { signLabel } from '../js/modules/three-d/trackside.js';
 import { createWorldRoute } from '../js/modules/three-d/worldRoute.js';
+import { createHeadlampPattern, headlampOptics, normalizeHeadlamp } from '../js/modules/three-d/headlamp.js';
 import { nearestTunnelLampDistances, resolveEnvironmentDate, resolveEnvironmentWeather, solarDirection, solarElevation, tunnelLampDistance, tunnelLightingBand } from '../js/modules/three-d/worldView.js';
 
 it('uses UTC and route longitude for daytime and nighttime', () => {
@@ -153,4 +154,39 @@ it('keeps one exit countdown across nearby platforms and identifies a new countd
 	}
 	const next = signs[first.length];
 	expect(next).toMatchObject({ along: 3350.25, tunnelNumber: 2, target: 'EXIT', value: 2850 });
+});
+
+it('aims a wider, dipped low beam and scales lamp output to zero', () => {
+	const low = headlampOptics({ beam: 'low' });
+	const high = headlampOptics({ beam: 'high' });
+	expect(high.reach).toBeGreaterThan(low.reach * 2);
+	expect(high.intensity).toBeGreaterThan(low.intensity * 3);
+	expect(low.angle).toBeGreaterThan(high.angle);
+	expect(low.pitch).toBeGreaterThan(high.pitch);
+	expect(headlampOptics({ beam: 'high', intensity: 50 }).intensity).toBe(high.intensity / 2);
+	expect(headlampOptics({ beam: 'high', intensity: 0 }).intensity).toBe(0);
+});
+
+it('keeps distinct lamp colours and restores safe defaults from old or invalid settings', () => {
+	expect(new Set(['led', 'halogen', 'neon'].map(type => headlampOptics({ type }).colour)).size).toBe(3);
+	expect(normalizeHeadlamp(null)).toEqual({ type: 'led', beam: 'low', intensity: 100 });
+	expect(normalizeHeadlamp({ type: 'constructor', beam: 'unknown', intensity: -10 }))
+		.toEqual({ type: 'led', beam: 'low', intensity: 0 });
+});
+
+it('cuts upward spill in the low-beam projection without cutting the high beam', () => {
+	const samples = beam => {
+		const texture = createHeadlampPattern(THREE, beam);
+		const { data, width } = texture.image;
+		const result = [20, 32, 43].map(row => data[(row * width + width / 2) * 4]);
+		texture.dispose();
+		return result;
+	};
+	const [lowBottom, lowCentre, lowTop] = samples('low');
+	const [highBottom, highCentre, highTop] = samples('high');
+	expect(lowCentre).toBeGreaterThan(lowBottom);
+	expect(lowTop).toBe(0);
+	expect(highCentre).toBeGreaterThan(highTop);
+	expect(highTop).toBeGreaterThan(0);
+	expect(highTop).toBe(highBottom);
 });

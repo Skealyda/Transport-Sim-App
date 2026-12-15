@@ -163,11 +163,12 @@ export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, ra
 
 	const lastCar = Math.max(10, coachCount) - 1;
 	const span = platformSpan(trainCarLength(0) / 2, trainCarOffset(lastCar) + trainCarLength(lastCar) / 2, 190, 5);
+	const platformOverrun = 40;
 	const stations = route.flatMap((point, index) => {
 		if (['waypoint', 'dummy'].includes(point.type || 'stop')) return [];
 		const distance = boundaries[index];
 		return [{ distance, name: point.placeName || point.name || `Station ${index + 1}`, index,
-			platform: { start: distance + span.start, end: distance + span.end } }];
+			platform: { start: distance + span.start, end: distance + Math.max(span.end, platformOverrun) } }];
 	});
 	const segments = route.map(() => []);
 	if (smooth) metadata.forEach((point, vertex) => {

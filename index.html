@@ -1701,6 +1701,24 @@
                             <option value="moor">Moor</option><option value="coast">Coast</option>
                         </select>
                     </label>
+                    <details class="world3d-headlamp">
+                        <summary>Headlamp</summary>
+                        <div class="world3d-headlamp-panel">
+                            <label for="world3dHeadlampType">Lamp
+                                <select id="world3dHeadlampType" data-world3d-headlamp="type">
+                                    <option value="led">LED</option><option value="halogen">Halogen</option><option value="neon">Neon</option>
+                                </select>
+                            </label>
+                            <label for="world3dHeadlampBeam">Beam
+                                <select id="world3dHeadlampBeam" data-world3d-headlamp="beam">
+                                    <option value="low">Low beam</option><option value="high">High beam</option>
+                                </select>
+                            </label>
+                            <label class="world3d-headlamp-slider" for="world3dHeadlampIntensity">Intensity <output id="world3dHeadlampValue" for="world3dHeadlampIntensity">100%</output>
+                                <input id="world3dHeadlampIntensity" type="range" min="0" max="100" step="1" value="100" data-world3d-headlamp="intensity">
+                            </label>
+                        </div>
+                    </details>
                 </div>
                 <span id="world3dWeather" role="status" hidden></span>
                 <input id="world3dDataFile" type="file" accept=".geojson,.json,application/geo+json,application/json" hidden>

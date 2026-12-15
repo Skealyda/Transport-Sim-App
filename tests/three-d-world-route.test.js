@@ -32,8 +32,8 @@ describe('3D world route', () => {
 			for (const { distance, platform } of world.stations) {
 				const rear = distance - trainCarOffset(coachCount - 1) - trainCarLength(coachCount - 1) / 2;
 				expect(platform.start).toBeLessThan(rear);
-				expect(platform.end).toBeGreaterThan(distance + trainCarLength(0) / 2);
-				expect(platform.end - distance).toBeLessThan((platform.end - platform.start) * 0.1);
+				expect(platform.end - (distance + trainCarLength(0) / 2)).toBeGreaterThanOrEqual(30);
+				expect(platform.end - distance).toBeLessThan((platform.end - platform.start) * 0.18);
 				expect(world.heightAt(platform.start)).toBe(world.heightAt(platform.end));
 			}
 		}

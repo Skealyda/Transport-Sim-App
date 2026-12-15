@@ -15,8 +15,18 @@ export function stationBays(length, underground) {
 		const kind = underground
 			? (index === middle ? 'lift' : index < 3 || index % 4 === 2 ? 'name' : index % 4 === 0 ? 'seat' : 'clear')
 			: (index % 4 === 0 ? 'name' : index % 4 === 1 ? 'shelter' : 'clear');
-		return { at: (index + 0.5) * spacing, kind };
+		return { at: (index + 0.5) * spacing, kind: index === 1 && count >= 5 ? 'stairs' : kind };
 	});
+}
+
+export function stationLightFixtures(station, from = station.platform.start, to = station.platform.end) {
+	const first = Math.max(station.platform.start + 4, from);
+	const last = Math.min(station.platform.end - 4, to);
+	const fixtures = [];
+	for (let cell = Math.ceil((first - station.distance) / 12); station.distance + cell * 12 <= last; cell++) {
+		fixtures.push({ along: station.distance + cell * 12, side: cell % 2 === 0 ? 1 : -1 });
+	}
+	return fixtures;
 }
 
 export function signLabel(sign) {

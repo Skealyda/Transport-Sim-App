@@ -21,7 +21,8 @@ import { createGroundCoverModels, generateGroundCover, groundCoverCells } from '
 import { boundaryVariation, createRockGeometries, fieldBoundaryLayout, keepRockCandidate, rockCluster, slopeAt, STEEP_SLOPE } from './outcrops.js';
 import { createBirds } from './birds.js';
 import { createDustEmitter, dustEmissionRate, shouldRaiseDust } from './dust.js';
-import { drawSignFace, spectatorLayout, spectatorSpots, stationBays, waveAngle } from './trackside.js';
+import { drawSignFace, spectatorLayout, spectatorSpots, stationBays, stationLightFixtures, waveAngle } from './trackside.js';
+import { CAB_EYE, createHeadlampHaze, createHeadlampPattern, headlampOptics } from './headlamp.js';
 import { createStreamingQueue } from './streaming.js';
 import { createSpeedBlur, highSpeedDetail, speedBlurStrength } from './motionBlur.js';
 import { offsetPosition } from './pose.js';
@@ -297,10 +298,12 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		scene.add(light);
 		return light;
 	});
-	const headlight = new THREE.SpotLight(0xfff2d0, 0, 220, 0.48, 0.6, 2);
-	headlight.castShadow = false;
-	headlight.target = new THREE.Object3D();
-	scene.add(headlight, headlight.target);
+	const headlight = new THREE.SpotLight(0xe8f5ff, 0);
+	const headlampPatterns = { low: createHeadlampPattern(THREE, 'low'), high: createHeadlampPattern(THREE, 'high') };
+	const headlampHaze = createHeadlampHaze(THREE);
+	const beamDirection = new THREE.Vector3();
+	const forwardAxis = new THREE.Vector3(0, 0, -1);
+	scene.add(headlight, headlight.target, headlampHaze);
 	// Dim blue moonlight; it stays in the scene at zero intensity so lighting never forces a recompile.
 	const moonLight = new THREE.DirectionalLight(0x9db8ff, 0);
 	moonLight.castShadow = false;
@@ -421,6 +424,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		tunnelLining: new THREE.MeshLambertMaterial({ color: 0xb4bbb7, map: concreteTexture, vertexColors: true, emissive: 0x718078, side: THREE.DoubleSide }),
 		stationAccent: new THREE.MeshLambertMaterial({ color: 0x245e75, emissive: 0x15313b }),
 		stationColumn: new THREE.MeshLambertMaterial({ color: 0xe4ded0, emissive: 0x49463b }),
+		stationPaving: new THREE.MeshLambertMaterial({ color: 0xa6b1b3, emissive: 0x383e40 }),
+		stationGlass: new THREE.MeshLambertMaterial({ color: 0x467782, emissive: 0x172f34 }),
+		stationLamp: new THREE.MeshBasicMaterial({ color: 0xffedce }),
 		platform: new THREE.MeshLambertMaterial({ color: 0xbfc4bf, emissive: 0x44443b }),
 		edge: new THREE.MeshBasicMaterial({ color: 0xe6c64f }),
 		lamp: new THREE.MeshBasicMaterial({ color: 0xdcd8c7 }),
@@ -845,27 +851,77 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			return { position: new THREE.Vector3(x, y, 0).applyQuaternion(rotation).add(position),
 				quaternion: rotation.clone().multiply(yawQuaternion(yaw)), scale };
 		}
-		function stationBox(width, height, length, material, x, y, z) {
+		function stationBox(width, height, length, material, x, y, z, yaw = 0, pitch = 0) {
 			if (!parts.has(material)) parts.set(material, []);
-			parts.get(material).push(stationPart(x, y, z, new THREE.Vector3(width, height, length)));
+			const part = stationPart(x, y, z, new THREE.Vector3(width, height, length), yaw);
+			if (pitch) part.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(xAxis, pitch));
+			parts.get(material).push(part);
 		}
 		for (const side of [-1, 1]) {
 			for (let index = 0; index < chunks; index++) {
 				const z = front + (index + 0.5) * segment;
 				const length = segment + 0.22;
 				stationBox(5.3, 1, length, materials.platform, side * 4.65, 0.5, z);
-				stationBox(0.11, 0.025, length, materials.edge, side * 2.18, 1.02, z);
-				stationBox(0.32, 0.025, length, materials.stationColumn, side * 2.48, 1.02, z);
+				stationBox(4.21, 0.045, length, materials.stationPaving, side * 4.9, 1.01, z);
+				stationBox(5.02, 0.014, 0.025, materials.stationColumn, side * 4.74, 1.039, z + segment * 0.49);
+				stationBox(0.10, 0.025, length, materials.stationColumn, side * 2.16, 1.02, z);
+				stationBox(0.38, 0.025, length, materials.edge, side * 2.50, 1.02, z);
+				for (let stud = 0.3; stud < segment; stud += 0.72) {
+					for (const strip of [2.39, 2.59]) {
+						stationBox(0.055, 0.012, 0.08, materials.stationAccent, side * strip, 1.039, z - segment / 2 + stud);
+					}
+				}
+				stationBox(2.02, 0.20, length, materials.stationColumn, side * 4.31, 4.94, z);
+				stationBox(0.12, 0.36, length, materials.stationAccent, side * 3.32, 4.91, z);
+				stationBox(0.065, 0.038, length, materials.stationLamp, side * 3.40, 4.73, z);
 				if (underground) {
 					stationBox(0.28, 4.12, length, materials.stationColumn, side * 7.60, 3.06, z);
-					stationBox(0.06, 0.28, length, materials.stationAccent, side * 7.43, 3.17, z);
+					stationBox(0.06, 0.22, length, materials.stationAccent, side * 7.43, 3.17, z);
 					stationBox(0.08, 0.24, length, materials.dark, side * 7.43, 1.12, z);
+					stationBox(0.07, 1.35, length - 0.08, materials.stationPaving, side * 7.42, 1.94, z);
+					stationBox(0.07, 3.92, 0.08, materials.stationAccent, side * 7.43, 3.04, z + segment * 0.49);
 				}
+			}
+			for (const { along } of stationLightFixtures(station)) {
+				const z = station.distance - along;
+				stationBox(0.68, 0.11, 3.8, materials.dark, side * 4.90, 4.80, z);
+				stationBox(0.49, 0.055, 3.58, materials.stationLamp, side * 4.90, 4.71, z);
 			}
 			for (const { at, kind } of bays) {
 				const z = front + at;
-				if (underground) {
-					stationBox(0.18, 0.12, 4.2, materials.lamp, side * 7.34, 4.80, z);
+				if (kind !== 'stairs') {
+					stationBox(0.24, 3.82, 0.24, materials.stationColumn, side * 5.18, 2.92, z - 3.4);
+					stationBox(0.36, 0.17, 0.36, materials.stationAccent, side * 5.18, 1.14, z - 3.4);
+				}
+				if (kind === 'stairs') {
+					const rise = 0.17, tread = 0.29, count = 15, run = tread * count;
+					const baseY = 1.035, midX = side * 6.12;
+					for (let step = 0; step < count; step++) {
+						const y = baseY + (step + 1) * rise;
+						const stairZ = z + run / 2 - (step + 0.5) * tread;
+						stationBox(1.73, (step + 1) * rise, tread + 0.008, materials.stationColumn, midX, (y + baseY) / 2, stairZ);
+						stationBox(1.70, 0.024, 0.05, materials.dark, midX, y + 0.012, stairZ + tread * 0.35);
+					}
+					const landingY = baseY + count * rise;
+					stationBox(1.96, 0.21, 3.0, materials.stationAccent, midX, landingY - 0.1, z - run / 2 - 1.50);
+					for (const x of [midX - 0.89, midX + 0.89]) {
+						for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+							stationBox(0.065, 0.98, 0.065, materials.rail, x, baseY + fraction * count * rise + 0.49, z + (0.5 - fraction) * run);
+						}
+						stationBox(0.075, 0.075, Math.hypot(run, count * rise), materials.rail,
+							x, baseY + count * rise / 2 + 0.98, z, 0, Math.atan2(count * rise, run));
+						stationBox(0.065, 0.98, 0.065, materials.rail, x, landingY + 0.49, z - run / 2 - 2.9);
+						if (Math.abs(x) < Math.abs(midX)) {
+							stationBox(0.075, 0.075, 2.9, materials.rail, x, landingY + 0.98, z - run / 2 - 1.45);
+						}
+					}
+					const hallZ = z - run / 2 - 1.5;
+					stationBox(0.57, 0.21, 2.23, materials.stationAccent, side * 7.27, landingY - 0.1, hallZ);
+					stationBox(0.26, 2.26, 2.20, materials.stationAccent, side * 7.51, landingY + 1.13, hallZ);
+					stationBox(0.07, 2.02, 1.56, materials.dark, side * 7.36, landingY + 1.01, hallZ);
+					stationBox(0.13, 0.09, 1.58, materials.stationLamp, side * 7.28, landingY + 2.05, hallZ);
+					stationBox(1.94, 0.93, 0.13, materials.stationGlass, midX, landingY + 0.48, z - run / 2 - 2.96);
+					stationBox(1.75, 0.05, 0.095, materials.stationLamp, midX, landingY + 0.94, z - run / 2 - 2.88);
 				}
 				if (kind === 'seat' || kind === 'shelter') {
 					stationBox(0.52, 0.10, 2.7, materials.dark, side * 6.42, 1.48, z);
@@ -885,16 +941,17 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 						stationBox(0.22, 2.46, 0.15, materials.dark, side * 7.02, 2.23, z + door * 1.04);
 					}
 					stationBox(0.10, 0.29, 0.18, materials.dark, side * 7.02, 2.19, z + 1.19);
-					stationBox(0.035, 0.055, 0.055, materials.lamp, side * 6.96, 2.22, z + 1.19);
+					stationBox(0.035, 0.055, 0.055, materials.stationLamp, side * 6.96, 2.22, z + 1.19);
 					stationBox(0.40, 0.035, 1.9, materials.stationColumn, side * 6.96, 1.03, z);
 					stationBox(0.40, 0.024, 1.62, materials.edge, side * 6.64, 1.025, z);
 				}
 			}
-			if (!underground) {
-				for (const { at, kind } of bays) if (kind === 'name') {
-					stationBox(0.10, 0.88, 4.65, materials.dark, side * 6.92, 3.02, front + at);
-					for (const end of [-1, 1]) stationBox(0.13, 2.6, 0.13, materials.dark, side * 6.92, 2.30, front + at + end * 1.9);
-				}
+			for (const { at, kind } of bays) if (kind === 'name') {
+				const yaw = -side * (at < 10 ? Math.PI / 4 : Math.PI / 2);
+				const z = front + at;
+				stationBox(3.36, 0.82, 0.20, materials.dark, side * 4.75, 3.4, z, yaw);
+				stationBox(3.23, 0.035, 0.22, materials.stationLamp, side * 4.75, 3.02, z, yaw);
+				stationBox(0.15, 1.05, 0.15, materials.rail, side * 4.75, 4.25, z);
 			}
 		}
 		for (const [material, transforms] of parts) {
@@ -904,15 +961,19 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		canvas.width = 1024;
 		canvas.height = 320;
 		const ctx = canvas.getContext('2d');
-		ctx.fillStyle = '#122d49';
+		ctx.fillStyle = '#102a40';
 		ctx.fillRect(0, 0, canvas.width, 160);
 		ctx.fillStyle = '#3eaaa0';
 		ctx.fillRect(0, 147, canvas.width, 13);
+		ctx.fillRect(32, 7, 9, 128);
 		ctx.fillStyle = '#ffffff';
-		ctx.font = 'bold 87px sans-serif';
+		ctx.font = '700 74px system-ui, sans-serif';
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
-		ctx.fillText(station.name, 512, 77, 948);
+		ctx.fillText(station.name, 530, 92, 917);
+		ctx.font = '600 24px system-ui, sans-serif';
+		ctx.fillStyle = '#9ee7da';
+		ctx.fillText('RAILWAY STATION', 530, 32, 917);
 		ctx.fillStyle = '#253641';
 		ctx.fillRect(0, 160, canvas.width, 160);
 		ctx.fillStyle = '#fefcf0';
@@ -927,13 +988,16 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			for (const { at, kind } of bays) {
 				if (kind !== 'name' && kind !== 'lift') continue;
 				const lift = kind === 'lift';
-				const { position, quaternion } = stationPart(side * (lift ? 7.03 : underground ? 7.36 : 6.86),
-					lift ? 3.78 : underground ? 3.80 : 3.02, front + at, null, -side * Math.PI / 2);
-				const width = lift ? 2.54 : 4.6, height = lift ? 0.25 : 0.85;
-				for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
-					corner.set((u - 0.5) * width, (v - 0.5) * height, 0).applyQuaternion(quaternion).add(position);
-					positions.push(corner.x, corner.y, corner.z);
-					uvs.push(u, (v + (lift ? 0 : 1)) / 2);
+				const yaw = -side * (!lift && at < 10 ? Math.PI / 4 : Math.PI / 2);
+				const { position, quaternion } = stationPart(side * (lift ? 7.03 : 4.75),
+					lift ? 3.78 : 3.4, front + at, null, yaw);
+				const width = lift ? 2.54 : 3.19, height = lift ? 0.25 : 0.67;
+				for (const face of lift ? [1] : [1, -1]) {
+					for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
+						corner.set(face * (u - 0.5) * width, (v - 0.5) * height, lift ? 0 : face * 0.104).applyQuaternion(quaternion).add(position);
+						positions.push(corner.x, corner.y, corner.z);
+						uvs.push(u, (v + (lift ? 0 : 1)) / 2);
+					}
 				}
 			}
 		}
@@ -1918,6 +1982,19 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		const rails = [], railBases = [], ballast = [], sleepers = [], cutWalls = [], cutFloors = [], fixtures = [], poles = [], wires = [];
 		const tunnelRibs = [], tunnelServices = [], cuttingShoulders = [], tunnelRocks = [];
 		const spans = [], railings = [], bridgeFrames = [];
+		const refugeSide = d => d % 256 === 0 ? 1 : -1;
+		const hasRefuge = d => d % 128 === 0 && world.elevatedAt(d)?.kind === 'flyover' && world.heightAt(d) > 4;
+		const details = new Map();
+		const detailPart = (name, material, t, x, y, z, width, height, length) => {
+			if (!details.has(name)) details.set(name, new Map());
+			const batches = details.get(name);
+			if (!batches.has(material)) batches.set(material, []);
+			batches.get(material).push({
+				position: t.position.clone().add(new THREE.Vector3(x, y, z).applyQuaternion(t.quaternion)),
+				quaternion: t.quaternion,
+				scale: new THREE.Vector3(width, height, length)
+			});
+		};
 		const rearExtent = Math.max(220, (state.trainCoaches?.length || 1) * 23 + 80);
 		const sparse = highSpeed || graphics.sceneDetail < 0.9;
 		const routeStep = sparse ? 12 : 8;
@@ -1942,7 +2019,31 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const at = (x, y) => t.position.clone().add(new THREE.Vector3(x, y, 0).applyQuaternion(t.quaternion));
 				spans.push({ ...t, position: at(0, -0.5), scale: new THREE.Vector3(5.5, 0.88, sectionLength) });
 				for (const side of [-1, 1]) {
-					railings.push({ ...t, position: at(side * 2.67, 0.55), scale: new THREE.Vector3(0.17, 0.35, sectionLength) });
+					if (elevation.kind === 'flyover') {
+						detailPart('flyover-girders', materials.tunnel, t, side * 1.42, -1.07, 0, 0.78, 0.66, sectionLength);
+						detailPart('flyover-girders', materials.dark, t, side * 1.42, -1.42, 0, 0.98, 0.12, sectionLength);
+						detailPart('flyover-walkways', materials.tunnel, t, side * 3.26, -0.16, 0, 1.28, 0.28, sectionLength);
+						const refuge = Math.round(d / 128) * 128;
+						const half = sectionLength / 2;
+						const slot = d - refuge;
+						const opening = refuge >= Math.max(0, start) && refuge < end &&
+							hasRefuge(refuge) && refugeSide(refuge) === side && Math.abs(slot) < half + 2.12;
+						const guards = opening
+							? [[-half, Math.min(half, slot - 2.12)], [Math.max(-half, slot + 2.12), half]]
+							: [[-half, half]];
+						for (const [from, to] of guards) {
+							if (to <= from) continue;
+							for (const y of [0.13, 0.59, 1.06]) {
+								detailPart('flyover-walkways', y < 0.2 ? materials.tunnel : materials.dark,
+									t, side * 3.83, y, (from + to) / 2, 0.095, y < 0.2 ? 0.3 : 0.065, to - from);
+							}
+							for (const z of [-routeStep / 3, 0, routeStep / 3]) {
+								if (z >= from && z <= to) detailPart('flyover-walkways', materials.dark, t, side * 3.82, 0.54, z, 0.073, 1.12, 0.073);
+							}
+						}
+					} else {
+						railings.push({ ...t, position: at(side * 2.67, 0.55), scale: new THREE.Vector3(0.17, 0.35, sectionLength) });
+					}
 					if (elevation.kind === 'bridge' && height > 3) {
 						const angle = Math.atan2(2.6, routeStep) * (Math.round(d / routeStep) % 2 ? 1 : -1);
 						bridgeFrames.push({ ...t, position: at(side * 2.56, 1.8),
@@ -1973,10 +2074,19 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				}
 				if (tunnelLightingBand(d, world.stations) !== 3) {
 					for (const side of [-1, 1]) {
-						const service = new THREE.Vector3(side * 7.71, 2.65, 0).applyQuaternion(t.quaternion);
-						tunnelRibs.push({ ...t, position: t.position.clone().add(service), scale: new THREE.Vector3(0.13, 0.14, sectionLength) });
 						const walkway = new THREE.Vector3(side * 6.9, 0.14, 0).applyQuaternion(t.quaternion);
 						tunnelServices.push({ ...t, position: t.position.clone().add(walkway), scale: new THREE.Vector3(1.3, 0.3, sectionLength) });
+						if (world.stations.some(station => platformGap(d, station) < routeStep / 2)) continue;
+						detailPart('tunnel-handrails', materials.rail, t, side * 6.30, 1.25, 0, 0.07, 0.07, sectionLength);
+						detailPart('tunnel-handrails', materials.dark, t, side * 6.30, 0.77, 0, 0.085, 0.96, 0.12);
+						for (const y of [2.65, 2.92]) {
+							detailPart('tunnel-conduits', y < 2.8 ? materials.dark : materials.rail,
+								t, side * 7.62, y, 0, 0.12, 0.11, sectionLength);
+						}
+						detailPart('tunnel-drains', materials.dark, t, side * 5.88, 0.018, 0, 0.34, 0.07, sectionLength);
+						for (let slot = -2; slot <= 2; slot++) {
+							detailPart('tunnel-drains', materials.rail, t, side * 5.88, 0.056, slot * 0.13, 0.30, 0.022, 0.055);
+						}
 					}
 				}
 			} else {
@@ -1987,10 +2097,41 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			}
 		}
 		for (let d = Math.max(0, Math.ceil(start / 32) * 32); d < end; d += 32) {
-			if (!world.elevatedAt(d) || world.heightAt(d) < 1.1) continue;
+			const elevation = world.elevatedAt(d);
+			if (!elevation || world.heightAt(d) < 1.1) continue;
 			const pier = transformAt(d);
 			const ground = localGround(pier.position.x, pier.position.z);
 			const height = pier.position.y - ground;
+			if (elevation.kind === 'flyover' && world.heightAt(d) > 2.3) {
+				const level = { ...pier, position: pier.position.clone().setY(ground),
+					quaternion: yawQuaternion(-world.path.poseAt(d, 2).bearing * DEG) };
+				if (height > 2.3) {
+					detailPart('flyover-piers', materials.tunnel, level, 0, 0.23, 0, 3.8, 0.52, 2.7);
+					detailPart('flyover-piers', materials.wall, level, 0, (height - 1.5) / 2, 0, 1.62, height - 1.5, 1.72);
+					detailPart('flyover-piers', materials.tunnel, level, 0, height - 1.60, 0, 4.10, 0.66, 2.05);
+					for (const side of [-1, 1]) {
+						detailPart('flyover-piers', materials.dark, level, side * 1.42, height - 1.31, 0, 0.49, 0.18, 0.6);
+					}
+				}
+				if (d % 96 === 0) {
+					detailPart('flyover-expansion-joints', materials.dark, pier, 0, 0.025, 0, 7.61, 0.04, 0.18);
+					for (const side of [-1, 1]) {
+						detailPart('flyover-expansion-joints', materials.rail, pier, side * 3.23, 0.055, 0, 1.1, 0.026, 0.28);
+					}
+				}
+				if (hasRefuge(d)) {
+					const side = refugeSide(d);
+					detailPart('flyover-refuges', materials.tunnel, pier, side * 4.35, -0.11, 0, 1.33, 0.31, 4.4);
+					for (const y of [0.54, 1.06]) detailPart('flyover-refuges', materials.dark, pier, side * 4.95, y, 0, 0.08, 0.10, 4.35);
+					for (const z of [-2.13, 2.13]) {
+						for (const y of [0.54, 1.06]) detailPart('flyover-refuges', materials.dark, pier, side * 4.38, y, z, 1.15, 0.10, 0.08);
+						detailPart('flyover-refuges', materials.dark, pier, side * 4.95, 0.45, z, 0.11, 1.0, 0.11);
+					}
+					detailPart('flyover-refuges', materials.edge, pier, side * 4.84, 0.50, 0, 0.14, 0.19, 0.76);
+				}
+				continue;
+			}
+			if (height < 0.65) continue;
 			spans.push({ ...pier, position: pier.position.clone().setY(ground + height / 2 - 0.25),
 				quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(1.65, height, 1.65) });
 		}
@@ -2005,6 +2146,23 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		build.maintenance = maintenance;
 		scenery.userData.ladderCount = ladders.length;
 		const serviceFixtures = [...maintenance, ...ladders];
+		for (let d = Math.max(0, Math.ceil(start / 16) * 16); d <= Math.min(end, world.path.length); d += 16) {
+			if (d % 192 === 0) yield;
+			if (!world.isTunnelAt(d) || world.stations.some(station => platformGap(d, station) < 10)) continue;
+			const t = transformAt(d);
+			for (const side of [-1, 1]) {
+				detailPart('tunnel-reflectors', materials.dark, t, side * 6.29, 1.03, 0, 0.12, 0.19, 0.15);
+				detailPart('tunnel-reflectors', materials.edge, t, side * 6.29, 1.03, -0.082, 0.103, 0.13, 0.022);
+				detailPart('tunnel-reflectors', materials.edge, t, side * 6.29, 1.03, 0.082, 0.103, 0.13, 0.022);
+			}
+			if (d % 96 !== 0 || !serviceAreaClear({ along: d }) ||
+				serviceFixtures.some(spot => Math.abs(spot.along - d) < 10)) continue;
+			const side = d % 192 === 0 ? 1 : -1;
+			detailPart('tunnel-emergency-cabinets', materials.dark, t, side * 7.45, 1.54, 0, 0.29, 1.20, 1.40);
+			detailPart('tunnel-emergency-cabinets', materials.roof, t, side * 7.28, 1.54, 0, 0.07, 1.04, 1.22);
+			detailPart('tunnel-emergency-cabinets', materials.stationLamp, t, side * 7.21, 2.28, 0, 0.08, 0.08, 0.75);
+			detailPart('tunnel-emergency-cabinets', materials.stationColumn, t, side * 7.22, 1.72, 0, 0.06, 0.22, 0.34);
+		}
 		function fixtureParts({ along, side }) {
 			const t = transformAt(along);
 			return (list, x, y, z, width, height, length, colour) => list.push({
@@ -2053,7 +2211,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		for (let lampCell = Math.max(0, Math.floor(start / 32)); lampCell <= Math.ceil(end / 32); lampCell++) {
 			if (lampCell % 16 === 0) yield;
 			const d = tunnelLampDistance(lampCell);
-			if (d < start || d > end || d > world.path.length || !world.isTunnelAt(d)) continue;
+			if (d < start || d > end || d > world.path.length || !world.isTunnelAt(d) ||
+				world.stations.some(station => platformGap(d, station) <= 0)) continue;
 			const fixture = tunnelFixture(d, world.stations, world.tunnels);
 			const t = transformAt(d);
 			const position = t.position.clone().add(new THREE.Vector3(fixture.x, fixture.y, 0).applyQuaternion(t.quaternion));
@@ -2070,6 +2229,21 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		}
 		for (const [list, material] of [[ballast, materials.ballast], [rails, materials.rail], [railBases, materials.rail], [sleepers, materials.sleeper], [cutWalls, materials.tunnel], [cutFloors, materials.tunnel], [cuttingShoulders, materials.hill], [fixtures, materials.lamp], [poles, materials.dark], [wires, materials.dark], [tunnelRibs, materials.dark], [tunnelServices, materials.rail], [spans, materials.wall], [railings, materials.dark], [bridgeFrames, materials.rail]]) {
 			addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), material, list);
+			yield;
+		}
+		scenery.userData.structureDetails = {};
+		const detailsByMaterial = new Map();
+		for (const [name, batches] of details) {
+			let count = 0;
+			for (const [material, instances] of batches) {
+				if (!detailsByMaterial.has(material)) detailsByMaterial.set(material, []);
+				detailsByMaterial.get(material).push(...instances);
+				count += instances.length;
+			}
+			scenery.userData.structureDetails[name] = count;
+		}
+		for (const [material, instances] of detailsByMaterial) {
+			addInstances(scenery, new THREE.BoxGeometry(1, 1, 1), material, instances).receiveShadow = true;
 			yield;
 		}
 		const lining = new THREE.Mesh(createTunnelLining(THREE, world, start - routeStep / 2, end + routeStep / 2, transformAt), materials.tunnelLining);
@@ -2496,21 +2670,53 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			skyUniforms.sunsetPink.value.setHex(0xe98aa6).multiplyScalar(warmLight);
 			skyUniforms.glowIntensity.value = daylight * (0.12 + 0.7 * sunset) * (overcast ? 0.2 : 1);
 			renderer.toneMappingExposure = THREE.MathUtils.lerp(1.05, 0.92, shelter);
-			headlight.position.copy(vehicle).add(new THREE.Vector3(0, 2.2, 0));
-			headlight.target.position.copy(transformAt(distance + 100, 1.2).position);
-			headlight.intensity = THREE.MathUtils.lerp(120 + (1 - daylight) * 200, 300, world.tunnelBlendAt(distance));
-			headlight.target.updateMatrixWorld();
+			const optics = headlampOptics(environment.headlamp);
+			headlight.position.set(CAB_EYE.x, CAB_EYE.y, CAB_EYE.z).applyQuaternion(vehicleTransform.quaternion).add(vehicle);
+			beamDirection.set(0, -optics.pitch, -1).normalize().applyQuaternion(vehicleTransform.quaternion);
+			headlight.target.position.copy(headlight.position).addScaledVector(beamDirection, optics.reach);
+			headlight.color.setHex(optics.colour);
+			headlight.map = headlampPatterns[optics.beam];
+			headlight.distance = optics.reach;
+			headlight.angle = optics.angle;
+			headlight.penumbra = optics.penumbra;
+			headlight.intensity = optics.intensity;
+			train.children[0].userData.setHeadlamp(optics.colour, optics.intensity);
+			const haze = (/fog|mist/i.test(weatherKey || '') ? 0.20 : overcast ? 0.052 : 0.009) +
+				world.tunnelBlendAt(distance) * 0.035;
+			headlampHaze.visible = haze * optics.intensity > 30;
+			if (headlampHaze.visible) {
+				const length = Math.min(34, optics.reach * 0.26);
+				const radius = Math.tan(optics.angle) * length;
+				headlampHaze.position.copy(headlight.position);
+				headlampHaze.quaternion.setFromUnitVectors(forwardAxis, beamDirection);
+				headlampHaze.scale.set(radius, radius, length);
+				headlampHaze.material.uniforms.tint.value.copy(headlight.color);
+				headlampHaze.material.uniforms.density.value = haze * Math.sqrt(optics.intensity / 19600);
+			}
 			const lightDistance = Math.max(0, Math.min(world.path.length, cameraDistance));
-			const activeLamps = nearestTunnelLampDistances(lightDistance, tunnelLights.length).sort((a, b) => a - b);
+			const stationLamps = world.stations.flatMap(station => stationLightFixtures(station, cameraDistance - 26, cameraDistance + 26));
+			const activeLamps = [
+				...stationLamps.map(({ along, side }) => ({
+					along, x: side * 4.90, y: 4.50, colour: 0xffedce,
+					intensity: 145 * THREE.MathUtils.lerp(1, 0.11 + (1 - daylight) * 0.64, 1 - world.tunnelBlendAt(along)) *
+						(1 - THREE.MathUtils.smoothstep(Math.abs(cameraDistance - along), 11, 23))
+				})),
+				...nearestTunnelLampDistances(lightDistance, tunnelLights.length).flatMap(along => {
+					if (along > world.path.length || !world.isTunnelAt(along) ||
+						world.stations.some(station => platformGap(along, station) <= 0)) return [];
+					const fixture = tunnelFixture(along, world.stations, world.tunnels);
+					return [{ along, x: fixture.x * 0.65, y: fixture.y - 0.55, colour: fixture.colour,
+						intensity: fixture.intensity * fixture.strength * tunnelLightFade(lightDistance, along) }];
+				})
+			].sort((a, b) => Math.abs(a.along - cameraDistance) - Math.abs(b.along - cameraDistance));
 			for (let index = 0; index < tunnelLights.length; index++) {
-				const lampDistance = activeLamps[index] ?? cameraDistance;
-				const fixture = tunnelFixture(lampDistance, world.stations, world.tunnels);
-				const t = transformAt(lampDistance);
-				tunnelLights[index].position.copy(t.position).add(new THREE.Vector3(fixture.x * 0.65, fixture.y - 0.55, 0).applyQuaternion(t.quaternion));
-				tunnelLights[index].color.setHex(fixture.colour);
-				tunnelLights[index].intensity = lampDistance <= world.path.length && world.isTunnelAt(lampDistance)
-					? fixture.intensity * fixture.strength * tunnelLightFade(lightDistance, lampDistance) : 0;
-				tunnelLights[index].userData.distance = lampDistance;
+				const light = tunnelLights[index], fixture = activeLamps[index];
+				light.intensity = fixture?.intensity ?? 0;
+				if (!fixture) continue;
+				const t = transformAt(fixture.along);
+				light.position.set(fixture.x, fixture.y, 0).applyQuaternion(t.quaternion).add(t.position);
+				light.color.setHex(fixture.colour);
+				light.userData.distance = fixture.along;
 			}
 			precipitation.visible = shelter < 1 && /rain|drizzle|thunder|snow/i.test(weatherKey || '');
 			precipitation.material.opacity = 0.7 * (1 - shelter);
@@ -2560,7 +2766,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			if (mode === 'cab') {
 				camera.fov = cabFov;
 				camera.updateProjectionMatrix();
-				camera.position.copy(vehicle).add(new THREE.Vector3(0, 3.7, -7).applyQuaternion(vehicleTransform.quaternion));
+				camera.position.copy(vehicle).add(new THREE.Vector3(CAB_EYE.x, CAB_EYE.y, CAB_EYE.z).applyQuaternion(vehicleTransform.quaternion));
 				cameraGoalTarget.copy(transformAt(distance + 60, 3.3).position);
 			} else if (mode === 'passenger') {
 				camera.fov = passengerFov;
@@ -2918,6 +3124,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			gradePercent: (world?.gradeAt(world.distanceAt(state.index, state.progress)) || 0) * 100,
 			tunnelLights: tunnelLights.filter(light => light.intensity > 0).map(light => ({ distance: light.userData.distance, intensity: light.intensity })),
 			headlightIntensity: headlight.intensity,
+			headlampRange: headlight.distance,
+			headlampCameraGap: headlight.position.distanceTo(camera.position),
+			structureDetails: scenery?.userData.structureDetails || {},
 			dynamicLights: tunnelLights.filter(light => light.intensity > 0).length + (headlight.intensity > 0 ? 1 : 0),
 			visibleStationCount: scenery?.children.filter(child => Number.isInteger(child.userData.stationIndex)).length || 0,
 			satelliteTiles: satelliteScenery?.loaded || 0,
@@ -2938,6 +3147,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			renderer.domElement.removeEventListener('pointercancel', pointerUp);
 			disposeGroup(scenery);
 			disposeGroup(train);
+			disposeGroup(headlampHaze);
+			Object.values(headlampPatterns).forEach(texture => texture.dispose());
 			state.worldSatelliteMosaic = null;
 			passengerBodyGeometry.dispose();
 			passengerHeadGeometry.dispose();

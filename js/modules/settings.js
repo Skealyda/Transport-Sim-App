@@ -12,6 +12,7 @@ import { defaultGraphicsQuality, normalizeGraphicsQuality, normalizeRenderDistan
 import { normalizeBiomeSetting, normalizeBiomeChunkKm } from './three-d/biomes.js';
 import { normalizeCabAppearance, normalizeCabMiniMapSettings } from './three-d/cabAppearance.js';
 import { normalizeRailScenery } from './three-d/railScenerySettings.js';
+import { normalizeHeadlamp } from './three-d/headlamp.js';
 import { getLocalClientConfig, saveLocalClientConfig, clearLocalClientConfig } from './net/config.js';
 import { resetGoogleSatelliteConfiguration } from './net/googleTiles.js';
 
@@ -162,6 +163,12 @@ function persist3DEnvironment() {
 
 function update3DEnvironmentUI() {
 	const environment = state.world3dEnvironment;
+	const headlamp = normalizeHeadlamp(environment.headlamp);
+	document.querySelectorAll('[data-world3d-headlamp]').forEach(control => {
+		control.value = String(headlamp[control.dataset.world3dHeadlamp]);
+	});
+	const headlampValue = document.getElementById('world3dHeadlampValue');
+	if (headlampValue) headlampValue.textContent = `${headlamp.intensity}%`;
 	document.querySelectorAll('[data-world3d-render-distance]').forEach(select => {
 		select.value = normalizeRenderDistance(environment.renderDistance);
 	});
@@ -297,6 +304,7 @@ function load3DEnvironmentFromStorage() {
 				snowCover: ['auto', 'off', 'light', 'deep'].includes(saved.snowCover) ? saved.snowCover : 'auto',
 				renderDistance: normalizeRenderDistance(saved.renderDistance),
 				railScenery: normalizeRailScenery(saved.railScenery),
+				headlamp: normalizeHeadlamp(saved.headlamp),
 				...normalizeCabAppearance(saved),
 				...normalizeCabMiniMapSettings(saved),
 				hudVisible: saved.hudVisible !== false
@@ -841,6 +849,16 @@ function groupSettingsByPurpose() {
 
 // Close settings dialog on outer click
 document.addEventListener('DOMContentLoaded', () => {
+	document.querySelectorAll('[data-world3d-headlamp]').forEach(control => {
+		control.addEventListener(control.type === 'range' ? 'input' : 'change', () => {
+			const environment = state.world3dEnvironment;
+			environment.headlamp = normalizeHeadlamp({
+				...environment.headlamp, [control.dataset.world3dHeadlamp]: control.value
+			});
+			persist3DEnvironment();
+			update3DEnvironmentUI();
+		});
+	});
 	document.querySelectorAll('[data-world3d-render-distance]').forEach(select => select.addEventListener('change', () => {
 		state.world3dEnvironment.renderDistance = normalizeRenderDistance(select.value);
 		persist3DEnvironment();

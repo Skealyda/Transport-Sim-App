@@ -1,3 +1,5 @@
+import { HEADLAMP_Y, HEADLAMP_Z } from './headlamp.js';
+
 export const trainCarLength = index => index ? 22 : 18;
 export const trainCarOffset = index => index ? 20 + (index - 1) * 23 : 0;
 
@@ -173,10 +175,19 @@ export function createProceduralTrain(THREE, coachCount, colors = {}) {
 		part(pantograph, geometries.box, materials.steel, [0.35, 0.72, 0], [0.09, 1.55, 0.09], [0, 0, 0.45], 'pantograph-right-arm');
 		box(pantograph, [1.3, 0.08, 0.12], [0, 1.38, 0], materials.steel, 'pantograph-contact-strip');
 
-		instances(body, geometries.box, materials.headlight, [
-			{ position: [-0.92, 2.28, -8.69], scale: [0.38, 0.3, 0.06] },
-			{ position: [0.92, 2.28, -8.69], scale: [0.38, 0.3, 0.06] }
-		], 'locomotive-headlights');
+		const lampRings = [-0.29, 0.29].map(x => ({
+			position: [x, HEADLAMP_Y, HEADLAMP_Z + 0.10], scale: [0.231, 0.21, 0.231], rotation: [Math.PI / 2, 0, 0]
+		}));
+		instances(body, geometries.wheel, materials.dark, lampRings, 'headlamp-housings');
+		instances(body, geometries.wheel, materials.steel, lampRings.map(lamp => ({
+			...lamp, position: [lamp.position[0], HEADLAMP_Y, HEADLAMP_Z + 0.035], scale: [0.2, 0.1, 0.2]
+		})), 'headlamp-bezels');
+		instances(body, geometries.wheel, materials.headlight, lampRings.map(lamp => ({
+			...lamp, position: [lamp.position[0], HEADLAMP_Y, HEADLAMP_Z], scale: [0.165, 0.055, 0.165]
+		})), 'locomotive-headlights');
+		body.userData.setHeadlamp = (colour, intensity) => {
+			materials.headlight.color.setHex(intensity ? colour : 0x556467).multiplyScalar(intensity ? 0.55 + intensity / 4900 : 1);
+		};
 		instances(body, geometries.box, materials.redLamp, [
 			{ position: [-0.92, 2.28, 8.69], scale: [0.25, 0.2, 0.06] },
 			{ position: [0.92, 2.28, 8.69], scale: [0.25, 0.2, 0.06] }

@@ -6450,7 +6450,6 @@ body.cockpit {
     .cockpit .control-dashboard .compact-actions, .cockpit .control-dashboard .action-row { margin: 0; padding: 0; background: none; border: 0; }
     .cockpit .control-dashboard .action-row { display: flex; flex-direction: column; gap: 6px; }
     .cockpit .control-dashboard .control-action-btn { min-width: 40px; min-height: 34px; padding: 2px; }
-    .cockpit:has(#manualControlPanel[style*="block"]:not(.minimized)) .page-container { padding-bottom: 136px; }
     /* Phone: the map fills the viewport behind the compact toolbar. */
     body.cockpit { padding: 0; min-height: 0; height: 100dvh; overflow: hidden; }
     .cockpit .page-container { display: flex; flex-direction: column; height: 100%; }
@@ -6663,7 +6662,6 @@ body.world3d-cab-manual .manual-compact-restore { display: none !important; }
         left: 50% !important; right: auto !important; width: min(340px, calc(100vw - 16px)) !important; overflow: visible;
     }
     body.cockpit.world3d-cab-manual:has(#manualControlPanel[style*="block"]) .page-container { padding-bottom: 0; }
-    .cockpit:has(#manualControlPanel[style*="block"]:not(.minimized)) .page-container { padding-bottom: min(265px, 46dvh); }
 }
 @media (max-width: 768px) and (max-height: 420px) {
     .cockpit .control-dashboard .dashboard-content {
@@ -6899,10 +6897,46 @@ body.world3d-cab-automatic .world3d-cab-stat-screen { grid-row: auto; }
 .world3d-quick-environment { display: flex; gap: 6px; padding: 3px; border-radius: 7px; background: rgba(5,12,21,.84); pointer-events: auto; }
 .world3d-quick-environment label { display: flex; align-items: center; gap: 4px; color: #bad5de; font-size: 10px; }
 .world3d-quick-environment select { min-width: 0; width: 105px; min-height: 28px; padding: 2px; border: 1px solid #42616b; border-radius: 5px; color: #defaff; background: #132630; font-size: 11px; }
+.world3d-headlamp { position: relative; flex: none; align-self: end; }
+.world3d-headlamp summary {
+    box-sizing: border-box; min-height: 28px; padding: 6px;
+    border: 1px solid #42616b; border-radius: 5px; color: #defaff; background: #132630;
+    font-size: 11px; white-space: nowrap; cursor: pointer;
+}
+.world3d-headlamp-panel {
+    position: absolute; top: calc(100% + 5px); right: 0; z-index: 2; display: grid; gap: 8px;
+    width: 174px; padding: 8px; border: 1px solid #42616b; border-radius: 7px; background: #0c1c28;
+}
+.world3d-headlamp-panel label { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+.world3d-headlamp-panel input { grid-column: 1 / -1; width: 100%; min-width: 0; margin: 0; accent-color: #62e1d8; }
 @media (max-width: 768px) {
     .world3d-quick-environment { width: min(100%, 390px); box-sizing: border-box; justify-content: flex-end; padding-right: 50px; }
-    .world3d-quick-environment label { min-width: 0; flex: 1; flex-direction: column; align-items: stretch; gap: 1px; }
-    .world3d-quick-environment select { width: 100%; min-height: 26px; }
+    .world3d-quick-environment > label { min-width: 0; flex: 1; flex-direction: column; align-items: stretch; gap: 1px; }
+    .world3d-quick-environment > label select, .world3d-headlamp summary { min-height: 26px; }
+    .world3d-quick-environment > label select { width: 100%; }
+    .world3d-headlamp summary { padding: 5px 3px; list-style: none; }
+    .world3d-headlamp summary::-webkit-details-marker { display: none; }
+}
+
+@media (max-width: 768px), (max-height: 500px) and (orientation: landscape) {
+    .cockpit:has(#manualControlPanel[style*="block"]) .map-frame { min-height: 0; }
+    body.cockpit #manualControlPanel[style*="block"]:is(.control-dashboard, .minimized) {
+        position: relative !important; inset: auto !important; order: 1; flex: 0 0 auto;
+        box-sizing: border-box; width: auto !important; height: auto !important;
+        min-width: 0; margin: 4px 6px max(4px, env(safe-area-inset-bottom, 0px));
+        max-height: 45dvh !important;
+    }
+    body.cockpit #manualControlPanel[style*="block"].minimized {
+        align-self: end; width: min(250px, calc(100% - 12px)) !important; margin-top: 27px;
+    }
+    .world3d-cab-driver, .world3d-cab-navigation { isolation: isolate; }
+    .world3d-cab-driver { z-index: 1; }
+    .world3d-cab-limit { min-width: 0; grid-template-columns: auto minmax(0, 1fr) auto; }
+    .world3d-cab-limit span { min-width: 0; }
+    .world3d-cab-limit button { min-width: 27px; }
+    .world3d-cab-limit input { box-sizing: border-box; appearance: textfield; }
+    .world3d-cab-limit input::-webkit-inner-spin-button,
+    .world3d-cab-limit input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 }
 
 .world3d-mobile-drive[hidden] { display: none; }

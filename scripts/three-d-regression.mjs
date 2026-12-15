@@ -108,8 +108,8 @@ async function exercise(viewport) {
 			window.state.world3D.getStats().distance === 0);
 		const stationStats = await page.evaluate(() => window.state.world3D.getStats());
 		assert.ok(stationStats.visibleStationCount > 0);
-		assert.ok(stationStats.stationMeshCount <= stationStats.visibleStationCount * 7,
-			'station structures are batched into at most seven meshes per platform');
+		assert.ok(stationStats.stationMeshCount <= stationStats.visibleStationCount * 10,
+			'station structures remain batched by material instead of drawing each fixture');
 		assert.ok(stationStats.drawCalls < 180, '3D draw calls stay within the scene budget');
 		assert.ok(stationStats.triangles < 500000, '3D triangle count stays within the scene budget');
 		assert.ok(stationStats.dynamicLights <= 4, '3D tunnel lighting uses at most three local fills and one headlight');
@@ -132,7 +132,8 @@ async function exercise(viewport) {
 			'tunnel lighting avoids six-pass point-light shadows');
 		const initialLights = await page.evaluate(() => window.state.world3D.getStats().tunnelLights);
 		assert.ok(initialLights.length <= 3, 'tunnel lighting uses a bounded local light budget');
-		assert.ok(initialLights.some(light => light.distance === 0 && light.intensity > 0), 'station light is on while stopped');
+		assert.ok(initialLights.some(light => light.distance < 0 && light.intensity > 65),
+			'station fills stay lit behind the stopped locomotive in chase view');
 		const oldFrame = await page.evaluate(() => {
 			window.state.progress = 0.05;
 			return window.state.world3D.getStats().frames;
@@ -491,8 +492,14 @@ async function exerciseCabDashboard(viewport) {
 			manual.startManualSimulation(state.route, 'train', 120, 3);
 			manual.pauseSimulation();
 			state.progress = 0.08;
-			await window.toggle3DMode();
 		});
+		if (viewport.width <= 768 || viewport.height <= 500) {
+			const map = await page.locator('#map').boundingBox();
+			const drive = await page.locator('#manualControlPanel').boundingBox();
+			assert.ok(drive.y >= map.y + map.height - 1, 'mobile 2D drive controls have their own space below the map HUD');
+			await page.locator('#targetSpeedInput').click({ trial: true });
+		}
+		await page.evaluate(() => window.toggle3DMode());
 		await page.waitForFunction(() => window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
 		await page.waitForFunction(() => {
 			const stats = window.state.world3D.getStats();
@@ -507,7 +514,27 @@ async function exerciseCabDashboard(viewport) {
 			const toolbar = await page.locator('#toolbarBar').boundingBox();
 			const controls = await page.locator('#world3dControls').boundingBox();
 			assert.ok(controls.y >= toolbar.y + toolbar.height, '3D controls clear the mobile toolbar');
+			for (const id of ['world3dMobileLimitDown', 'world3dMobileLimit', 'world3dMobileLimitUp', 'world3dCabPower', 'world3dCabBrake']) {
+				await page.locator(`#${id}`).click({ trial: true });
+			}
 		}
+		const headlampMenu = page.locator('.world3d-headlamp summary');
+		await headlampMenu.click();
+		await page.locator('#world3dHeadlampType').selectOption('halogen');
+		await page.locator('#world3dHeadlampBeam').selectOption('high');
+		await page.locator('#world3dHeadlampIntensity').fill('50');
+		await page.waitForFunction(() => {
+			const stats = window.state.world3D.getStats();
+			return stats.headlampRange === 230 && stats.headlightIntensity === 7546;
+		});
+		assert.ok(await page.evaluate(() => window.state.world3D.getStats().headlampCameraGap) < 0.05,
+			'the headlamp beam starts at the cab camera');
+		assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('transportSimulator_3dEnvironment_v1')).headlamp),
+			{ type: 'halogen', beam: 'high', intensity: 50 });
+		await page.locator('#world3dHeadlampType').selectOption('led');
+		await page.locator('#world3dHeadlampBeam').selectOption('low');
+		await page.locator('#world3dHeadlampIntensity').fill('100');
+		await headlampMenu.click();
 		assert.ok(await page.locator('#world3dMobileDrive').isVisible());
 		assert.ok(!(await page.locator('#manualControlPanel').isVisible()), 'only the flat dashboard accepts driving input');
 		assert.equal(await page.locator('#world3dGlass').evaluate(element =>
