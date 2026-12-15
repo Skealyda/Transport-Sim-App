@@ -9,7 +9,7 @@ import { deriveSatelliteScenery, fetchSatelliteMosaic, fetchWorldScenery } from 
 
 let view = null;
 let loading = false;
-let mode = 'chase';
+let mode = 'cab';
 let geoScenery = null;
 let mapTarget = null;
 let sceneryRequest = 0;
@@ -85,6 +85,7 @@ function updateCabDashboard() {
 	document.getElementById('world3dCabAutoLimit').textContent = String(Math.round(telemetry.limit));
 	document.getElementById('world3dCabMode').textContent = telemetry.mode;
 	document.getElementById('world3dCabStats').textContent = `G ${telemetry.gForce.toFixed(2)} · Grade ${telemetry.gradePercent.toFixed(1)}%`;
+	dock.style.setProperty('--cab-gauge', `${50 + Math.max(-1, Math.min(1, telemetry.gForce)) * 46}%`);
 	document.getElementById('world3dCabDoors').textContent = `Doors ${telemetry.doors.toLowerCase()}`;
 	document.getElementById('world3dCabNext').textContent = telemetry.nextStop;
 	document.getElementById('world3dCabEta').textContent = `${telemetry.distance} · ETA ${telemetry.eta}`;
@@ -310,7 +311,7 @@ export async function toggle3DMode() {
 		});
 		showSceneryStatus();
 		button.textContent = '🗺️ 2D View';
-		setMode('chase');
+		setMode('cab');
 	} catch (error) {
 		console.error('3D world could not start:', error);
 		exit3D();

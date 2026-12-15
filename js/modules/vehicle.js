@@ -5,6 +5,7 @@ import state from './state.js';
 import { calculateRotationAngle } from './utils.js';
 import { isCareerActive, getPassengersForCoach, getDotColor, getDotColorIndex, removeStationPlatforms, CAREER } from './careerMode.js';
 import { getOnboardPassengers, stopPassengerTraffic } from './passengerTraffic.js';
+import { getVehicleZoomScale, TRAIN_CROWD_CANVAS_WIDTH, trainIconLayout } from './railPlatform.js';
 import carIcon from '../../assets/images/car.png';
 import trainIcon from '../../assets/images/train.png';
 import airplaneIcon from '../../assets/images/airplane.png';
@@ -253,17 +254,6 @@ function clearStyleCache() {
 	_styleCache.clear();
 }
 
-function getVehicleZoomScale(currentZoom) {
-	// Use a bounded curve so close zooms stay readable without exploding after auto-zoom.
-	const minZoom = 5;
-	const maxZoom = 16;
-	const minScale = 0.04;
-	const maxScale = 0.056;
-	const normalizedZoom = Math.max(0, Math.min(1, (currentZoom - minZoom) / (maxZoom - minZoom)));
-	const easedZoom = normalizedZoom * normalizedZoom * (3 - 2 * normalizedZoom);
-	return minScale + (maxScale - minScale) * easedZoom;
-}
-
 function extractRotationDegrees(style) {
 	const styleList = Array.isArray(style) ? style : [style];
 	for (const entry of styleList) {
@@ -328,7 +318,7 @@ function ensureVehicleZoomSync() {
 }
 
 // ─── Mini-Metro Canvas Coach Renderer ───────────────────────────────────────
-const CANVAS_W = 100;
+const CANVAS_W = TRAIN_CROWD_CANVAS_WIDTH;
 const CANVAS_H = 32;
 const DOT_RADIUS = 3.5;
 const DOT_COLS = 10;
@@ -915,33 +905,11 @@ function realignTrainCoachesInstant(bearingOverride = null) {
 	updateTrainCouplings();
 }
 
-// train.png is 1543 px wide but its visible body spans 1481 px; career canvases draw a 98 px body at 12x.
-const TRAIN_BODY_PX = 1481;
-const CAREER_BODY_PX = (CANVAS_W - 2) * 12;
-const CABOOSE_SCALE = 0.9;
-// Real coaches are ~24 m long with ~1 m between bodies.
-const COUPLER_GAP_RATIO = 0.045;
 // Bogie centres sit ~14% in from each end of the body.
 const BOGIE_OFFSET_RATIO = 0.36;
 
 function getCoachLayout(count = state.trainCoaches.length || 2) {
-	let metersPerPx = 1 / 30;
-	if (state.map && state.map.getView) {
-		const view = state.map.getView();
-		metersPerPx = view.getResolution() * getVehicleZoomScale(view.getZoom()) * (state.vehicleSizeMultiplier || 1.0);
-	}
-	const career = isCareerActive();
-	const lengths = [];
-	const offsets = [];
-	for (let i = 0; i < count; i++) {
-		const caboose = !career && count > 1 && i === count - 1;
-		lengths.push((career ? CAREER_BODY_PX : TRAIN_BODY_PX * (caboose ? CABOOSE_SCALE : 1)) * metersPerPx);
-	}
-	const gap = lengths[0] * COUPLER_GAP_RATIO;
-	for (let i = 0; i < count; i++) {
-		offsets.push(i === 0 ? 0 : offsets[i - 1] + lengths[i - 1] / 2 + gap + lengths[i] / 2);
-	}
-	return { lengths, offsets, gap };
+	return trainIconLayout(count, state.map?.getView?.(), state.vehicleSizeMultiplier || 1, isCareerActive());
 }
 
 function getCoachSeparationMeters() {

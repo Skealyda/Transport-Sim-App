@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import state from '../js/modules/state.js';
 import { createStationPlatforms, removeStationPlatforms } from '../js/modules/careerMode.js';
 import { startPassengerTraffic, stopPassengerTraffic, processPassengerArrival } from '../js/modules/passengerTraffic.js';
+import { trainIconLayout } from '../js/modules/railPlatform.js';
 
 class LineString {
 	constructor(coordinates) { this.coordinates = coordinates; }
@@ -28,7 +29,7 @@ describe('2D rail station platforms', () => {
 	});
 
 	it('creates platform features for stops outside career mode but skips waypoints', () => {
-		for (const key of ['route', 'smoothRoute', 'vectorSource', 'currentRouteType', 'world3D']) original[key] = state[key];
+		for (const key of ['route', 'smoothRoute', 'vectorSource', 'currentRouteType', 'world3D', 'trainCoaches', 'map']) original[key] = state[key];
 		features = [];
 		state.route = [
 			{ latlng: { lat: 0, lng: 0 }, placeName: 'Start', type: 'stop' },
@@ -37,6 +38,8 @@ describe('2D rail station platforms', () => {
 		];
 		state.smoothRoute = [];
 		state.currentRouteType = 'rail';
+		state.map = null;
+		state.trainCoaches = Array.from({ length: 10 }, () => ({}));
 		state.vectorSource = {
 			addFeature: feature => features.push(feature),
 			hasFeature: feature => features.includes(feature),
@@ -45,13 +48,20 @@ describe('2D rail station platforms', () => {
 		vi.stubGlobal('ol', {
 			Feature,
 			geom: { LineString },
-			proj: { fromLonLat: ([lng, lat]) => [lng, lat] }
+			proj: { fromLonLat: ([lng, lat]) => [lng * 1000, lat * 1000] }
 		});
 
 		createStationPlatforms();
 
 		expect(features).toHaveLength(2);
 		expect(features.map(feature => feature.get('careerPlatformIdx'))).toEqual([0, 2]);
+		const { lengths, offsets } = trainIconLayout(10, null, 1, false);
+		for (const [feature, stopX] of [[features[0], 0], [features[1], 2000]]) {
+			const path = feature.get('stationPath');
+			expect(path.coords[0][0]).toBeLessThan(stopX - offsets.at(-1) - lengths.at(-1) / 2);
+			expect(path.coords.at(-1)[0]).toBeGreaterThan(stopX + lengths[0] / 2);
+			expect(path.coords.at(-1)[0] - stopX).toBeLessThan(path.lengthProj * 0.1);
+		}
 	});
 
 	it('refreshes the 2D crowd and forwards the actual stop flow to 3D', () => {

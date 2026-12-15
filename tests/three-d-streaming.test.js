@@ -37,9 +37,9 @@ describe('bounded scene streaming', () => {
 
 describe('extreme-speed resource budget', () => {
 	it('fades blur in smoothly up to 1000 km/h and honours reduced motion', () => {
-		expect(speedBlurStrength(500)).toBe(0);
-		expect(speedBlurStrength(750)).toBeCloseTo(0.5);
-		expect(speedBlurStrength(1000)).toBe(1);
+		expect(speedBlurStrength(120)).toBe(0);
+		expect(speedBlurStrength(420)).toBeCloseTo(0.5);
+		expect(speedBlurStrength(720)).toBe(1);
 		expect(speedBlurStrength(1500)).toBe(1);
 		expect(speedBlurStrength(1000, true)).toBe(0);
 	});

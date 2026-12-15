@@ -8,6 +8,7 @@ import state from './state.js';
 import { calculateDistance } from './utils.js';
 import { getWaitingPassengers, setPassengerArrivalListener } from './passengerTraffic.js';
 import { reverseGeocodeAddress } from './net/geo.js';
+import { platformSpan, trainIconLayout } from './railPlatform.js';
 
 // ====================================
 // CONSTANTS
@@ -809,7 +810,8 @@ export function getDotColor(remainingKm) {
 let _trackCache = null;
 
 function getTrackPath() {
-    const smooth = state.smoothRoute && state.smoothRoute.length > 2 ? state.smoothRoute : null;
+    const usesSmooth = !state.manualControlState?.isManualMode || state.manualUsesSmoothRoute;
+    const smooth = usesSmooth && state.smoothRoute?.length > 2 ? state.smoothRoute : null;
     if (_trackCache && _trackCache.smooth === smooth && _trackCache.route === state.route) return _trackCache;
     const pts = smooth
         ? smooth.map(p => ({ c: ol.proj.fromLonLat([p.lng, p.lat]), seg: p.originalIndex }))
@@ -890,15 +892,21 @@ function densifyCentripetal(points, steps) {
     return out;
 }
 
-function buildStationPath(stopIndex) {
-    const track = getTrackPath();
+function stationTrainExtents() {
+    const count = state.trainCoaches?.length || Math.max(1, Number(globalThis.document?.getElementById('coachCountSlider')?.value) || 3);
+    const { lengths, offsets } = trainIconLayout(count, state.map?.getView?.(), state.vehicleSizeMultiplier || 1, isCareerActive());
+    return { front: lengths[0] / 2, rear: offsets.at(-1) + lengths.at(-1) / 2, baseLength: getStationLengthMeters() };
+}
+
+function buildStationPath(stopIndex, extents = stationTrainExtents(), track = getTrackPath()) {
     if (track.pts.length < 2 || !state.route[stopIndex]) return null;
-    const center = locateStopOnTrack(track, stopIndex);
+    const stop = locateStopOnTrack(track, stopIndex);
     const trackCoords = track.pts.map(p => p.c);
     // Web Mercator stretches distances by 1/cos(lat).
     const mercator = 1 / Math.max(0.05, Math.cos(state.route[stopIndex].latlng.lat * Math.PI / 180));
-    const halfLen = getStationLengthMeters() * mercator / 2;
-    const s0 = center - halfLen, s1 = center + halfLen;
+    const baseLength = extents.baseLength * mercator;
+    const platform = platformSpan(extents.front, extents.rear, baseLength, Math.max(5 * mercator, extents.front * 0.18));
+    const s0 = stop + platform.start, s1 = stop + platform.end;
     const coords = [pointAlong(trackCoords, track.cum, s0).c];
     for (let i = 0; i < trackCoords.length; i++) {
         if (track.cum[i] > s0 && track.cum[i] < s1) coords.push(trackCoords[i].slice());
@@ -913,11 +921,12 @@ function buildStationPath(stopIndex) {
     }
     return {
         track,
+        extents,
         coords: smooth,
         cum,
         lengthProj: cum[cum.length - 1],
-        widthProj: cum[cum.length - 1] * (PLAT_H / PLAT_W),
-        center: pointAlong(trackCoords, track.cum, center).c
+        widthProj: baseLength * (PLAT_H / PLAT_W),
+        center: pointAlong(trackCoords, track.cum, (s0 + s1) / 2).c
     };
 }
 
@@ -997,17 +1006,26 @@ const CROWD_BOUNDS = (() => {
     };
 })();
 
-function refreshStationFeature(feature) {
+function syncStationPath(feature) {
     const idx = feature.get('careerPlatformIdx');
-    if (typeof idx !== 'number') return;
     const path = feature.get('stationPath');
-    if (!path || path.track !== getTrackPath()) {
-        const fresh = buildStationPath(idx);
+    const track = getTrackPath();
+    const extents = stationTrainExtents();
+    if (!path || path.track !== track || Object.keys(extents).some(key => path.extents[key] !== extents[key])) {
+        const fresh = buildStationPath(idx, extents, track);
         if (fresh) {
             feature.set('stationPath', fresh, true);
             feature.getGeometry().setCoordinates(fresh.coords);
         }
+        return fresh;
     }
+    return path;
+}
+
+function refreshStationFeature(feature) {
+    const idx = feature.get('careerPlatformIdx');
+    if (typeof idx !== 'number') return;
+    syncStationPath(feature);
     feature.set('crowdDots', computeCrowdDots(idx, getVisibleStationPassengers(idx), CROWD_BOUNDS));
     feature.set('flowDots', stationFlows.get(idx) || []);
 }
@@ -1193,7 +1211,7 @@ function stationStroke(color, widthPx) {
 // Layered strokes along the curved station centreline: outline, deck, two
 // platforms, the track bed with rails, then the waiting-passenger crowd.
 function stationStyleFunction(feature, resolution) {
-    const path = feature.get('stationPath');
+    const path = syncStationPath(feature);
     if (!path || !(resolution > 0)) return null;
     const lengthPx = path.lengthProj / resolution;
     if (lengthPx / PLAT_W <= STATION_HIDE_SCALE_THRESHOLD) return null;

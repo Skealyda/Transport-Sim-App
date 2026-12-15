@@ -1,3 +1,6 @@
+export const trainCarLength = index => index ? 22 : 18;
+export const trainCarOffset = index => index ? 20 + (index - 1) * 23 : 0;
+
 export function createProceduralTrain(THREE, coachCount, colors = {}) {
 	const requestedCount = Number(coachCount);
 	const count = Number.isFinite(requestedCount) ? Math.max(1, Math.floor(requestedCount)) : 1;
@@ -190,13 +193,16 @@ export function createProceduralTrain(THREE, coachCount, colors = {}) {
 
 	function addCoach(index) {
 		const body = new THREE.Group();
-		const length = 22;
+		const length = trainCarLength(index);
 		body.name = `coach-${index}`;
-		body.userData = { trainPart: 'coach', trainIndex: index, length };
+		body.userData = { trainPart: 'coach', trainIndex: index, length, doors: [] };
 		box(body, [3.18, 0.6, length - 0.6], [0, 0.98, 0], materials.underframe, 'coach-underframe');
-		box(body, [3.05, 2.62, length], [0, 2.4, 0], materials.coach, 'coach-shell');
+		const shell = [[-11, -9.45], [-8.15, 8.15], [9.45, 11]];
+		const shellParts = (width, height, y) => shell.map(([start, end]) =>
+			({ position: [0, y, (start + end) / 2], scale: [width, height, end - start] }));
+		instances(body, geometries.box, materials.coach, shellParts(3.05, 2.62, 2.4), 'coach-shell');
+		instances(body, geometries.box, materials.trim, shellParts(3.1, 0.16, 1.55), 'coach-waist-stripe');
 		box(body, [3.12, 0.34, length - 0.3], [0, 3.83, 0], materials.roof, 'coach-roof');
-		box(body, [3.1, 0.16, length - 0.1], [0, 1.55, 0], materials.trim, 'coach-waist-stripe');
 
 		const windows = [];
 		for (const side of [-1, 1]) {
@@ -206,13 +212,40 @@ export function createProceduralTrain(THREE, coachCount, colors = {}) {
 		}
 		instances(body, geometries.box, materials.glass, windows, 'coach-windows');
 
+		const panels = [], openings = [];
 		for (const side of [-1, 1]) {
 			for (const z of [-8.8, 8.8]) {
-				box(body, [0.08, 2.15, 1.34], [side * 1.55, 2.3, z], materials.trim, 'coach-door-frame');
-				box(body, [0.07, 1.95, 1.08], [side * 1.6, 2.22, z], materials.coach, 'coach-door');
-				box(body, [0.075, 0.83, 0.78], [side * 1.65, 2.83, z], materials.doorGlass, 'coach-door-window');
+				openings.push({ position: [side * 1.55, 3.4, z], scale: [0.08, 0.45, 1.34] });
+				for (const direction of [-1, 1]) {
+					panels.push({ side, z, direction });
+				}
+				body.userData.doors.push({ side, z });
 			}
 		}
+		instances(body, geometries.box, materials.trim, openings, 'coach-door-frame');
+		instances(body, geometries.box, materials.dark, [-8.8, 8.8].map(z =>
+			({ position: [0, 2.45, z], scale: [0.35, 2.4, 1.3] })), 'coach-vestibule-divider');
+		const doorBatch = (material, x, y, scale, name) => {
+			const mesh = instances(body, geometries.box, material, panels.map(({ side, z, direction }) =>
+				({ position: [side * x, y, z + direction * 0.325], scale })), name);
+			mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+			return { mesh, x, y, scale };
+		};
+		const batches = [doorBatch(materials.coach, 1.55, 2.225, [0.07, 1.85, 0.65], 'coach-door'),
+			doorBatch(materials.doorGlass, 1.60, 2.67, [0.075, 0.7, 0.44], 'coach-door-window')];
+		const matrix = new THREE.Matrix4();
+		let lastSlide = 0;
+		body.userData.setDoorSlide = slide => {
+			if (lastSlide === slide) return;
+			lastSlide = slide;
+			for (const { mesh, x, y, scale } of batches) {
+				panels.forEach(({ side, z, direction }, index) => {
+					matrix.makeScale(...scale).setPosition(side * x, y, z + direction * (0.325 + slide));
+					mesh.setMatrixAt(index, matrix);
+				});
+				mesh.instanceMatrix.needsUpdate = true;
+			}
+		};
 
 		instances(body, geometries.box, materials.roof, [
 			{ position: [-0.72, 4.1, -4.8], scale: [1.05, 0.38, 2.1] },

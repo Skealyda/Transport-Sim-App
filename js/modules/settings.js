@@ -8,7 +8,7 @@ import state from './state.js';
 import { setSpeedometerMode, updateSpeedometer } from './speedometer.js';
 import { updateSegmentSpeedSign } from './segmentSpeedSign.js';
 import { refreshActiveVehicleStyles } from './vehicle.js';
-import { defaultGraphicsQuality, normalizeGraphicsQuality, resolveGraphicsQuality } from './graphicsQuality.js';
+import { defaultGraphicsQuality, normalizeGraphicsQuality, normalizeRenderDistance, resolveGraphicsQuality } from './graphicsQuality.js';
 import { normalizeBiomeSetting, normalizeBiomeChunkKm } from './three-d/biomes.js';
 import { normalizeCabAppearance, normalizeCabMiniMapSettings } from './three-d/cabAppearance.js';
 import { getLocalClientConfig, saveLocalClientConfig, clearLocalClientConfig } from './net/config.js';
@@ -161,6 +161,9 @@ function persist3DEnvironment() {
 
 function update3DEnvironmentUI() {
 	const environment = state.world3dEnvironment;
+	document.querySelectorAll('[data-world3d-render-distance]').forEach(select => {
+		select.value = normalizeRenderDistance(environment.renderDistance);
+	});
 	const mode = document.getElementById('world3dTimeMode');
 	const time = document.getElementById('world3dTime');
 	const weather = document.getElementById('world3dWeatherSetting');
@@ -284,6 +287,7 @@ function load3DEnvironmentFromStorage() {
 				biome: normalizeBiomeSetting(saved.biome),
 				biomeChunkKm: normalizeBiomeChunkKm(saved.biomeChunkKm),
 				snowCover: ['auto', 'off', 'light', 'deep'].includes(saved.snowCover) ? saved.snowCover : 'auto',
+				renderDistance: normalizeRenderDistance(saved.renderDistance),
 				...normalizeCabAppearance(saved),
 				...normalizeCabMiniMapSettings(saved),
 				hudVisible: saved.hudVisible !== false
@@ -291,7 +295,7 @@ function load3DEnvironmentFromStorage() {
 		}
 	} catch (error) {
 		console.warn('Unable to load 3D environment settings; restoring defaults.', error);
-		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, snowCover: 'auto', ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
+		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, snowCover: 'auto', renderDistance: 'auto', ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
 	}
 	update3DEnvironmentUI();
 }
@@ -310,6 +314,7 @@ function resolveCurrentGraphicsQuality(quality = state.graphicsQuality) {
 		devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
 		mobile: !!state.isMobileDevice,
 		performanceMode: state.performanceModeEnabled,
+		renderDistance: state.world3dEnvironment?.renderDistance,
 		viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1280
 	});
 }
@@ -827,6 +832,11 @@ function groupSettingsByPurpose() {
 
 // Close settings dialog on outer click
 document.addEventListener('DOMContentLoaded', () => {
+	document.querySelectorAll('[data-world3d-render-distance]').forEach(select => select.addEventListener('change', () => {
+		state.world3dEnvironment.renderDistance = normalizeRenderDistance(select.value);
+		persist3DEnvironment();
+		update3DEnvironmentUI();
+	}));
 	groupSettingsByPurpose();
 	const dialog = document.getElementById('settingsDialog');
 	if (dialog) {

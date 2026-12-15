@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createWorldRoute } from '../js/modules/three-d/worldRoute.js';
 import { sampleRoutePosition } from '../js/modules/routePosition.js';
+import { trainCarLength, trainCarOffset } from '../js/modules/three-d/trainModel.js';
 
 const route = [
 	{ latlng: { lng: 78, lat: 11 }, placeName: 'A' },
-	{ latlng: { lng: 78.02, lat: 11 }, type: 'waypoint' },
-	{ latlng: { lng: 78.04, lat: 11 }, placeName: 'B', type: 'stop' }
+	{ latlng: { lng: 78.04, lat: 11 }, type: 'waypoint' },
+	{ latlng: { lng: 78.08, lat: 11 }, placeName: 'B', type: 'stop' }
 ];
 
 describe('3D world route', () => {
-	it('places only stops underground and maps manual progress to distance', () => {
+	it('keeps platform tracks level and maps manual progress to distance', () => {
 		const world = createWorldRoute(route, null, true);
 		expect(world.stations.map(s => s.name)).toEqual(['A', 'B']);
 		expect(world.heightAt(0)).toBe(-28);
@@ -20,7 +21,20 @@ describe('3D world route', () => {
 		expect(world.distanceAt(1, 0.5)).toBeCloseTo((world.boundaries[1] + world.path.length) / 2);
 	});
 
-	it('keeps adjacent stations connected underground without a surface gap', () => {
+	it('fits the entire rake behind the locomotive stop, including at the route endpoints', () => {
+		for (const coachCount of [10, 18]) {
+			const world = createWorldRoute(route, null, true, coachCount);
+			for (const { distance, platform } of world.stations) {
+				const rear = distance - trainCarOffset(coachCount - 1) - trainCarLength(coachCount - 1) / 2;
+				expect(platform.start).toBeLessThan(rear);
+				expect(platform.end).toBeGreaterThan(distance + trainCarLength(0) / 2);
+				expect(platform.end - distance).toBeLessThan((platform.end - platform.start) * 0.1);
+				expect(world.heightAt(platform.start)).toBe(world.heightAt(platform.end));
+			}
+		}
+	});
+
+	it('does not make undersized tunnels or bury platforms on short routes', () => {
 		const close = [
 			{ latlng: { lng: 78, lat: 11 } },
 			{ latlng: { lng: 78.018, lat: 11 } }
@@ -28,10 +42,42 @@ describe('3D world route', () => {
 		const world = createWorldRoute(close, null, true);
 		expect(world.path.length).toBeLessThan(2000);
 		for (let d = 0; d <= world.path.length; d += 100) {
-			expect(world.heightAt(d)).toBe(-28);
-			expect(world.isTunnelAt(d)).toBe(true);
+			expect(world.heightAt(d)).toBeGreaterThanOrEqual(0);
+			expect(world.isTunnelAt(d)).toBe(false);
 		}
 		expect(world.portals).toEqual([]);
+		expect(world.heightAt(0)).toBe(0);
+		expect(world.heightAt(world.path.length)).toBe(0);
+	});
+
+	it('varies tunnel lengths and locations without rerolling the route on rebuild', () => {
+		const longRoute = [0, 0.19, 0.4, 0.63, 1].map((offset, index) => ({
+			latlng: { lng: 78 + offset, lat: 11 }, type: index % 2 ? 'stop' : 'waypoint'
+		}));
+		const world = createWorldRoute(longRoute, null, true);
+		expect(world.tunnels).toEqual(createWorldRoute(longRoute, null, false).tunnels);
+		expect(world.tunnels.length).toBeGreaterThan(2);
+		expect(new Set(world.tunnels.map(({ start, end }) => Math.round(end - start))).size).toBeGreaterThan(2);
+		for (const { start, end } of world.tunnels) {
+			expect(end - start).toBeGreaterThanOrEqual(2000);
+			expect(end - start).toBeLessThanOrEqual(6000);
+			expect(world.isTunnelAt((start + end) / 2)).toBe(true);
+		}
+	});
+
+	it('prefers frequent flyovers and keeps both elevated styles out of tunnels and platforms', () => {
+		const world = createWorldRoute([0, 0.2, 0.4].map(offset => ({ lng: 78 + offset, lat: 11 })), null, true);
+		const flyovers = world.elevated.filter(section => section.kind === 'flyover');
+		const bridges = world.elevated.filter(section => section.kind === 'bridge');
+		expect(bridges.length).toBeGreaterThan(0);
+		expect(flyovers.length).toBeGreaterThan(bridges.length);
+		for (const { start, end, height } of world.elevated) {
+			expect(world.heightAt(start)).toBeCloseTo(0);
+			expect(world.heightAt(end)).toBeCloseTo(0);
+			expect(world.heightAt((start + end) / 2)).toBeCloseTo(height);
+			expect(world.tunnels.every(tunnel => end < tunnel.surfaceStart || start > tunnel.surfaceEnd)).toBe(true);
+			expect(world.stations.every(station => station.distance + 100 < start || station.distance - 100 > end)).toBe(true);
+		}
 	});
 
 	it('places portals at actual tunnel transitions, not at waypoints or buried endpoints', () => {

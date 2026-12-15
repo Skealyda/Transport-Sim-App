@@ -1,5 +1,5 @@
 // Coordinates exposed by this module are always { lng, lat }; GeoJSON input is [lng, lat].
-const PRIORITY = ['building', 'water', 'forest', 'farmland', 'grass'];
+const PRIORITY = ['building', 'water', 'forest', 'farmland', 'grass', 'urban'];
 const GEOMETRY_TYPES = new Set([
 	'Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'
 ]);
@@ -107,6 +107,7 @@ function categoriesFor(properties) {
 	if (['farmland', 'farm', 'orchard', 'vineyard'].includes(landuse)) result.push('farmland');
 	if (['grass', 'meadow', 'recreation_ground'].includes(landuse) ||
 		natural === 'grassland') result.push('grass');
+	if (['residential', 'commercial', 'retail', 'industrial'].includes(landuse)) result.push('urban');
 	return result;
 }
 

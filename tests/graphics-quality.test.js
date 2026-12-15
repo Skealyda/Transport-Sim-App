@@ -38,6 +38,17 @@ describe('3D graphics quality configuration', () => {
 		expect(resolveGraphicsQuality('high').groundCoverDensity).toBeGreaterThan(resolveGraphicsQuality('performance').groundCoverDensity);
 	});
 
+	it('applies rendering distance independently of graphics quality and honours the battery-saving cap', () => {
+		const near = resolveGraphicsQuality('high', { renderDistance: '900' });
+		const far = resolveGraphicsQuality('high', { renderDistance: '2400' });
+		expect(near).toMatchObject({ maxViewDistance: 900, quality: 'high', postProcessing: true });
+		expect(far.maxViewDistance).toBe(2400);
+		expect(near.fogFar).toBeLessThan(far.fogFar);
+		expect(near.fogNear).toBeLessThan(near.fogFar);
+		expect(resolveGraphicsQuality('high', { renderDistance: '2400', performanceMode: true }).maxViewDistance).toBe(1500);
+		expect(resolveGraphicsQuality('high', { renderDistance: 'junk' })).toEqual(resolveGraphicsQuality('high'));
+	});
+
 	it('honors High on phones without adaptive resolution or detail downgrades', () => {
 		const mobile = resolveGraphicsQuality('high', { mobile: true, viewportWidth: 390, devicePixelRatio: 3 });
 		expect(mobile).toEqual(resolveGraphicsQuality('high', { devicePixelRatio: 3 }));

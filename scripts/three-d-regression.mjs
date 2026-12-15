@@ -36,7 +36,7 @@ async function exercise(viewport) {
 		await page.goto(baseURL, { waitUntil: 'load' });
 		await page.evaluate(async () => {
 			const state = window.state;
-			state.route = [0, 0.02, 0.04].map((offset, i) => ({
+			state.route = [0, 0.04, 0.08].map((offset, i) => ({
 				latlng: { lat: 11, lng: 78 + offset },
 				placeName: 'ABC'[i], type: i === 1 ? 'waypoint' : 'stop'
 			}));
@@ -49,12 +49,32 @@ async function exercise(viewport) {
 		});
 		await page.locator('#toggle3DBtn').click();
 		await page.waitForFunction(() => window.state.is3DMode && window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cameraMode), 'cab');
+		const nav = await page.locator('.world3d-cab-gps').boundingBox();
+		const minimap = await page.locator('.world3d-cab-minimap-frame').boundingBox();
+		if (viewport.height <= 450) {
+			const guidance = await page.locator('.world3d-cab-guidance').boundingBox();
+			assert.ok(Math.abs(guidance.y - minimap.y) < 2 && Math.abs(guidance.x - (minimap.x + minimap.width)) < 2 &&
+				(minimap.width + guidance.width) / nav.width > 0.95,
+			'minimap and guidance fill a single row in the short landscape HUD');
+		} else {
+			assert.ok(minimap.width / nav.width > 0.95, 'minimap fills the available width of the navigation HUD');
+		}
+		await revealCameraControls(page);
+		await page.locator('#world3dQuickDistance').selectOption('900');
+		await page.waitForFunction(() => window.state.world3D.getStats().maxViewDistance === 900);
+		await page.locator('#world3dQuickDistance').selectOption('auto');
+		await page.waitForFunction(() => window.state.world3D.getStats().maxViewDistance > 900);
+		if (viewport.width <= 768) await page.locator('#world3dMobileCameraSelect').selectOption('chase');
+		else await clickCamera(page, '#world3dChase');
 		await page.waitForFunction(() => window.state.world3D.getStats().satelliteTiles > 0, null, { timeout: 15000 });
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().satelliteTiles), 9);
 		const terrainToggle = viewport.width <= 768 ? '#world3dMobileTerrain' : '#world3dTerrain';
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().terrainStyle), true,
 			'the stylized procedural terrain is the default 3D landscape');
-		await page.waitForFunction(() => window.state.world3D.getStats().terrainTriangles > 0);
+		await page.evaluate(() => { window.state.progress = 0.93; });
+		await page.waitForFunction(() => window.state.world3D.getStats().terrainTriangles > 0 &&
+			window.state.world3D.getStats().terrainOpenings > 0);
 		const terrainStats = await page.evaluate(() => window.state.world3D.getStats());
 		assert.ok(terrainStats.terrainVertices > 10000, 'procedural terrain builds a detailed surface mesh');
 		assert.ok(terrainStats.terrainTriangles < 500000, 'procedural terrain stays within the scene triangle budget');
@@ -77,6 +97,11 @@ async function exercise(viewport) {
 		assert.match(await page.locator('#world3dStatus').textContent(), /route geography|satellite ground|mapped features/i);
 		assert.match(await page.locator('#world3dStatus').getAttribute('title'), /loads automatically|features are used/i);
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().stationCount), 2);
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().portalCount), 2);
+		await page.waitForFunction(() => window.state.world3D.getStats().groundOpenings > 0);
+		await page.evaluate(() => { window.state.progress = 0; });
+		await page.waitForFunction(() => window.state.world3D.getStats().visibleStationCount > 0 &&
+			window.state.world3D.getStats().distance === 0);
 		const stationStats = await page.evaluate(() => window.state.world3D.getStats());
 		assert.ok(stationStats.visibleStationCount > 0);
 		assert.ok(stationStats.stationMeshCount <= stationStats.visibleStationCount * 7,
@@ -86,8 +111,6 @@ async function exercise(viewport) {
 		assert.ok(stationStats.dynamicLights <= 4, '3D tunnel lighting uses at most three local fills and one headlight');
 		assert.ok(Number.isFinite(stationStats.frameTime) && stationStats.frameTime < 250,
 			'3D frame-time telemetry remains responsive');
-		assert.equal(await page.evaluate(() => window.state.world3D.getStats().portalCount), 2);
-		assert.ok(await page.evaluate(() => window.state.world3D.getStats().groundOpenings) > 0, 'portal ramps open through the ground');
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().underground), true);
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().trackHeight), -28);
 		assert.ok((await page.evaluate(() => window.state.world3D.getStats().train.meshCount)) < 180);
@@ -139,9 +162,10 @@ async function exercise(viewport) {
 			return Math.abs(canvas.width / canvas.height - canvas.clientWidth / canvas.clientHeight) < 0.02;
 		});
 		await page.waitForFunction(() => !document.body.classList.contains('world3d-ui-active'), null, { timeout: 8000 });
-		await page.waitForFunction(() =>
-			Number(getComputedStyle(document.querySelector('.world3d-camera-buttons')).opacity) < 0.05);
-		assert.ok(await page.locator('.world3d-camera-buttons').evaluate(element =>
+		const chrome = viewport.width <= 768 ? '.world3d-mobile-camera-bar' : '.world3d-camera-buttons';
+		await page.waitForFunction(selector =>
+			Number(getComputedStyle(document.querySelector(selector)).opacity) < 0.05, chrome);
+		assert.ok(await page.locator(chrome).evaluate(element =>
 			Number(getComputedStyle(element).opacity) < 0.05), 'cab chrome auto-hides from the windshield');
 		assert.ok(await page.locator('#world3dExitPersistent').isVisible(), 'return to 2D remains available while chrome is hidden');
 		await revealCameraControls(page);
@@ -249,7 +273,7 @@ async function exercise(viewport) {
 		});
 		await page.waitForFunction(() => window.state.world3D.getStats().weather === 'Rain', null, { timeout: 15000 });
 		assert.match(await page.locator('#world3dWeather').textContent(), /Rain/);
-		await page.evaluate(() => { window.state.progress = 0.75; });
+		await page.evaluate(() => { window.state.progress = 0.99; });
 		await page.waitForFunction(() => window.state.world3D.getStats().precipitation, null, { timeout: 15000 });
 		await page.evaluate(() => { window.state.progress = 0; });
 		await revealCameraControls(page);
@@ -378,6 +402,7 @@ async function exercise(viewport) {
 		await page.waitForFunction(progress => window.state.progress > progress, paused3D.progress);
 		await page.locator('#toggle3DBtn').click();
 		await page.waitForFunction(() => window.state.is3DMode && window.state.world3D?.getStats().frames > 1);
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cameraMode), 'cab');
 		await page.locator(viewport.width <= 768 ? '#world3dMobileBack' : '#world3dBack').click();
 		if (viewport.width > 768) {
 			await page.evaluate(() => {

@@ -3,6 +3,15 @@ import { createRoutePath } from '../js/modules/three-d/routePath.js';
 import { generateCorridorScenery, generateCorridorSceneryRange, illustrativeSpeedLimit } from '../js/modules/three-d/scenery.js';
 import { BIOMES } from '../js/modules/three-d/biomes.js';
 import { SPECIES } from '../js/modules/three-d/treeModels.js';
+import { stationBays } from '../js/modules/three-d/trackside.js';
+
+it('reserves separate bays for station names, seating and lifts', () => {
+	const fixtures = stationBays(176, true).filter(bay => bay.kind !== 'clear');
+	expect(fixtures.filter(bay => bay.kind === 'lift')).toEqual([{ at: 88, kind: 'lift' }]);
+	expect(fixtures.some(bay => bay.kind === 'name')).toBe(true);
+	expect(fixtures.some(bay => bay.kind === 'seat')).toBe(true);
+	expect(fixtures.slice(1).every((bay, i) => bay.at - fixtures[i].at >= 16)).toBe(true);
+});
 
 describe('illustrative 3D corridor scenery', () => {
 	it('is deterministic, bounded and stays outside the track corridor', () => {

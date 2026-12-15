@@ -40,7 +40,7 @@ function insertSegment(index, segment) {
 	}
 }
 
-export function createTerrainField(path) {
+export function createTerrainField(path, reliefAt = () => 1) {
 	const anchor = path.vertices[0];
 	const longitudeScale = Math.cos(anchor.lat * Math.PI / 180) * METRES_PER_DEGREE;
 	const routeIndex = new Map();
@@ -109,7 +109,7 @@ export function createTerrainField(path) {
 		const detail = valueNoise(x / 82, z / 82, 4);
 		const height = Math.max(0, Math.min(72, 24 + broad * 23 + rolling * 13 + local * 6 + detail * 2));
 		const blend = smoothstep(Math.max(0, Math.min(1, (routeOffset - 18) / 222)));
-		return { height: height * blend, routeOffset, routeDistance, variation: rolling * 0.5 + broad * 0.5 };
+		return { height: height * blend * reliefAt(routeDistance, x, z), routeOffset, routeDistance, variation: rolling * 0.5 + broad * 0.5 };
 	}
 
 	return {

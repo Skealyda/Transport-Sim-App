@@ -57,9 +57,14 @@ export function defaultGraphicsQuality({ mobile = false, hardwareConcurrency = 4
 	return mobile || hardwareConcurrency <= 2 ? 'performance' : 'balanced';
 }
 
+export function normalizeRenderDistance(value) {
+	return ['900', '1600', '2400'].includes(String(value)) ? String(value) : 'auto';
+}
+
 export function resolveGraphicsQuality(value, {
 	devicePixelRatio = 1,
-	performanceMode = false
+	performanceMode = false,
+	renderDistance = 'auto'
 } = {}) {
 	const quality = normalizeGraphicsQuality(value) || 'balanced';
 	const preset = GRAPHICS_QUALITY_PRESETS[quality];
@@ -69,17 +74,20 @@ export function resolveGraphicsQuality(value, {
 	const pixelRatio = maxPixelRatio;
 	const minPixelRatio = Math.min(pixelRatio, performanceMode ? 0.6 : (quality === 'high' ? pixelRatio : preset.minPixelRatio));
 	const shadows = preset.shadows && !performanceMode;
+	const requestedDistance = Number(normalizeRenderDistance(renderDistance));
+	const maxViewDistance = Math.min(requestedDistance || preset.maxViewDistance, performanceMode ? 1500 : Infinity);
+	const fogFar = requestedDistance ? maxViewDistance * 0.83 : performanceMode ? Math.min(preset.fogFar, 900) : preset.fogFar;
 	return {
 		quality,
 		pixelRatio,
 		minPixelRatio,
 		maxPixelRatio,
 		adaptiveStep: preset.adaptiveStep,
-		cullDistance: performanceMode ? Math.min(preset.cullDistance, 1500) : preset.cullDistance,
-		maxViewDistance: performanceMode ? Math.min(preset.maxViewDistance, 1500) : preset.maxViewDistance,
+		cullDistance: Math.min(requestedDistance || preset.cullDistance, maxViewDistance),
+		maxViewDistance,
 		sceneDetail: performanceMode ? Math.min(preset.sceneDetail, 0.55) : preset.sceneDetail,
-		fogNear: preset.fogNear,
-		fogFar: performanceMode ? Math.min(preset.fogFar, 900) : preset.fogFar,
+		fogNear: Math.min(preset.fogNear, fogFar * 0.66),
+		fogFar,
 		shadowMapSize: preset.shadowMapSize,
 		maxAnisotropy: performanceMode ? 1 : preset.maxAnisotropy,
 		shadows,

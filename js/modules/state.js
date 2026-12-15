@@ -136,6 +136,7 @@ const state = {
         weather: 'live',
         biome: 'auto',
         biomeChunkKm: 25,
+        renderDistance: 'auto',
         snowCover: 'auto',
         windshieldColor: '#a7d8e8',
         windshieldTransparency: 90,

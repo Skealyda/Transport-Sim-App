@@ -46,7 +46,7 @@ try {
 	assert.ok(trainIcon.size[0] * trainIcon.scale >= 50, 'offline train icon is loaded and visible');
 	await page.locator('#toggle3DBtn').click();
 	await page.waitForFunction(() => window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
-	await page.locator('#world3dCab').click();
+	assert.equal(await page.evaluate(() => window.state.world3D.getStats().cameraMode), 'cab');
 	await page.evaluate(() => {
 		window.setTargetSpeedDirect(40);
 		window.updateAccelerationFromSlider(30);

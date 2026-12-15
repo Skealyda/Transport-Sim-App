@@ -3,7 +3,7 @@ import { createGate } from './gate.js';
 
 const gate = createGate({ minIntervalMs: 5000, baseBackoffMs: 60_000 });
 const imageryGate = createGate({ minIntervalMs: 120, baseBackoffMs: 5000 });
-const CACHE = { storageKey: 'worldScenery_v1', maxAge: 7 * 24 * 60 * 60 * 1000 };
+const CACHE = { storageKey: 'worldScenery_v2', maxAge: 7 * 24 * 60 * 60 * 1000 };
 const MAX_POINTS = 180;
 const MAX_FEATURES = 1800;
 const imageryMemory = new Map();
@@ -42,6 +42,7 @@ function queryFor(route) {
 	const line = sampleRoute(route).map(point => `${point.lat.toFixed(5)},${point.lng.toFixed(5)}`).join(',');
 	return `[out:json][timeout:30];(` +
 		`way["building"](around:220,${line});` +
+		`way["landuse"~"^(residential|commercial|retail|industrial)$"](around:220,${line});` +
 		`way["landuse"~"forest|farmland|farm|orchard|vineyard|grass|meadow|recreation_ground"](around:220,${line});` +
 		`way["natural"~"wood|water|grassland"](around:220,${line});` +
 		`relation["natural"="water"](around:220,${line});` +
@@ -50,7 +51,10 @@ function queryFor(route) {
 
 function toFeatureCollection(data) {
 	const features = [];
-	for (const element of data.elements || []) {
+	const elements = data.elements || [];
+	// Preserve settlement coverage even when individual footprints fill the feature budget.
+	const urban = element => /^(residential|commercial|retail|industrial)$/.test(element.tags?.landuse);
+	for (const element of [...elements.filter(urban), ...elements.filter(element => !urban(element))]) {
 		if (features.length >= MAX_FEATURES || element.type !== 'way') continue;
 		const geometry = geometryFor(element);
 		if (!geometry) continue;

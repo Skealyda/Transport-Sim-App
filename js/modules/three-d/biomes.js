@@ -207,6 +207,14 @@ export function resolveBiome(point, date, setting = 'auto', distance = 0, chunkK
 	return { biome, season: biome.season || seasonFor(date, lat) };
 }
 
+export function resolveRouteBiome(path, date, setting, distance, chunkKm, mappedCategories = []) {
+	const automatic = normalizeBiomeSetting(setting) === 'auto';
+	const point = path.pointAt(normalizeBiomeSetting(setting) === 'random' ? 0 : distance);
+	const urban = automatic && mappedCategories.includes('urban') &&
+		!mappedCategories.some(category => ['water', 'forest', 'farmland'].includes(category));
+	return resolveBiome(point, date, urban ? 'city' : setting, distance, chunkKm);
+}
+
 // Spring adds blossom trees wherever the theme already grows broadleaves.
 export function treeMixFor(biome, season) {
 	const mix = biome.treeMix.map(([species, weight]) => [species, weight]);

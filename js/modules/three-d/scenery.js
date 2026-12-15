@@ -178,6 +178,11 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 			signs.push({ along: cellStart + 4, side: -1, kind: 'speed', value: limit });
 		}
 	}
+	const posterChance = biome.id === 'city' ? 0.4 : 0.11;
+	const poster = cellStart + 12 + random(cell, 1181) * 56;
+	if (inside(poster) && random(cell, 1182) < posterChance) {
+		signs.push({ along: poster, side: random(cell, 1183) < 0.5 ? -1 : 1, kind: 'poster', value: Math.floor(random(cell, 1184) * 3) });
+	}
 }
 
 // Decorative scenery, not a land-cover or building dataset. `theme` comes from biomes.resolveBiome().

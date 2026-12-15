@@ -40,7 +40,15 @@ describe('procedural 3D train model', () => {
 		]) expect(named(train, name), name).toBeTruthy();
 
 		const coach = train.children[1];
-		expect(coach.children.filter(child => child.name === 'coach-door')).toHaveLength(4);
+		expect(coach.userData.doors).toHaveLength(4);
+		const panels = named(train, 'coach-door');
+		expect(panels.count).toBe(8);
+		coach.userData.setDoorSlide(0.63);
+		const position = new THREE.Vector3(), matrix = new THREE.Matrix4();
+		panels.getMatrixAt(0, matrix);
+		expect(position.setFromMatrixPosition(matrix).z).toBeCloseTo(-9.755);
+		panels.getMatrixAt(1, matrix);
+		expect(position.setFromMatrixPosition(matrix).z).toBeCloseTo(-7.845);
 		expect(named(train, 'locomotive-front-coupler')).toBeTruthy();
 		expect(named(train, 'coach-rear-coupler')).toBeTruthy();
 		expect(train.userData.trainDiagnostics.features).toMatchObject({

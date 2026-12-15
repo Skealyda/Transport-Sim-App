@@ -7,7 +7,20 @@ function hash01(seed) {
 
 export const WAVE_RANGE_METRES = 60;
 
+export function stationBays(length, underground) {
+	const count = Math.max(1, Math.floor(length / 16));
+	const spacing = length / count;
+	const middle = Math.floor(count / 2);
+	return Array.from({ length: count }, (_, index) => {
+		const kind = underground
+			? (index === middle ? 'lift' : index < 3 || index % 4 === 2 ? 'name' : index % 4 === 0 ? 'seat' : 'clear')
+			: (index % 4 === 0 ? 'name' : index % 4 === 1 ? 'shelter' : 'clear');
+		return { at: (index + 0.5) * spacing, kind };
+	});
+}
+
 export function signLabel(sign) {
+	if (sign.kind === 'tunnel') return sign.value < 1000 ? `${sign.value} m` : `${(sign.value / 1000).toFixed(2).replace(/0$/, '')} km`;
 	if (sign.kind === 'km') return Number.isInteger(sign.value) ? String(sign.value) : sign.value.toFixed(1);
 	return String(Math.round(sign.value));
 }
@@ -15,6 +28,26 @@ export function signLabel(sign) {
 export function drawSignFace(context, size, sign) {
 	const label = signLabel(sign);
 	context.clearRect(0, 0, size, size);
+	if (sign.kind === 'tunnel' || sign.kind === 'poster') {
+		const poster = sign.kind === 'poster';
+		const palettes = [['#153e56', '#f7d795'], ['#692d46', '#ffd6bd'], ['#254d3f', '#cbf1da']];
+		const [background, ink] = poster ? palettes[sign.value] : ['#10493f', '#ecfff6'];
+		context.fillStyle = background;
+		context.fillRect(0, 0, size, size);
+		context.strokeStyle = ink;
+		context.lineWidth = size * 0.025;
+		context.strokeRect(size * 0.05, size * 0.05, size * 0.9, size * 0.9);
+		context.fillStyle = ink;
+		context.textAlign = 'center';
+		context.textBaseline = 'middle';
+		context.font = `bold ${size * 0.15}px sans-serif`;
+		const header = poster ? ['TRAVEL BY RAIL', 'TOWN MARKET', 'SCENIC LINE'][sign.value]
+			: sign.target === 'EXIT' ? `EXIT T${String(sign.tunnelNumber).padStart(2, '0')}` : sign.target;
+		context.fillText(header, size / 2, size * 0.33, size * 0.84);
+		context.font = `bold ${size * (poster ? 0.12 : 0.29)}px sans-serif`;
+		context.fillText(poster ? ['EXPLORE MORE', 'THIS WEEKEND', 'TAKE THE TRAIN'][sign.value] : label, size / 2, size * 0.65, size * 0.88);
+		return;
+	}
 	if (sign.kind === 'speed') {
 		context.fillStyle = '#ffffff';
 		context.beginPath();
@@ -38,6 +71,10 @@ export function drawSignFace(context, size, sign) {
 	const fontSize = Math.round(size * (label.length > 2 ? 0.3 : 0.38));
 	context.font = `bold ${fontSize}px sans-serif`;
 	context.fillText(label, size / 2, size / 2 + size * 0.02);
+	if (sign.kind === 'km') {
+		context.font = `bold ${size * 0.095}px sans-serif`;
+		context.fillText('KM POST', size / 2, size * 0.72);
+	}
 }
 
 // Fixed spectator groups at platform ends and level crossings, stable for a given route.
@@ -45,7 +82,9 @@ export function spectatorSpots(stations = [], crossings = [], routeLength = Infi
 	const spots = [];
 	stations.forEach((station, index) => {
 		for (const end of [-1, 1]) {
-			const along = station.distance + end * 92;
+			const along = station.platform
+				? (end < 0 ? station.platform.start + 8 : station.platform.end - 8)
+				: station.distance + end * 92;
 			if (along < 0 || along > routeLength) continue;
 			const seed = index * 31 + (end > 0 ? 7 : 3);
 			spots.push({ along, lateral: (hash01(seed) < 0.5 ? -1 : 1) * 4.6, platform: true, count: 2 + Math.floor(hash01(seed + 1) * 3), seed });

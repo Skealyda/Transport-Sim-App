@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import * as THREE from 'three';
-import { createTunnelLining, tunnelFixture, tunnelLightFade, tunnelSurfaceLight } from '../js/modules/three-d/tunnel.js';
+import { createTunnelLining, tunnelFinish, tunnelFixture, tunnelLightFade, tunnelProfile, tunnelSigns, tunnelSurfaceLight } from '../js/modules/three-d/tunnel.js';
+import { signLabel } from '../js/modules/three-d/trackside.js';
 import { createWorldRoute } from '../js/modules/three-d/worldRoute.js';
 import { nearestTunnelLampDistances, resolveEnvironmentDate, resolveEnvironmentWeather, solarDirection, solarElevation, tunnelLampDistance, tunnelLightingBand } from '../js/modules/three-d/worldView.js';
 
@@ -61,18 +62,71 @@ it('ends joined tunnel lining at the physical portal and keeps its overlapping c
 	const world = createWorldRoute([{ lat: 11, lng: 78 }, { lat: 11, lng: 78.05 }], null, true);
 	const portal = world.portals[0].coverDistance;
 	const at = d => ({ position: new THREE.Vector3(0, world.heightAt(d), -d), quaternion: new THREE.Quaternion() });
-	const first = createTunnelLining(THREE, world, 0, 900, at);
-	const next = createTunnelLining(THREE, world, 320, 1220, at);
+	const first = createTunnelLining(THREE, world, portal - 500, portal + 250, at);
+	const next = createTunnelLining(THREE, world, portal - 300, portal + 420, at);
 	const positions = first.getAttribute('position');
 	const distances = Array.from({ length: positions.count }, (_, i) => -positions.getZ(i));
 	expect(Math.max(...distances)).toBeCloseTo(portal, 4);
 	function rows(geometry) {
-		const p = geometry.getAttribute('position'), c = geometry.getAttribute('color');
-		return Array.from({ length: p.count }, (_, i) => [p.getX(i), p.getY(i), p.getZ(i), c.getX(i), c.getY(i), c.getZ(i)])
-			.filter(row => -row[2] >= 324 && -row[2] <= 600);
+		const p = geometry.getAttribute('position'), c = geometry.getAttribute('color'), f = geometry.getAttribute('tunnelFinish');
+		return Array.from({ length: p.count }, (_, i) => [p.getX(i), p.getY(i), p.getZ(i), c.getX(i), c.getY(i), c.getZ(i), f.getX(i), f.getY(i)])
+			.filter(row => -row[2] >= portal - 260 && -row[2] <= portal - 50);
 	}
+	expect(rows(first).length).toBeGreaterThan(0);
 	expect(rows(first)).toEqual(rows(next));
 	expect([...first.getAttribute('normal').array].every(Number.isFinite)).toBe(true);
 	first.dispose();
 	next.dispose();
+});
+
+it('blends concrete, brick and rock in long sections without changing portal or platform profiles', () => {
+	const tunnels = [{ start: 475.6, end: 2940.5 }];
+	const stations = [{ platform: { start: 1430, end: 1620 } }];
+	const samples = Array.from({ length: 2466 }, (_, index) => tunnelFinish(475.6 + index, tunnels, stations));
+	for (const kind of [(a, b) => a + b === 0, a => a === 1, (_, b) => b === 1]) {
+		expect(samples.findIndex((finish, index) => kind(...finish) &&
+			index + 100 <= samples.length && samples.slice(index, index + 100).every(value => kind(...value))))
+			.toBeGreaterThanOrEqual(0);
+	}
+	for (let i = 1; i < samples.length; i++) {
+		expect(Math.max(...samples[i].map((weight, j) => Math.abs(weight - samples[i - 1][j])))).toBeLessThan(0.05);
+	}
+	for (const distance of [475.6, 1430, 1525, 1620, 2940.5]) {
+		expect(tunnelFinish(distance, tunnels, stations)).toEqual([0, 0]);
+	}
+	expect(tunnelProfile(800, stations, [1, 0])).not.toEqual(tunnelProfile(800, stations, [0, 1]));
+});
+
+it('labels actual distance to the correct exit or terminus and keeps boards fixed across streaming windows', () => {
+	const tunnels = [{ start: 1300, end: 3684 }, { start: 6719, end: 9000 }];
+	const signs = tunnelSigns(tunnels, 9000, 1700, 8850);
+	expect(signs.some(sign => sign.target === 'EXIT')).toBe(true);
+	expect(signs.some(sign => sign.target === 'TERMINUS')).toBe(true);
+	for (const sign of signs) {
+		const tunnel = tunnels.find(({ start, end }) => sign.along >= start && sign.along < end);
+		expect(sign.value).toBe(tunnel.end - sign.along);
+		expect(signLabel(sign)).toMatch(/^\d+(?:\.\d+)? (?:km|m)$/);
+	}
+	expect(tunnelSigns(tunnels, 9000, 2800, 3520)).toEqual(signs.filter(sign => sign.along >= 2800 && sign.along <= 3520));
+	const platform = { start: 3300, end: 3650 };
+	const outside = tunnelSigns(tunnels, 9000, 1700, 8850, [{ platform }]);
+	expect(outside).toEqual(signs.filter(sign => sign.along < platform.start - 12 || sign.along > platform.end + 12));
+	expect(outside.length).toBeLessThan(signs.length);
+});
+
+it('keeps one exit countdown across nearby platforms and identifies a new countdown after the portal', () => {
+	const tunnels = [{ start: 0, end: 2250.25 }, { start: 3100.25, end: 6200.25 }];
+	const stations = [
+		{ platform: { start: 1050, end: 1220 } },
+		{ platform: { start: 1350, end: 1520 } }
+	];
+	const signs = tunnelSigns(tunnels, 7000, 0, 7000, stations);
+	const first = signs.filter(sign => sign.tunnelNumber === 1);
+	expect(first.filter(sign => sign.along >= 900 && sign.along <= 1700)
+		.map(sign => signLabel(sign))).toEqual(['1.35 km', '600 m']);
+	for (const [index, sign] of first.slice(1).entries()) {
+		expect(first[index].value - sign.value).toBe(sign.along - first[index].along);
+	}
+	const next = signs[first.length];
+	expect(next).toMatchObject({ along: 3350.25, tunnelNumber: 2, target: 'EXIT', value: 2850 });
 });

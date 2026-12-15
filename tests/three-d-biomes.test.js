@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-	BIOME_IDS, BIOMES, biomeAtDistance, normalizeBiomeChunkKm, foliagePalette, normalizeBiomeSetting, pickSpecies, resolveBiome, seasonFor, selectBiome, treeMixFor, variedColour
+	BIOME_IDS, BIOMES, biomeAtDistance, normalizeBiomeChunkKm, foliagePalette, normalizeBiomeSetting, pickSpecies, resolveBiome, resolveRouteBiome, seasonFor, selectBiome, treeMixFor, variedColour
 } from '../js/modules/three-d/biomes.js';
+import { createRoutePath } from '../js/modules/three-d/routePath.js';
+import { generateCorridorSceneryRange } from '../js/modules/three-d/scenery.js';
 import { SPECIES, TREE_SPECIES } from '../js/modules/three-d/treeModels.js';
 import { lunarDirection, moonIllumination, celestialToScene } from '../js/modules/three-d/celestial.js';
 import { solarDirection } from '../js/modules/three-d/worldView.js';
@@ -43,6 +45,17 @@ describe('landscape themes', () => {
 		expect(selectBiome({ lat: 25, lng: 30 }, july, 'snow')).toBe('snow');
 		expect(normalizeBiomeSetting('volcano')).toBe('auto');
 		expect(resolveBiome({ lat: 46.8, lng: 8.2 }, july, 'autumn').season).toBe('autumn');
+	});
+
+	it('uses the current location and builds city blocks in mapped urban areas without overriding natural land', () => {
+		const path = createRoutePath([{ lat: 25, lng: 30 }, { lat: 68, lng: 30 }]);
+		expect(resolveRouteBiome(path, july, 'auto', 0).biome.id).toBe('desert');
+		expect(resolveRouteBiome(path, july, 'auto', path.length).biome.id).toBe('snow');
+		const city = resolveRouteBiome(path, july, 'auto', 40, 25, ['urban']);
+		expect(city.biome.id).toBe('city');
+		expect(generateCorridorSceneryRange(path, 0, 79, true, city, 0.55).buildings.length).toBeGreaterThan(0);
+		expect(resolveRouteBiome(path, july, 'auto', 40, 25, ['forest', 'urban']).biome.id).toBe('desert');
+		expect(resolveRouteBiome(path, july, 'moor', 40, 25, ['urban']).biome.id).toBe('moor');
 	});
 
 	it('reverses seasons south of the equator and keeps the tropics in summer', () => {

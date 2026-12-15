@@ -3,6 +3,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { SPEED_BLUR_GLSL } from './motionBlur.js';
 
 const FULLSCREEN_VERTEX = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }';
 
@@ -57,6 +58,7 @@ const GradeShader = {
 		uWarmth: { value: 1 },
 		uVignette: { value: 0.18 },
 		uMotionBlur: { value: 0 },
+		uBlurFlow: { value: null },
 		uCab: { value: 0 },
 		uAspect: { value: 1 }
 	},
@@ -71,17 +73,9 @@ const GradeShader = {
 		uniform float uMotionBlur;
 		uniform float uCab;
 		varying vec2 vUv;
+		${SPEED_BLUR_GLSL}
 		void main() {
-			vec4 source = texture2D( tDiffuse, vUv );
-			float windshield = mix( 1.0, smoothstep( 0.48, 0.62, vUv.y ), uCab );
-			vec2 blurStep = ( vUv - vec2( 0.5, 0.57 ) ) * uMotionBlur * 0.018 * windshield;
-			if ( uMotionBlur > 0.001 && windshield > 0.001 ) {
-				source = ( source * 2.0
-					+ texture2D( tDiffuse, clamp( vUv - blurStep, 0.0, 1.0 ) )
-					+ texture2D( tDiffuse, clamp( vUv - blurStep * 2.0, 0.0, 1.0 ) )
-					+ texture2D( tDiffuse, clamp( vUv + blurStep, 0.0, 1.0 ) )
-					+ texture2D( tDiffuse, clamp( vUv + blurStep * 2.0, 0.0, 1.0 ) ) ) / 6.0;
-			}
+			vec4 source = speedBlur(tDiffuse, vUv, uMotionBlur, uCab);
 			vec3 color = clamp( source.rgb, 0.0, 1.0 );
 			float luminance = dot( color, vec3( 0.299, 0.587, 0.114 ) );
 			color = mix( vec3( luminance ), color, uSaturation );
@@ -118,6 +112,7 @@ export function createPostProcessing(THREE, renderer, scene, camera, { width, he
 	sunRays.enabled = false;
 	const output = new OutputPass();
 	const grade = new ShaderPass(GradeShader);
+	grade.uniforms.uBlurFlow.value = new THREE.Vector3();
 	[renderPass, bloom, sunRays, output, grade].forEach(pass => composer.addPass(pass));
 
 	function setSize(nextWidth, nextHeight) {
@@ -129,7 +124,7 @@ export function createPostProcessing(THREE, renderer, scene, camera, { width, he
 	setSize(width, height);
 
 	// sun: {x, y} in 0..1 screen UV, or null when behind the camera.
-	function update({ daylight = 1, sunset = 0, lowSun = 0, sun = null, overcast = false, tunnelBlend = 0, cab = false, motionBlur = 0, highSpeed = false }) {
+	function update({ daylight = 1, sunset = 0, lowSun = 0, sun = null, overcast = false, tunnelBlend = 0, cab = false, motionBlur = 0, blurFlow, highSpeed = false }) {
 		const night = 1 - daylight;
 		bloom.strength = THREE.MathUtils.lerp(0.12 + night * 0.08 + sunset * 0.06, 0.06, tunnelBlend) * (cab ? 0.5 : 1);
 		bloom.radius = 0.25 + sunset * 0.1;
@@ -147,6 +142,7 @@ export function createPostProcessing(THREE, renderer, scene, camera, { width, he
 		grade.uniforms.uContrast.value = THREE.MathUtils.lerp(0.22, 0.1, tunnelBlend);
 		grade.uniforms.uVignette.value = cab ? 0.06 : 0.14;
 		grade.uniforms.uMotionBlur.value = motionBlur;
+		if (blurFlow) grade.uniforms.uBlurFlow.value.copy(blurFlow);
 		grade.uniforms.uCab.value = cab ? 1 : 0;
 	}
 
