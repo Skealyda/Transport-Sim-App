@@ -9,6 +9,16 @@ const polygon = (...rings) => ({ type: 'Polygon', coordinates: rings });
 const collection = (...features) => ({ type: 'FeatureCollection', features });
 
 describe('geographic scenery', () => {
+	it('recognizes mapped conifer woodland and river lines without treating a tunnel as surface water', () => {
+		const scene = createGeoScenery(collection(
+			feature('wood', { natural: 'wood', leaf_type: 'needleleaved' }, polygon(ring(0, 0, 2, 2))),
+			feature('river', { waterway: 'river', width: '18 m' }, { type: 'LineString', coordinates: [[0, 0], [1, 1]] }),
+			feature('culvert', { waterway: 'stream', tunnel: 'culvert' }, { type: 'LineString', coordinates: [[0, 0], [1, 1]] })
+		));
+		expect(scene.classify({ lng: 0.5, lat: 0.5 }).categories).toEqual(['forest', 'conifer_forest']);
+		expect(scene.records.find(record => record.id === 'river')).toMatchObject({ waterwayType: 'river', widthMetres: 18 });
+		expect(scene.records.some(record => record.id === 'culvert')).toBe(false);
+	});
 	it('normalizes polygons and holes without mutating input, including footprint metadata', () => {
 		const input = collection(feature('house', { building: 'yes', height: '12.5 m', 'building:levels': '3' },
 			polygon(ring(0, 0, 10, 10), ring(3, 3, 7, 7))));

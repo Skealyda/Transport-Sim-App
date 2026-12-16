@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createRoutePath } from '../js/modules/three-d/routePath.js';
-import { generateCorridorScenery, generateCorridorSceneryRange, illustrativeSpeedLimit } from '../js/modules/three-d/scenery.js';
+import { generateCorridorScenery, generateCorridorSceneryRange, generateMappedWoodTrees, illustrativeSpeedLimit } from '../js/modules/three-d/scenery.js';
 import { BIOMES } from '../js/modules/three-d/biomes.js';
 import { SPECIES } from '../js/modules/three-d/treeModels.js';
 import { stationBays, stationLightFixtures } from '../js/modules/three-d/trackside.js';
@@ -61,6 +61,17 @@ describe('landscape-themed corridor scenery', () => {
 	const path = createRoutePath([{ lng: 8, lat: 46.8 }, { lng: 8.12, lat: 46.8 }]);
 	const theme = (id, season = 'summer', overrides = {}) => ({ biome: { ...BIOMES[id], ...overrides }, season });
 	const species = scene => new Set(scene.trees.map(tree => tree.species));
+	it('plants distant trees only within mapped conifer woodland', () => {
+		const classify = point => point.lat > 46.8
+			? { category: 'forest', categories: ['forest', 'conifer_forest'] }
+			: { category: null, categories: [] };
+		const job = generateMappedWoodTrees(path, 0, 400, () => theme('desert'), classify);
+		let result = job.next();
+		while (!result.done) result = job.next();
+		expect(result.value.length).toBeGreaterThan(0);
+		expect(result.value.every(tree => tree.lat > 46.8 && tree.offset > 200 && tree.offset < 350)).toBe(true);
+		expect(result.value.every(tree => tree.species !== SPECIES.cactus)).toBe(true);
+	});
 	it('grows a dense jungle without farms, and batches a city of towers and streets', () => {
 		const jungle = generateCorridorScenery(path, 2000, false, true, theme('jungle'));
 		const pine = generateCorridorScenery(path, 2000, false, true, theme('pine'));

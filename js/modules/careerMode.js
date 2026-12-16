@@ -848,7 +848,7 @@ function locateStopOnTrack(track, stopIndex) {
     return best ? best.s : 0;
 }
 
-// Point and unit direction at arc length s; beyond either end the first/last segment is extended.
+// Point and unit direction at arc length s.
 function pointAlong(coords, cum, s) {
     const n = coords.length;
     let i = 0;
@@ -906,7 +906,9 @@ function buildStationPath(stopIndex, extents = stationTrainExtents(), track = ge
     const mercator = 1 / Math.max(0.05, Math.cos(state.route[stopIndex].latlng.lat * Math.PI / 180));
     const baseLength = extents.baseLength * mercator;
     const platform = platformSpan(extents.front, extents.rear, baseLength, Math.max(5 * mercator, extents.front * 0.18));
-    const s0 = stop + platform.start, s1 = stop + platform.end;
+    const s0 = Math.max(0, stop + platform.start);
+    const s1 = Math.min(track.cum.at(-1), stop + platform.end);
+    if (s1 <= s0) return null;
     const coords = [pointAlong(trackCoords, track.cum, s0).c];
     for (let i = 0; i < trackCoords.length; i++) {
         if (track.cum[i] > s0 && track.cum[i] < s1) coords.push(trackCoords[i].slice());
@@ -925,6 +927,7 @@ function buildStationPath(stopIndex, extents = stationTrainExtents(), track = ge
         coords: smooth,
         cum,
         lengthProj: cum[cum.length - 1],
+        baseLength,
         widthProj: baseLength * (PLAT_H / PLAT_W),
         center: pointAlong(trackCoords, track.cum, (s0 + s1) / 2).c
     };
@@ -945,7 +948,7 @@ const PLAT_H = 40;
 const PLAT_DOT_R = 2.4;
 const PLATFORM_DOT_MOVE_MS = 200;
 const STATION_WORLD_LENGTH_M = 220;
-const STATION_HIDE_SCALE_THRESHOLD = 0.018;
+const STATION_HIDE_SCALE_THRESHOLD = 0.1;
 const _stationCrowdState = new Map();
 let _platformMotionTimer = null;
 
@@ -1213,7 +1216,7 @@ function stationStroke(color, widthPx) {
 function stationStyleFunction(feature, resolution) {
     const path = syncStationPath(feature);
     if (!path || !(resolution > 0)) return null;
-    const lengthPx = path.lengthProj / resolution;
+    const lengthPx = path.baseLength / resolution;
     if (lengthPx / PLAT_W <= STATION_HIDE_SCALE_THRESHOLD) return null;
     const dots = feature.get('crowdDots') || [];
     const flowDots = feature.get('flowDots') || [];
@@ -1277,7 +1280,8 @@ export function createStationPlatforms() {
     if (careerState) careerState.platformFeatures = platformFeatures;
     ensurePlatformSyncListeners();
 
-    const loopEndIdx = isRouteLooping() ? state.route.length - 1 : -1;
+    const lastIdx = state.route.length - 1;
+    const loopEndIdx = lastIdx >= 2 && calculateDistance(state.route[0].latlng, state.route[lastIdx].latlng) < 0.1 ? lastIdx : -1;
     for (let i = 0; i < state.route.length; i++) {
         if (i === loopEndIdx) continue; // loop endpoint == start, skip duplicate platform
         const pt = state.route[i];

@@ -1,5 +1,5 @@
 import { createWorldRoute } from './worldRoute.js';
-import { generateCorridorSceneryRange } from './scenery.js';
+import { generateCorridorSceneryRange, generateMappedWoodTrees } from './scenery.js';
 import { createTunnelLining, nearestTunnelLampDistances, tunnelAccessLadders, tunnelLampDistance, tunnelLightingBand, tunnelFixture, tunnelFinish, tunnelLightFade, tunnelProfile, tunnelRockPockets, tunnelSigns, tunnelWorkerMotion, tunnelWorkSpots, platformGap } from './tunnel.js';
 import { patchTunnelFinish, TUNNEL_STYLES } from './tunnelFinishes.js';
 export { nearestTunnelLampDistances, tunnelLampDistance, tunnelLightingBand } from './tunnel.js';
@@ -24,7 +24,7 @@ import { createDustEmitter, dustEmissionRate, shouldRaiseDust } from './dust.js'
 import { drawSignFace, spectatorLayout, spectatorSpots, stationBays, stationLightFixtures, waveAngle } from './trackside.js';
 import { CAB_EYE, createHeadlampHaze, createHeadlampPattern, headlampOptics } from './headlamp.js';
 import { createStreamingQueue } from './streaming.js';
-import { createSpeedBlur, highSpeedDetail, speedBlurStrength } from './motionBlur.js';
+import { createSpeedBlur, highSpeedDetail, configuredMotionBlur } from './motionBlur.js';
 import { offsetPosition } from './pose.js';
 
 const DEG = Math.PI / 180;
@@ -430,7 +430,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		platform: new THREE.MeshLambertMaterial({ color: 0xbfc4bf, emissive: 0x44443b }),
 		edge: new THREE.MeshBasicMaterial({ color: 0xe6c64f }),
 		lamp: new THREE.MeshBasicMaterial({ color: 0xdcd8c7 }),
-		water: new THREE.MeshLambertMaterial({ color: 0x4f93a8, side: THREE.DoubleSide }),
+		water: new THREE.MeshStandardMaterial({ color: 0x388ba2, metalness: 0.18, roughness: 0.24, side: THREE.DoubleSide }),
 		farmland: new THREE.MeshLambertMaterial({ color: 0xbfa75e, side: THREE.DoubleSide }),
 		cropland: new THREE.MeshLambertMaterial({ color: 0x7da649 }),
 		furrow: new THREE.MeshLambertMaterial({ color: 0x97854e }),
@@ -590,6 +590,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	let lastAdaptiveChangeAt = 0;
 	let adaptiveReductions = 0;
 	let geoScenery = null;
+	let mappedCoverage = null;
+	let elevationGrid = null;
+	let elevationReference = null;
 	const mappedBiomeCells = new Map();
 	const terrainReliefCells = new Map();
 	let orbitYaw = 0;
@@ -1338,8 +1341,34 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	function* addMappedFeatures(group, kits) {
 		if (!geoScenery) return;
 		let mappedCount = 0;
+		const mappedRoads = [];
+		const mappedWaterways = [];
 		for (const record of geoScenery.records) {
 			yield;
+			for (const line of record.lines) {
+				const waterway = !!record.waterwayType;
+				const parts = waterway ? mappedWaterways : mappedRoads;
+				for (let i = 1; i < line.length && parts.length < 1200; i++) {
+					const a = local(line[i - 1], origin), b = local(line[i], origin);
+					const length = Math.hypot(b.x - a.x, b.z - a.z);
+					const range = corridorAhead() + 200;
+					if (Math.min(a.x, b.x) > range || Math.max(a.x, b.x) < -range ||
+						Math.min(a.z, b.z) > range || Math.max(a.z, b.z) < -range) continue;
+					const steps = Math.min(512, Math.max(1, Math.ceil(length / 35)));
+					for (let step = 0; step < steps && parts.length < 1200; step++) {
+						if (step % 40 === 0) yield;
+						const t = (step + 0.5) / steps;
+						const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+						if (Math.abs(x) > range || Math.abs(z) > range) continue;
+						const width = waterway ? Math.min(80, record.widthMetres || (record.waterwayType === 'stream' ? 3 : 12))
+							: /^(motorway|trunk)$/.test(record.roadType) ? 13
+							: /^(primary|secondary)$/.test(record.roadType) ? 9 : 6;
+						parts.push({ position: new THREE.Vector3(x, localGround(x, z) + (waterway ? 0.3 : 0.08), z),
+							quaternion: yawQuaternion(Math.atan2(b.x - a.x, b.z - a.z)),
+							scale: new THREE.Vector3(width, 0.12, length / steps + 0.2) });
+					}
+				}
+			}
 			const kind = record.categories.includes('building') ? 'building'
 				: record.categories.includes('water') ? 'water'
 					: record.categories.includes('farmland') ? 'farmland' : null;
@@ -1402,7 +1431,39 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 					});
 					shape.holes.push(path);
 				}
-				const geometry = new THREE.ShapeGeometry(shape);
+				let geometry = new THREE.ShapeGeometry(shape);
+				if (terrainStyle && kind === 'water') {
+					const source = geometry.toNonIndexed();
+					const positions = source.getAttribute('position');
+					const vertices = [];
+					const maxDivisions = Math.max(1, Math.min(16, Math.floor(Math.sqrt(8192 / (positions.count / 3)))));
+					for (let i = 0; i < positions.count; i += 3) {
+						if (i % 48 === 0) yield;
+						const points = [0, 1, 2].map(n => ({ x: positions.getX(i + n), y: positions.getY(i + n) }));
+						const longest = Math.max(...points.map((point, n) =>
+							Math.hypot(point.x - points[(n + 1) % 3].x, point.y - points[(n + 1) % 3].y)));
+						const divisions = Math.min(maxDivisions, Math.max(1, Math.ceil(longest / 35)));
+						const vertex = (u, v) => {
+							const x = points[0].x + (points[1].x - points[0].x) * u + (points[2].x - points[0].x) * v;
+							const y = points[0].y + (points[1].y - points[0].y) * u + (points[2].y - points[0].y) * v;
+							vertices.push(x, y, localGround(x, -y) + 1);
+						};
+						for (let row = 0; row < divisions; row++) {
+							for (let col = 0; col < divisions - row; col++) {
+								const u = col / divisions, v = row / divisions, d = 1 / divisions;
+								vertex(u, v); vertex(u + d, v); vertex(u, v + d);
+								if (col + row < divisions - 1) {
+									vertex(u + d, v); vertex(u + d, v + d); vertex(u, v + d);
+								}
+							}
+						}
+					}
+					source.dispose();
+					geometry.dispose();
+					geometry = new THREE.BufferGeometry();
+					geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+					geometry.computeVertexNormals();
+				}
 				const mesh = new THREE.Mesh(geometry, materials[kind]);
 				mesh.castShadow = false;
 				mesh.receiveShadow = true;
@@ -1410,13 +1471,19 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const featureOffset = terrainStyle && polygon.outer.length
 					? terrainField.heightAtPoint(polygon.outer[Math.floor(polygon.outer.length / 2)]) - 0.12
 					: 0;
-				mesh.position.y = featureOffset + (kind === 'water' ? 0.01 : kind === 'farmland' ? 0.005 : 0);
+				mesh.position.y = terrainStyle && kind === 'water' ? 0
+					: featureOffset + (kind === 'water' ? 0.01 : kind === 'farmland' ? 0.005 : 0);
 				mesh.userData.mappedFeature = kind;
 				group.add(mesh);
 				mappedCount++;
 			}
 		}
-		group.userData.mappedFeatureCount = mappedCount;
+		if (mappedRoads.length) addInstances(group, unitBox, materials.road, mappedRoads, true);
+		if (mappedWaterways.length) addInstances(group, unitBox, materials.water, mappedWaterways, true);
+		group.userData.mappedFeatureCount = mappedCount + mappedWaterways.length;
+		group.userData.mappedRoadCount = mappedRoads.length;
+		group.userData.mappedWaterwayCount = mappedWaterways.length;
+		group.userData.mappedRoadPositions = mappedRoads.map(road => road.position);
 	}
 
 	function updateSatelliteMapping() {
@@ -1450,6 +1517,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			const tree = list[index];
 			const kind = geoScenery?.classify(tree).category;
 			if (kind && kind !== 'forest') continue;
+			if (inMappedCoverage(tree) && kind !== 'forest') continue;
 			if (inCutting(tree.along, tree.offset) || (tree.offset < 24 && nearCrossing(tree.along, 5))) continue;
 			const p = local(tree, origin);
 			const y = terrainStyle ? terrainField.heightAtPoint(tree) - 0.12 : -0.1;
@@ -1553,6 +1621,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		for (let index = 0; index < list.length; index++) {
 			if (index % 32 === 0) yield;
 			const building = list[index];
+			if (inMappedCoverage(building)) continue;
 			const kind = geoScenery?.classify(building).category;
 			if (kind && kind !== 'urban') continue;
 			const p = local(building, origin);
@@ -1565,6 +1634,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				colour: kitTint(building.kit, Math.round(building.along * 13) + building.side)
 			});
 		}
+	}
+
+	function inMappedCoverage(item) {
+		return !!mappedCoverage && item.along >= mappedCoverage.start && item.along <= mappedCoverage.end &&
+			(Number.isFinite(item.offset) ? item.offset : world.path.project(item).error) < 320;
 	}
 
 	function addBoundaryPiece(lists, kind, position, quaternion, length, seed) {
@@ -1908,9 +1982,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				if (mappedBiomeCells.size >= 256) mappedBiomeCells.delete(mappedBiomeCells.keys().next().value);
 				const point = world.path.poseAt(index * 80 + 40, 2);
 				const categories = geoScenery.classify(point).categories;
-				if (!categories.length && [-1, 1].some(side =>
-					geoScenery.classify(offsetPosition(point.lng, point.lat, point.bearing + side * 90, 60)).categories.includes('urban'))) {
-					categories.push('urban');
+				if (!categories.length) {
+					for (const side of [-1, 1]) {
+						const nearby = geoScenery.classify(offsetPosition(point.lng, point.lat, point.bearing + side * 90, 60)).categories;
+						for (const category of nearby) if (!categories.includes(category)) categories.push(category);
+					}
 				}
 				mappedBiomeCells.set(index, categories);
 			}
@@ -2272,6 +2348,12 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			for (const kind of Object.keys(generated)) generated[kind].push(...chunk[kind]);
 			yield;
 		}
+		if (mappedCoverage && geoScenery) {
+			const start = Math.max(mappedCoverage.start, first * 80);
+			const end = Math.min(mappedCoverage.end, (last + 1) * 80);
+			if (start <= end) generated.trees.push(...(yield* generateMappedWoodTrees(
+				world.path, start, end, themeAt, point => geoScenery.classify(point))));
+		}
 		const surfaceAt = along => world.heightAt(along) > -0.05;
 		const crossings = generated.crossings.filter(crossing => surfaceAt(crossing.along - 30) && surfaceAt(crossing.along + 30)
 			&& !world.elevatedAt(crossing.along)
@@ -2290,7 +2372,12 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		yield* addThemedBuildings(generated.buildings, kits);
 		for (const [kit, transforms] of kits) { addInstances(scenery, buildingKits[kit], materials.building, transforms, true); yield; }
 		scenery.userData.buildingCount = [...kits.values()].reduce((count, items) => count + items.length, 0);
-		addCityRoads(generated.roads);
+		addCityRoads(generated.roads.filter(road => {
+			if (inMappedCoverage(road)) return false;
+			const point = local(road, origin);
+			return !scenery.userData.mappedRoadPositions?.some(position =>
+				Math.hypot(position.x - point.x, position.z - point.z) < 80);
+		}));
 		yield;
 		build.phase = 'fields';
 		yield* addFields(generated.fields, distance, boundaries);
@@ -2326,7 +2413,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		}
 		addInstances(scenery, unitBox, materials.road, surfaces, true);
 		addInstances(scenery, unitBox, materials.white, markings, true);
-		scenery.userData.roadCount = roads.length;
+		scenery.userData.roadCount = roads.length + (scenery.userData.mappedRoadCount || 0);
 	}
 
 	function commitScenery(build) {
@@ -2421,6 +2508,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		mappedBiomeCells.clear();
 		terrainReliefCells.clear();
 		terrainField = createTerrainField(world.path, terrainRelief);
+		if (elevationGrid) terrainField.setElevationGrid(elevationGrid, elevationReference);
 		if (!origin) {
 			origin = world.path.pointAt(world.distanceAt(state.index, state.progress));
 			originTerrain = terrainField.toWorld(origin);
@@ -2554,7 +2642,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				renderer.setPixelRatio(qualityScale);
 				resize();
 			}
-			motionBlur = speedBlurStrength(speedKmh, reducedMotion.matches);
+			motionBlur = configuredMotionBlur(speedKmh, reducedMotion.matches, state.world3dEnvironment?.motionBlur);
 			const distance = world.distanceAt(state.index, state.progress);
 			const tunnelDepth = Math.max(0, -world.heightAt(distance));
 			state.currentTunnelDepth = tunnelDepth;
@@ -2584,7 +2672,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			}
 			const nextCell = Math.floor(distance / SCENERY_CHUNK_METRES);
 			if ((nextCell !== cell || renderedSceneryRevision !== sceneryRevision)
-				&& (!sceneryBuild || sceneryBuild.cell !== nextCell || sceneryBuild.revision !== sceneryRevision)) {
+				&& (!sceneryBuild || sceneryBuild.revision !== sceneryRevision
+					|| Math.abs(sceneryBuild.cell - nextCell) > 3)) {
 				scheduleScenery(nextCell);
 			}
 			const nextTerrainCell = Math.round(distance / 2000);
@@ -2998,9 +3087,28 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	raf = requestAnimationFrame(render);
 	return {
 		setMode(value) { mode = value; pointer = null; },
-		setGeoScenery(value) {
-			if (geoScenery === value) return;
+		getGeographyWindow() {
+			if (!world) return null;
+			const distance = world.distanceAt(state.index, state.progress);
+			const chunk = Math.floor(distance / 2000);
+			const start = Math.max(0, chunk * 2000 - 800);
+			const end = Math.min(world.path.length, chunk * 2000 + 3500);
+			const count = Math.max(1, Math.ceil((end - start) / 200));
+			return { chunk, start, end, center: world.path.pointAt(distance),
+				points: Array.from({ length: count + 1 }, (_, index) => world.path.pointAt(start + (end - start) * index / count)) };
+		},
+		setElevationGrid(grid, point) {
+			if (elevationGrid === grid) return;
+			elevationGrid = grid;
+			elevationReference = point;
+			terrainField?.setElevationGrid(grid, point);
+			terrainRevision++;
+			sceneryRevision++;
+		},
+		setGeoScenery(value, coverage = null) {
+			if (geoScenery === value && mappedCoverage === coverage) return;
 			geoScenery = value;
+			mappedCoverage = coverage;
 			mappedBiomeCells.clear();
 			terrainReliefCells.clear();
 			sceneryCellCache.clear();
@@ -3100,6 +3208,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			snowDepth,
 			buildings: scenery?.userData.buildingCount || 0,
 			roads: scenery?.userData.roadCount || 0,
+			mappedRoads: scenery?.userData.mappedRoadCount || 0,
+			mappedWaterways: scenery?.userData.mappedWaterwayCount || 0,
+			mappedElevation: !!elevationGrid,
+			mappedCoverageStart: mappedCoverage?.start ?? null,
 			streaming: streaming.stats(),
 			sceneryCachedCells: sceneryCellCache.size,
 			geometries: renderer.info.memory.geometries,

@@ -3,7 +3,7 @@ import { createGate } from './gate.js';
 
 const gate = createGate({ minIntervalMs: 5000, baseBackoffMs: 60_000 });
 const imageryGate = createGate({ minIntervalMs: 120, baseBackoffMs: 5000 });
-const CACHE = { storageKey: 'worldScenery_v2', maxAge: 7 * 24 * 60 * 60 * 1000 };
+const CACHE = { storageKey: 'worldScenery_v3', maxAge: 7 * 24 * 60 * 60 * 1000 };
 const MAX_POINTS = 180;
 const MAX_FEATURES = 1800;
 const imageryMemory = new Map();
@@ -29,42 +29,102 @@ function routeKey(route) {
 }
 
 function geometryFor(element) {
-	if (!element.geometry || element.geometry.length < 4) return null;
+	if (!element.geometry || element.geometry.length < 2) return null;
 	const coordinates = element.geometry.map(point => [point.lon, point.lat]);
 	const first = coordinates[0];
 	const last = coordinates[coordinates.length - 1];
-	if (first[0] !== last[0] || first[1] !== last[1]) coordinates.push([...first]);
+	if ((element.tags?.highway || /^(river|stream|canal)$/.test(element.tags?.waterway)) &&
+		element.tags?.area !== 'yes') return { type: 'LineString', coordinates };
+	if (first[0] !== last[0] || first[1] !== last[1]) return null;
 	if (coordinates.length < 4) return null;
 	return { type: 'Polygon', coordinates: [coordinates] };
+}
+
+function relationGeometry(element) {
+	const rings = { outer: [], inner: [] };
+	for (const role of ['outer', 'inner']) {
+		const parts = (element.members || []).filter(member => member.type === 'way' &&
+			(member.role === role || (role === 'outer' && !member.role)) && member.geometry?.length >= 2)
+			.map(member => member.geometry.map(point => [point.lon, point.lat]));
+		const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+		while (parts.length) {
+			const ring = parts.pop();
+			while (!same(ring[0], ring[ring.length - 1])) {
+				const index = parts.findIndex(part => same(ring[ring.length - 1], part[0]) || same(ring[ring.length - 1], part[part.length - 1]));
+				if (index < 0) break;
+				const part = parts.splice(index, 1)[0];
+				if (!same(ring[ring.length - 1], part[0])) part.reverse();
+				ring.push(...part.slice(1));
+			}
+			if (ring.length >= 4 && same(ring[0], ring[ring.length - 1])) rings[role].push(ring);
+		}
+	}
+	const contains = (ring, point) => {
+		let inside = false;
+		for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+			const a = ring[i], b = ring[j];
+			if ((a[1] > point[1]) !== (b[1] > point[1]) &&
+				point[0] < (b[0] - a[0]) * (point[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+		}
+		return inside;
+	};
+	if (!rings.outer.length) return null;
+	const polygons = rings.outer.map(outer => [outer]);
+	for (const inner of rings.inner) {
+		const polygon = polygons.find(candidate => contains(candidate[0], inner[0]));
+		if (polygon) polygon.push(inner);
+	}
+	return { type: 'MultiPolygon', coordinates: polygons };
 }
 
 function queryFor(route) {
 	const line = sampleRoute(route).map(point => `${point.lat.toFixed(5)},${point.lng.toFixed(5)}`).join(',');
 	return `[out:json][timeout:30];(` +
-		`way["building"](around:220,${line});` +
-		`way["landuse"~"^(residential|commercial|retail|industrial)$"](around:220,${line});` +
-		`way["landuse"~"forest|farmland|farm|orchard|vineyard|grass|meadow|recreation_ground"](around:220,${line});` +
-		`way["natural"~"wood|water|grassland"](around:220,${line});` +
-		`relation["natural"="water"](around:220,${line});` +
+		`way["building"](around:350,${line});` +
+		`way["landuse"~"^(residential|commercial|retail|industrial)$"](around:350,${line});` +
+		`way["landuse"~"forest|farmland|farm|orchard|vineyard|grass|meadow|recreation_ground"](around:350,${line});` +
+		`way["natural"~"wood|water|grassland|sand|heath"](around:350,${line});` +
+		`way["waterway"~"^(riverbank|river|stream|canal)$"](around:350,${line});` +
+		`way["landuse"~"^(reservoir|basin)$"](around:350,${line});` +
+		`way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|service|living_street)$"](around:350,${line});` +
+		`relation["natural"~"^(water|wood|sand|heath)$"](around:350,${line});` +
+		`relation["landuse"~"^(forest|reservoir|basin|residential|commercial|retail|industrial)$"](around:350,${line});` +
 		`);out body geom;`;
 }
 
-function toFeatureCollection(data) {
+export function toFeatureCollection(data) {
 	const features = [];
 	const elements = data.elements || [];
-	// Preserve settlement coverage even when individual footprints fill the feature budget.
-	const urban = element => /^(residential|commercial|retail|industrial)$/.test(element.tags?.landuse);
-	for (const element of [...elements.filter(urban), ...elements.filter(element => !urban(element))]) {
-		if (features.length >= MAX_FEATURES || element.type !== 'way') continue;
-		const geometry = geometryFor(element);
-		if (!geometry) continue;
-		features.push({
-			type: 'Feature',
-			id: `${element.type}/${element.id}`,
-			properties: element.tags || {},
-			geometry
-		});
+	const land = [], roads = [], buildings = [];
+	for (const element of elements) {
+		if (element.tags?.highway) roads.push(element);
+		else if (element.tags?.building) buildings.push(element);
+		else land.push(element);
 	}
+	const selected = new Set();
+	const append = (group, limit) => {
+		for (const element of group) {
+			if (features.length >= MAX_FEATURES || limit <= 0) break;
+			if (selected.has(element)) continue;
+			if (element.type !== 'way' && element.type !== 'relation') continue;
+			const geometry = element.type === 'relation' ? relationGeometry(element) : geometryFor(element);
+			if (!geometry) continue;
+			features.push({
+				type: 'Feature',
+				id: `${element.type}/${element.id}`,
+				properties: element.tags || {},
+				geometry
+			});
+			selected.add(element);
+			limit--;
+		}
+	};
+	append(land, 600);
+	append(roads, 500);
+	append(buildings, 700);
+	append(land, MAX_FEATURES);
+	append(roads, MAX_FEATURES);
+	append(buildings, MAX_FEATURES);
 	return { type: 'FeatureCollection', features };
 }
 
@@ -97,8 +157,16 @@ export async function fetchWorldScenery(route) {
 				failures.push(error.message);
 			}
 		}
-		if (!value) throw new Error(`Scenery providers unavailable (${failures.join(', ')})`);
+		if (!value) {
+			gate.reportFailure();
+			throw new Error(`Scenery providers unavailable (${failures.join(', ')})`);
+		}
 		store[key] = { v: value, t: Date.now() };
+		const keys = Object.keys(store).sort((a, b) => store[b].t - store[a].t);
+		for (const old of keys.slice(6)) delete store[old];
+		while (Object.keys(store).length > 1 && JSON.stringify(store).length > 2500000) {
+			delete store[Object.keys(store).sort((a, b) => store[a].t - store[b].t)[0]];
+		}
 		PersistentCache.save(CACHE.storageKey, store, CACHE.maxAge);
 		gate.reportSuccess();
 		return value;

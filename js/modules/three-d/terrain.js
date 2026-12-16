@@ -44,6 +44,8 @@ export function createTerrainField(path, reliefAt = () => 1) {
 	const anchor = path.vertices[0];
 	const longitudeScale = Math.cos(anchor.lat * Math.PI / 180) * METRES_PER_DEGREE;
 	const routeIndex = new Map();
+	let elevation = null;
+	let reference = null;
 
 	function toWorld(point) {
 		return {
@@ -109,7 +111,17 @@ export function createTerrainField(path, reliefAt = () => 1) {
 		const detail = valueNoise(x / 82, z / 82, 4);
 		const height = Math.max(0, Math.min(72, 24 + broad * 23 + rolling * 13 + local * 6 + detail * 2));
 		const blend = smoothstep(Math.max(0, Math.min(1, (routeOffset - 18) / 222)));
-		return { height: height * blend * reliefAt(routeDistance, x, z), routeOffset, routeDistance, variation: rolling * 0.5 + broad * 0.5 };
+		const variation = rolling * 0.5 + broad * 0.5;
+		if (!elevation || !Number.isFinite(reference)) {
+			return { height: height * blend * reliefAt(routeDistance, x, z), routeOffset, routeDistance, variation };
+		}
+		const point = fromWorld(x, z);
+		const pointElevation = elevation(point);
+		const measured = Number.isFinite(pointElevation) ? (pointElevation - reference) * blend : null;
+		const weight = measured === null ? 0 : elevation.weight(point);
+		const procedural = weight < 1 ? height * blend * reliefAt(routeDistance, x, z) : 0;
+		return { height: procedural * (1 - weight) + (measured ?? 0) * weight,
+			routeOffset, routeDistance, variation };
 	}
 
 	return {
@@ -117,6 +129,10 @@ export function createTerrainField(path, reliefAt = () => 1) {
 		toWorld,
 		fromWorld,
 		sample,
+		setElevationGrid(grid, point) {
+			elevation = grid ? createElevationSampler(grid) : null;
+			reference = elevation?.(point || { lat: grid.lat, lng: grid.lng }) ?? null;
+		},
 		heightAtPoint(point) {
 			const position = toWorld(point);
 			return sample(position.x, position.z).height;
@@ -124,3 +140,29 @@ export function createTerrainField(path, reliefAt = () => 1) {
 	};
 }
 
+export function createElevationSampler(grid) {
+	if (!grid || !Number.isInteger(grid.size) || grid.size < 2 || !Number.isFinite(grid.lat) ||
+		!Number.isFinite(grid.lng) || !(grid.spacing > 0) || !(grid.longitudeSpacing > 0) ||
+		!Array.isArray(grid.elevations) || grid.elevations.length !== grid.size ** 2 ||
+		!grid.elevations.every(Number.isFinite)) throw new Error('Invalid elevation grid');
+	const half = (grid.size - 1) / 2;
+	const coordinates = point => ({
+		column: (point.lng - grid.lng) / grid.longitudeSpacing + half,
+		row: (point.lat - grid.lat) / grid.spacing + half
+	});
+	const sample = point => {
+		const { column, row } = coordinates(point);
+		if (column < 0 || row < 0 || column > grid.size - 1 || row > grid.size - 1) return null;
+		const x = Math.min(grid.size - 2, Math.floor(column)), y = Math.min(grid.size - 2, Math.floor(row));
+		const u = column - x, v = row - y;
+		const at = (dx, dy) => grid.elevations[(y + dy) * grid.size + x + dx];
+		return (at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) +
+			(at(0, 1) * (1 - u) + at(1, 1) * u) * v;
+	};
+	sample.weight = point => {
+		const { column, row } = coordinates(point);
+		const margin = Math.min(column, row, grid.size - 1 - column, grid.size - 1 - row);
+		return smoothstep(Math.max(0, Math.min(1, margin)));
+	};
+	return sample;
+}

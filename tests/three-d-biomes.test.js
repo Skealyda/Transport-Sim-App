@@ -56,6 +56,9 @@ describe('landscape themes', () => {
 		expect(generateCorridorSceneryRange(path, 0, 79, true, city, 0.55).buildings.length).toBeGreaterThan(0);
 		expect(resolveRouteBiome(path, july, 'auto', 40, 25, ['forest', 'urban']).biome.id).toBe('desert');
 		expect(resolveRouteBiome(path, july, 'moor', 40, 25, ['urban']).biome.id).toBe('moor');
+		expect(resolveRouteBiome(path, july, 'auto', 40, 25, ['forest', 'conifer_forest']).biome.id).toBe('pine');
+		expect(resolveRouteBiome(path, july, 'auto', 40, 25, ['heath']).biome.id).toBe('moor');
+		expect(resolveRouteBiome(path, july, 'snow', 40, 25, ['sand']).biome.id).toBe('snow');
 	});
 
 	it('reverses seasons south of the equator and keeps the tropics in summer', () => {

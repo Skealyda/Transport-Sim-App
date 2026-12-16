@@ -12,6 +12,7 @@ const state = {
     // ====================================
     route: [],
     routeMode: false,
+    mapRouteEditing: false,
     totalDistance: 0,
 
     // ====================================
@@ -138,6 +139,8 @@ const state = {
         weather: 'live',
         biome: 'auto',
         biomeChunkKm: 25,
+        realElevation: false,
+        motionBlur: 'normal',
         renderDistance: 'auto',
         railScenery: normalizeRailScenery(),
         snowCover: 'auto',
@@ -284,6 +287,7 @@ const state = {
     // Route type
     currentRouteType: 'rail', // Global route type storage (rail, road, hyperloop, air)
     roadRouteGeometry: null,  // OSRM full geometry for road route drawing
+    roadRouteGeometryKey: null, // Coordinates associated with the cached road geometry
 
     // Road simulation state
     drivingStyle: 'normal',         // 'smooth' | 'normal' | 'rushed'

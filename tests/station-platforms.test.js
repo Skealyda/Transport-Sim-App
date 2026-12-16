@@ -28,13 +28,15 @@ describe('2D rail station platforms', () => {
 		vi.unstubAllGlobals();
 	});
 
-	it('creates platform features for stops outside career mode but skips waypoints', () => {
+	it('bounds platforms to the route and skips waypoints and dummy points', () => {
 		for (const key of ['route', 'smoothRoute', 'vectorSource', 'currentRouteType', 'world3D', 'trainCoaches', 'map']) original[key] = state[key];
 		features = [];
 		state.route = [
 			{ latlng: { lat: 0, lng: 0 }, placeName: 'Start', type: 'stop' },
 			{ latlng: { lat: 0, lng: 1 }, placeName: 'Pass', type: 'waypoint' },
-			{ latlng: { lat: 0, lng: 2 }, placeName: 'Finish', type: 'stop' }
+			{ latlng: { lat: 0, lng: 2 }, placeName: 'Middle', type: 'stop' },
+			{ latlng: { lat: 0, lng: 3 }, placeName: '', type: 'dummy' },
+			{ latlng: { lat: 0, lng: 4 }, placeName: 'Start', type: 'stop' }
 		];
 		state.smoothRoute = [];
 		state.currentRouteType = 'rail';
@@ -53,15 +55,15 @@ describe('2D rail station platforms', () => {
 
 		createStationPlatforms();
 
-		expect(features).toHaveLength(2);
-		expect(features.map(feature => feature.get('careerPlatformIdx'))).toEqual([0, 2]);
+		expect(features).toHaveLength(3);
+		expect(features.map(feature => feature.get('careerPlatformIdx'))).toEqual([0, 2, 4]);
 		const { lengths, offsets } = trainIconLayout(10, null, 1, false);
-		for (const [feature, stopX] of [[features[0], 0], [features[1], 2000]]) {
-			const path = feature.get('stationPath');
-			expect(path.coords[0][0]).toBeLessThan(stopX - offsets.at(-1) - lengths.at(-1) / 2);
-			expect(path.coords.at(-1)[0]).toBeGreaterThan(stopX + lengths[0] / 2);
-			expect(path.coords.at(-1)[0] - stopX).toBeLessThan(path.lengthProj * 0.1);
-		}
+		expect(features[0].get('stationPath').coords[0][0]).toBe(0);
+		expect(features[2].get('stationPath').coords.at(-1)[0]).toBe(4000);
+		const middle = features[1].get('stationPath');
+		expect(middle.coords[0][0]).toBeLessThan(2000 - offsets.at(-1) - lengths.at(-1) / 2);
+		expect(middle.coords.at(-1)[0]).toBeGreaterThan(2000 + lengths[0] / 2);
+		expect(features[1].style(features[1], 1000)).toBeNull();
 	});
 
 	it('refreshes the 2D crowd and forwards the actual stop flow to 3D', () => {

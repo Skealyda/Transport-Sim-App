@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { categorizeSatelliteRgb, deriveSatelliteScenery, satelliteTileIndices, satelliteTileUrl } from '../js/modules/net/worldScenery.js';
+import { categorizeSatelliteRgb, deriveSatelliteScenery, satelliteTileIndices, satelliteTileUrl, toFeatureCollection } from '../js/modules/net/worldScenery.js';
+import { createGeoScenery } from '../js/modules/three-d/geoScenery.js';
 
 describe('world satellite coordinates', () => {
 	it('wraps satellite tile indices and produces the pinned Esri endpoint', () => {
@@ -35,5 +36,36 @@ describe('world satellite coordinates', () => {
 		expect(collection.features.length).toBeGreaterThan(0);
 		expect(collection.features.every(feature => feature.properties.source === 'satellite-derived')).toBe(true);
 		expect(collection.features.every(feature => feature.geometry.coordinates[0].length === 5)).toBe(true);
+	});
+
+	it('keeps mapped roads and assembles water relations with islands', () => {
+		const points = list => list.map(([lon, lat]) => ({ lon, lat }));
+		const collection = toFeatureCollection({ elements: [
+			{ type: 'way', id: 1, tags: { highway: 'secondary' }, geometry: points([[0, 0], [1, 1]]) },
+			{ type: 'way', id: 2, tags: { natural: 'water' }, geometry: points([[0, 0], [1, 0], [1, 1], [0, 1]]) },
+			{ type: 'relation', id: 3, tags: { natural: 'water' }, members: [
+				{ type: 'way', role: 'outer', geometry: points([[0, 0], [4, 0], [4, 4]]) },
+				{ type: 'way', role: 'outer', geometry: points([[0, 0], [0, 4], [4, 4]]) },
+				{ type: 'way', role: 'inner', geometry: points([[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]]) }
+			] }
+		] });
+		expect(collection.features.map(item => item.id)).toEqual(['relation/3', 'way/1']);
+		const scene = createGeoScenery(collection);
+		expect(scene.records.find(record => record.roadType === 'secondary').lines[0]).toHaveLength(2);
+		expect(scene.classify({ lng: 3, lat: 3 }).category).toBe('water');
+		expect(scene.classify({ lng: 1.5, lat: 1.5 }).category).toBeNull();
+	});
+
+	it('reserves part of the bounded response for roads, buildings and land cover', () => {
+		const ring = [{ lon: 0, lat: 0 }, { lon: 1, lat: 0 }, { lon: 1, lat: 1 }, { lon: 0, lat: 0 }];
+		const elements = Array.from({ length: 2400 }, (_, id) => ({
+			type: 'way', id, geometry: ring,
+			tags: id < 800 ? { natural: 'water' } : id < 1600 ? { highway: 'residential' } : { building: 'yes' }
+		}));
+		const features = toFeatureCollection({ elements }).features;
+		expect(features).toHaveLength(1800);
+		expect(features.filter(feature => feature.properties.natural)).toHaveLength(600);
+		expect(features.filter(feature => feature.properties.highway)).toHaveLength(500);
+		expect(features.filter(feature => feature.properties.building)).toHaveLength(700);
 	});
 });

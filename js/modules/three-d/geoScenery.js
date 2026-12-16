@@ -1,5 +1,5 @@
 // Coordinates exposed by this module are always { lng, lat }; GeoJSON input is [lng, lat].
-const PRIORITY = ['building', 'water', 'forest', 'farmland', 'grass', 'urban'];
+const PRIORITY = ['building', 'water', 'forest', 'farmland', 'grass', 'urban', 'conifer_forest', 'sand', 'heath'];
 const GEOMETRY_TYPES = new Set([
 	'Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon', 'GeometryCollection'
 ]);
@@ -103,12 +103,27 @@ function categoriesFor(properties) {
 	if (isBuilding) result.push('building');
 	if (natural === 'water' || value('waterway') === 'riverbank' ||
 		['reservoir', 'basin'].includes(landuse)) result.push('water');
-	if (landuse === 'forest' || natural === 'wood') result.push('forest');
+	if (['river', 'stream', 'canal'].includes(value('waterway')) && !value('tunnel')) result.push('water');
+	if (landuse === 'forest' || natural === 'wood') {
+		result.push('forest');
+		if (value('leaf_type') === 'needleleaved') result.push('conifer_forest');
+	}
+	if (natural === 'sand') result.push('sand');
+	if (natural === 'heath') result.push('heath');
 	if (['farmland', 'farm', 'orchard', 'vineyard'].includes(landuse)) result.push('farmland');
 	if (['grass', 'meadow', 'recreation_ground'].includes(landuse) ||
 		natural === 'grassland') result.push('grass');
 	if (['residential', 'commercial', 'retail', 'industrial'].includes(landuse)) result.push('urban');
+	if (value('highway') && value('tunnel') !== 'yes') result.push('road');
 	return result;
+}
+
+function lineGeometry(geometry) {
+	if (!geometry) return [];
+	if (geometry.type === 'GeometryCollection') return geometry.geometries.flatMap(lineGeometry);
+	const lines = geometry.type === 'LineString' ? [geometry.coordinates]
+		: geometry.type === 'MultiLineString' ? geometry.coordinates : [];
+	return lines.map(line => Object.freeze(line.map(position => Object.freeze(positionPoint(position, 'Road position')))));
 }
 
 function positiveNumber(value, metres = false) {
@@ -144,6 +159,26 @@ function ringLocation(point, ring) {
 function contains(point, polygon) {
 	if (!ringLocation(point, polygon.outer)) return false;
 	return !polygon.holes.some(hole => ringLocation(point, hole) !== 0);
+}
+
+function polygonBounds(polygon) {
+	const ring = polygon.outer;
+	let x = 0, minX = 0, maxX = 0, minLat = ring[0].lat, maxLat = ring[0].lat;
+	for (let i = 1; i < ring.length; i++) {
+		x += deltaLongitude(ring[i - 1].lng, ring[i].lng);
+		minX = Math.min(minX, x);
+		maxX = Math.max(maxX, x);
+		minLat = Math.min(minLat, ring[i].lat);
+		maxLat = Math.max(maxLat, ring[i].lat);
+	}
+	return { lng: ring[0].lng, minX, maxX, minLat, maxLat };
+}
+
+function withinBounds(point, bounds) {
+	if (point.lat < bounds.minLat - 1e-10 || point.lat > bounds.maxLat + 1e-10) return false;
+	if (bounds.maxX - bounds.minX > 180) return true;
+	const x = deltaLongitude(bounds.lng, point.lng);
+	return x >= bounds.minX - 1e-10 && x <= bounds.maxX + 1e-10;
 }
 
 // Exterior boundaries count as inside; hole boundaries count as outside.
@@ -187,12 +222,17 @@ export function createGeoScenery(collection) {
 		const polygons = normalizeGeometry(feature.geometry, `Feature ${index}`);
 		const properties = feature.properties || {};
 		const categories = categoriesFor(properties);
-		if (!polygons.length || !categories.length) return;
+		const lines = categories.includes('road') || categories.includes('water') ? lineGeometry(feature.geometry) : [];
+		if ((!polygons.length && !lines.length) || !categories.length) return;
 		const isBuilding = categories.includes('building');
 		records.push(Object.freeze({
 			id: feature.id ?? null,
 			categories: Object.freeze(categories),
 			polygons: Object.freeze(polygons),
+			lines: Object.freeze(lines),
+			roadType: lines.length ? properties.highway : null,
+			waterwayType: lines.length && categories.includes('water') ? properties.waterway : null,
+			widthMetres: lines.length ? positiveNumber(properties.width, true) : null,
 			heightMetres: isBuilding ? positiveNumber(properties.height, true) : null,
 			levels: isBuilding ? positiveNumber(properties['building:levels']) : null,
 			buildingType: isBuilding && typeof properties.building === 'string' ? properties.building.trim().toLowerCase() : null,
@@ -201,12 +241,16 @@ export function createGeoScenery(collection) {
 	});
 	Object.freeze(records);
 	const footprints = Object.freeze(records.filter(record => record.categories.includes('building')));
+	const searchable = records.filter(record => record.polygons.length).map(record => ({
+		record, polygons: record.polygons.map(polygon => ({ polygon, bounds: polygonBounds(polygon) }))
+	}));
 	return Object.freeze({
 		records,
 		footprints,
 		classify(point) {
 			checkPoint(point, 'Point');
-			const matches = records.filter(record => record.polygons.some(polygon => contains(point, polygon)));
+			const matches = searchable.filter(item => item.polygons.some(({ polygon, bounds }) =>
+				withinBounds(point, bounds) && contains(point, polygon))).map(item => item.record);
 			const categories = PRIORITY.filter(category => matches.some(record => record.categories.includes(category)));
 			return { category: categories[0] ?? null, categories, matches,
 				footprints: matches.filter(record => record.categories.includes('building')) };

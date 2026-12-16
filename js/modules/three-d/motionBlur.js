@@ -9,6 +9,15 @@ export function speedBlurStrength(speedKmh, reducedMotion = false) {
 	return t * t * (3 - 2 * t);
 }
 
+export function normalizeMotionBlur(value) {
+	return ['off', 'low', 'normal', 'strong'].includes(value) ? value : 'normal';
+}
+
+export function configuredMotionBlur(speedKmh, reducedMotion, setting) {
+	const scale = { off: 0, low: 0.5, normal: 1, strong: 1.5 }[normalizeMotionBlur(setting)];
+	return speedBlurStrength(speedKmh, reducedMotion) * scale;
+}
+
 // View-space velocity drives both the radial and lateral components.
 export const SPEED_BLUR_GLSL = `
 	uniform vec3 uBlurFlow;

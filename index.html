@@ -1291,6 +1291,19 @@
             <div class="instrument-setting world3d-environment-setting">
                 <label>3D Cabin Environment</label>
                 <div class="world3d-environment-grid">
+                    <label class="world3d-hud-toggle" for="world3dRealElevation">
+                        <span>Real elevation (online)</span>
+                        <input id="world3dRealElevation" type="checkbox">
+                        <span>Open-Meteo's free service is for non-commercial use; sends nearby coordinates.</span>
+                    </label>
+                    <label for="world3dMotionBlur">Motion blur
+                        <select id="world3dMotionBlur">
+                            <option value="off">Off</option>
+                            <option value="low">Low</option>
+                            <option value="normal" selected>Normal</option>
+                            <option value="strong">Strong</option>
+                        </select>
+                    </label>
                     <label for="world3dRenderDistanceSetting">Rendering distance
                         <select id="world3dRenderDistanceSetting" data-world3d-render-distance>
                             <option value="auto">Automatic (graphics quality)</option>
@@ -2163,6 +2176,7 @@
                 <div id="world3dMiniMapAttribution" hidden></div>
                 <div id="world3dAttribution" hidden>
                     <a id="world3dOsmAttribution" class="osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>&copy; OpenStreetMap</a>
+                    <span id="world3dElevationAttribution" hidden>Elevation: <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noopener">Open-Meteo</a> / Copernicus DEM</span>
                     <div id="world3dImageryAttribution" hidden></div>
                 </div>
             </div>

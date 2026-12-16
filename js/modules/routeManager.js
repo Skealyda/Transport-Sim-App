@@ -6,19 +6,20 @@ import { calculateDistance } from './utils.js';
 import { monitoredFetch } from './cache.js';
 import { saveRoute, deleteRoute, loadRoute, getRouteMetadata } from './routeStore.js';
 import { updateRouteInfo } from './hud.js';
-import { generateSmoothRoute, warmSmoothRouteCache, easeStationCurves } from './curveEngine.js';
+import { generateSmoothRoute, warmSmoothRouteCache } from './curveEngine.js';
 import { createStationPlatforms, removeStationPlatforms } from './careerMode.js';
 
-// Detect if the route is a loop (first and last stops are the same location/name)
+// Detect if the route closes at the same location.
 function isRouteLoop(route) {
 	if (!route || route.length < 3) return false;
 	const first = route[0];
 	const last = route[route.length - 1];
 	const distM = calculateDistance(first.latlng, last.latlng) * 1000;
-	if (distM < 100) return true; // within 100 metres
-	const firstName = (first.placeName || '').trim().toLowerCase();
-	const lastName = (last.placeName || '').trim().toLowerCase();
-	return firstName.length > 0 && firstName === lastName;
+	return distM < 100;
+}
+
+function routeGeometryKey(route) {
+	return JSON.stringify(route.map(point => [point.latlng.lat, point.latlng.lng]));
 }
 
 function drawRoute() {
@@ -51,8 +52,7 @@ function drawRoute() {
 	const loopRoute = isRouteLoop(state.route);
 
 	// Create features for each point in the route
-	const markerByPoint = new Map();
-	let features = state.route.filter((point, idx) => {
+	let features = state.route.map((point, idx) => ({ point, idx })).filter(({ point, idx }) => {
 		// For road routes, skip intermediate road waypoints (empty placeName) from map markers
 		if (routeType === 'road' && point.type === 'waypoint' && !point.placeName) return false;
 		// Loop route: suppress the last point marker (it overlaps the first)
@@ -60,13 +60,13 @@ function drawRoute() {
 		// Never render dummy points with a label marker
 		if (point.type === 'dummy') return false;
 		return true;
-	}).map((point, idx) => {
+	}).map(({ point, idx }) => {
 		let feature = new ol.Feature({
 			geometry: new ol.geom.Point(ol.proj.fromLonLat([point.latlng.lng, point.latlng
 				.lat
 			])),
 		});
-		markerByPoint.set(point, feature);
+		feature.set('routePointIndex', idx);
 
 		// Default to 'stop' for backward compatibility with existing routes
 		let pointType = point.type || 'stop';
@@ -77,7 +77,7 @@ function drawRoute() {
 			? (point.placeName || '') + ' ↺'
 			: (point.placeName || '');
 
-		if (routeType === 'hyperloop') {
+		if (routeType === 'hyperloop' && pointType === 'stop') {
 			// Create hyperloop station style - two parallel platforms
 			feature.setStyle(createHyperloopStationStyle(displayName, !state.careerMode, point.latlng));
 		} else {
@@ -119,16 +119,16 @@ function drawRoute() {
 
 	// For road routes with OSRM geometry, draw the full road-snapped line
 	let lineFeature;
-	if (routeType === 'road' && state.roadRouteGeometry && state.roadRouteGeometry.length > 0) {
-		// Visual line: full OSRM polyline
+	if (routeType === 'road' && state.roadRouteGeometryKey === routeGeometryKey(state.route) && state.roadSmoothRoute?.length > 1) {
+		// Draw the same road geometry used by the vehicle, bounded by the selected points.
 		lineFeature = new ol.Feature({
 			geometry: new ol.geom.LineString(
-				state.roadRouteGeometry.map(c => ol.proj.fromLonLat([c[0], c[1]]))
+				state.roadSmoothRoute.map(p => ol.proj.fromLonLat([p.lng, p.lat]))
 			)
 		});
 
 		// Vehicle path: use OSRM-geometry smoothRoute built in fetchRoadRoute
-		if (state.roadSmoothRoute && state.roadSmoothRoute.length > 2) {
+		if (state.roadSmoothRoute.length > 1) {
 			state.smoothRoute = state.roadSmoothRoute;
 			state.smoothRouteDistances = state.roadSmoothDistances;
 			state.smoothRouteIndex = 0;
@@ -146,23 +146,7 @@ function drawRoute() {
 	} else {
 		// Generate smooth curved route for the line display
 		const routeType = window.currentRouteType || (routeTypeElement ? routeTypeElement.value : 'rail');
-		let { smoothRoute, smoothRouteDistances } = generateSmoothRoute(state.route, routeType);
-		if (routeType === 'rail') {
-			// Sweep the track through stations instead of kinking at the stop vertex;
-			// the eased window is a bit longer than the platform so trains ease in.
-			const stationKm = 0.22 * (Number.isFinite(state.stationSizeMultiplier) ? state.stationSizeMultiplier : 1.2);
-			const eased = easeStationCurves(smoothRoute, state.route, stationKm * 0.8);
-			if (eased) {
-				({ smoothRoute, smoothRouteDistances } = eased);
-				// Eased stations shift onto the curve; move their markers with them.
-				for (let si = 1; si < smoothRoute.length; si++) {
-					const k = smoothRoute[si].originalIndex;
-					if (k === smoothRoute[si - 1].originalIndex) continue;
-					const marker = markerByPoint.get(state.route[k]);
-					if (marker) marker.getGeometry().setCoordinates(ol.proj.fromLonLat([smoothRoute[si].lng, smoothRoute[si].lat]));
-				}
-			}
-		}
+		const { smoothRoute, smoothRouteDistances } = generateSmoothRoute(state.route, routeType);
 		state.smoothRoute = smoothRoute;
 		state.smoothRouteDistances = smoothRouteDistances;
 		state.smoothRouteIndex = 0;
@@ -221,7 +205,7 @@ function drawRoute() {
 	}));
 
 	// Add the features to the vector layer
-	state.vectorLayer.getSource().addFeatures([...features, lineFeature]);
+	state.vectorLayer.getSource().addFeatures([lineFeature, ...features]);
 
 	// Render dummy points as tiny semi-transparent gray dots (no label)
 	const dummyStyle = new ol.style.Style({
@@ -231,11 +215,12 @@ function drawRoute() {
 			stroke: new ol.style.Stroke({ color: '#555', width: 1 })
 		})
 	});
-	state.route.forEach(point => {
+	state.route.forEach((point, idx) => {
 		if (point.type === 'dummy') {
 			const df = new ol.Feature({
 				geometry: new ol.geom.Point(ol.proj.fromLonLat([point.latlng.lng, point.latlng.lat]))
 			});
+			df.set('routePointIndex', idx);
 			df.setStyle(dummyStyle);
 			state.vectorLayer.getSource().addFeature(df);
 		}
@@ -772,7 +757,7 @@ async function loadSelectedRoute() {
 		).map(point => ({
 			...point,
 			type: point.type || "stop", // 🔄 Default to 'stop' for backward compatibility
-			placeName: point.placeName ? point.placeName.replace(/^\[Waypoint\]\s*/, '') : "Unknown" // 🔄 Clean legacy [Waypoint] prefixes
+			placeName: point.placeName ? point.placeName.replace(/^\[Waypoint\]\s*/, '') : (point.type === 'dummy' || point.type === 'waypoint' ? '' : 'Unknown')
 		}));
 
 		if (filteredPoints.length === 0) {
@@ -865,7 +850,9 @@ const mapEditState = {
 	lineFeature: null,
 	pointFeatures: [],
 	modifyInteraction: null,
-	clickKey: null
+	clickKey: null,
+	previousRouteLayer: null,
+	previousRouteVisibility: true
 };
 
 function getEditPointStyle(pointType = 'stop') {
@@ -1141,14 +1128,19 @@ function clearMapModifyMode() {
 	if (state.map && mapEditState.layer) {
 		state.map.removeLayer(mapEditState.layer);
 	}
+	if (mapEditState.previousRouteLayer) {
+		mapEditState.previousRouteLayer.setVisible(mapEditState.previousRouteVisibility);
+	}
 
 	mapEditState.active = false;
+	state.mapRouteEditing = false;
 	mapEditState.mode = 'move';
 	mapEditState.source = null;
 	mapEditState.layer = null;
 	mapEditState.lineFeature = null;
 	mapEditState.pointFeatures = [];
 	mapEditState.modifyInteraction = null;
+	mapEditState.previousRouteLayer = null;
 
 	// Restore edit dialog, hide FAB
 	const editDialog = document.getElementById('editRouteDialog');
@@ -1186,7 +1178,13 @@ function toggleModifyOnMap() {
 	}
 
 	mapEditState.active = true;
+	state.mapRouteEditing = true;
 	mapEditState.mode = 'move';
+	mapEditState.previousRouteLayer = state.vectorLayer;
+	if (mapEditState.previousRouteLayer) {
+		mapEditState.previousRouteVisibility = mapEditState.previousRouteLayer.getVisible();
+		mapEditState.previousRouteLayer.setVisible(false);
+	}
 	mapEditState.source = new ol.source.Vector();
 	mapEditState.layer = new ol.layer.Vector({
 		source: mapEditState.source,
@@ -1447,6 +1445,7 @@ async function deleteSelectedRoute() {
 async function fetchRoadRoute(points) {
 	if (!points || points.length < 2) return points;
 
+	state.roadRouteGeometryKey = null;
 	// Build OSRM coordinate string: lng,lat;lng,lat;...
 	const coords = points.map(p => {
 		const lat = p.latlng.lat;
@@ -1583,6 +1582,7 @@ async function fetchRoadRoute(points) {
 
 			return snapped;
 		});
+		state.roadRouteGeometryKey = routeGeometryKey(snappedPoints);
 
 		// Store raw OSRM geometry for map drawing
 		state.roadRouteGeometry = routeCoords;

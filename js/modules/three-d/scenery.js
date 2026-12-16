@@ -1,5 +1,5 @@
 import { offsetPosition } from './pose.js';
-import { pickSpecies, treeMixFor } from './biomes.js';
+import { BIOMES, pickSpecies, treeMixFor } from './biomes.js';
 import { SPECIES, TREE_SPECIES } from './treeModels.js';
 
 const CELL_METRES = 80;
@@ -17,6 +17,30 @@ function placed(path, along, side, offset) {
 
 function between(range, value) {
 	return range[0] + value * (range[1] - range[0]);
+}
+
+export function* generateMappedWoodTrees(path, start, end, themeAt, classify) {
+	const trees = [];
+	for (let cell = Math.floor(start / CELL_METRES); cell <= Math.floor(end / CELL_METRES); cell++) {
+		for (let slot = 0; slot < 12; slot++) {
+			const along = cell * CELL_METRES + 20 + (slot % 2) * 40;
+			if (along < start || along > end || along > path.length) continue;
+			const side = slot < 6 ? -1 : 1;
+			const offset = 210 + Math.floor((slot % 6) / 2) * 55 + random(cell, slot + 2200) * 10;
+			const point = placed(path, along, side, offset);
+			const mapped = classify(point);
+			if (mapped.category !== 'forest') continue;
+			const theme = themeAt(along);
+			const biome = mapped.categories.includes('conifer_forest') ? BIOMES.pine : theme.biome;
+			const species = pickSpecies(treeMixFor(biome, theme.season), random(cell, slot + 2300));
+			const spec = TREE_SPECIES[species];
+			trees.push({ ...point, along, offset, species,
+				height: between(spec.height, random(cell, slot + 2400)),
+				width: between(spec.width, random(cell, slot + 2500)), seed: cell * 1009 + slot + 2200 });
+		}
+		yield;
+	}
+	return trees;
 }
 
 const SPEED_STEPS = [40, 60, 80, 100, 120, 160];

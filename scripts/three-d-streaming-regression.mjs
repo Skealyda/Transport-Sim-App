@@ -5,7 +5,8 @@ const baseURL = process.env.WORLD_TEST_URL || 'http://localhost:5173';
 const browser = await chromium.launch({ channel: 'msedge', headless: true,
 	args: ['--enable-webgl', '--use-gl=angle', '--use-angle=swiftshader'] });
 try {
-	for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+	for (const viewport of process.argv.includes('--geography') ? [] :
+		[{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
 		const page = await browser.newPage({ viewport });
 		const errors = [];
 		page.on('pageerror', error => errors.push(error.message));
@@ -20,13 +21,17 @@ try {
 			window.set3DEnvironmentBiome('random');
 			window.set3DEnvironmentBiomeChunkKm(7);
 			window.set3DEnvironmentSnowCover('deep');
+			const blur = document.getElementById('world3dMotionBlur');
+			blur.value = 'low';
+			blur.dispatchEvent(new Event('change'));
 		});
 		await page.reload({ waitUntil: 'load' });
 		assert.deepEqual(await page.evaluate(() => ({
 			biome: window.state.world3dEnvironment.biome,
 			spacing: window.state.world3dEnvironment.biomeChunkKm,
-			snow: window.state.world3dEnvironment.snowCover
-		})), { biome: 'random', spacing: 7, snow: 'deep' }, 'new environment settings survive reload');
+			snow: window.state.world3dEnvironment.snowCover,
+			blur: window.state.world3dEnvironment.motionBlur
+		})), { biome: 'random', spacing: 7, snow: 'deep', blur: 'low' }, 'new environment settings survive reload');
 		await page.evaluate(async () => {
 			const state = window.state;
 			state.route = [0, 0.6, 1.2].map((offset, index) => ({
@@ -36,7 +41,7 @@ try {
 			state.index = 0;
 			state.progress = 0.08;
 			state.graphicsQuality = 'performance';
-			state.world3dEnvironment = { ...state.world3dEnvironment, biome: 'jungle', snowCover: 'off',
+			state.world3dEnvironment = { ...state.world3dEnvironment, biome: 'jungle', snowCover: 'off', motionBlur: 'normal',
 				timeMode: 'custom', customTime: '12:00', weather: 'clear' };
 			await window.toggle3DMode();
 		});
@@ -73,7 +78,7 @@ try {
 			requestAnimationFrame(sample);
 		}));
 		await page.evaluate(() => {
-			window.state.currentDisplaySpeed = 1000;
+			window.state.currentDisplaySpeed = 1240;
 			window.state.world3D.resetStreamingStats();
 			window.__motionStarted = performance.now();
 			window.__motionFrames = [];
@@ -82,7 +87,7 @@ try {
 				const elapsed = time - window.__motionStarted;
 				if (window.__motionPrevious) window.__motionFrames.push(time - window.__motionPrevious);
 				window.__motionPrevious = time;
-				window.state.progress = 0.08 + elapsed / 1000 * (1000 / 3.6) / 65491;
+				window.state.progress = 0.08 + elapsed / 1000 * (1240 / 3.6) / 65491;
 				if (elapsed < 16000) requestAnimationFrame(advance);
 			}
 			requestAnimationFrame(advance);
@@ -115,8 +120,28 @@ try {
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), false);
 		await page.evaluate(() => window.set3DEnvironmentHud(true));
 		if (viewport.width === 1280) {
+			const lng = await page.evaluate(() => 78 + 0.6 * window.state.progress);
+			const collection = { type: 'FeatureCollection', features: [
+				{ type: 'Feature', properties: { natural: 'water' }, geometry: { type: 'Polygon',
+					coordinates: [[[lng, 11.0003], [lng + 0.001, 11.0003], [lng + 0.001, 11.001], [lng, 11.001], [lng, 11.0003]]] } },
+				{ type: 'Feature', properties: { highway: 'secondary' }, geometry: { type: 'LineString',
+					coordinates: [[lng, 11.0005], [lng + 0.001, 11.0005]] } }
+			] };
+			await page.locator('#world3dDataFile').setInputFiles({
+				name: 'mapped.geojson', mimeType: 'application/geo+json', buffer: Buffer.from(JSON.stringify(collection))
+			});
+			await page.waitForFunction(() => window.state.world3D.getStats().mappedFeatures > 0
+				&& window.state.world3D.getStats().mappedRoads > 0 && window.state.world3D.getStats().streaming.pending === 0,
+			null, { timeout: 60000 });
+			await page.evaluate(() => {
+				const blur = document.getElementById('world3dMotionBlur');
+				blur.value = 'off';
+				blur.dispatchEvent(new Event('change'));
+				window.state.currentDisplaySpeed = 1240;
+			});
+			await page.waitForFunction(() => window.state.world3D.getStats().motionBlur === 0);
 			// Validate the no-extra-target motion shader on the existing grading pass.
-			await page.evaluate(() => { window.state.graphicsQuality = 'balanced'; window.state.currentDisplaySpeed = 1000; });
+			await page.evaluate(() => { window.state.graphicsQuality = 'balanced'; window.state.world3dEnvironment.motionBlur = 'normal'; });
 			await page.waitForFunction(() => window.state.world3D.getStats().postProcessing, null, { timeout: 60000 });
 			await page.waitForTimeout(1000);
 		}
@@ -126,6 +151,86 @@ try {
 			streamSliceMs: moving.streaming.maxSliceMs, frameP95Ms: moving.p95, completed: moving.streaming.completed }));
 		await page.close();
 	}
+	const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+	const queries = [];
+	const errors = [];
+	const consoleErrors = [];
+	page.on('pageerror', error => errors.push(error.message));
+	page.on('console', message => {
+		if (message.type() === 'error') consoleErrors.push(message.text());
+		if (message.type() === 'error' && /THREE|WebGL|shader/i.test(message.text())) errors.push(message.text());
+	});
+	await page.route('**/*', route => {
+		const request = route.request();
+		const url = new URL(request.url());
+		if (url.origin === new URL(baseURL).origin) return route.continue();
+		if (url.hostname === 'overpass-api.de') {
+			const query = new URLSearchParams(request.postData()).get('data');
+			const match = query.match(/around:350,([-\d.]+),([-\d.]+)/);
+			queries.push(query);
+			const startLng = Number(match[2]);
+			const lat = Number(match[1]) + 0.0007, lng = startLng + (startLng < 78.001 ? 0.005 : 0.009);
+			const ring = [[lng, lat], [lng + 0.0002, lat], [lng + 0.0002, lat + 0.0002], [lng, lat + 0.0002], [lng, lat]];
+			const wood = [[lng, lat + 0.0012], [lng + 0.003, lat + 0.0012], [lng + 0.003, lat + 0.003],
+				[lng, lat + 0.003], [lng, lat + 0.0012]];
+			const geometry = points => points.map(([lon, latitude]) => ({ lon, lat: latitude }));
+			return route.fulfill({ json: { elements: [
+				{ type: 'way', id: 1, tags: { building: 'yes' }, geometry: geometry(ring) },
+				{ type: 'way', id: 2, tags: { highway: 'secondary' }, geometry: geometry([[lng, lat], [lng + 0.001, lat]]) },
+				{ type: 'way', id: 3, tags: { waterway: 'stream' }, geometry: geometry([[lng, lat + 0.0005], [lng + 0.001, lat + 0.0005]]) },
+				{ type: 'way', id: 4, tags: { natural: 'wood', leaf_type: 'needleleaved' }, geometry: geometry(wood) }
+			] } });
+		}
+		if (url.hostname === 'api.open-meteo.com') {
+			return route.fulfill({ json: { elevation: Array.from({ length: 81 }, (_, index) => index) } });
+		}
+		return route.abort();
+	});
+	await page.addInitScript(() => localStorage.setItem('voiceAnnouncements', 'false'));
+	await page.goto(baseURL, { waitUntil: 'load' });
+	await page.evaluate(async () => {
+		const elevation = document.getElementById('world3dRealElevation');
+		elevation.checked = true;
+		elevation.dispatchEvent(new Event('change'));
+		window.state.route = [0, 0.1].map((offset, index) => ({
+			latlng: { lat: 11, lng: 78 + offset }, placeName: 'AB'[index], type: 'stop'
+		}));
+		window.state.currentRouteType = 'rail';
+		window.state.index = 0;
+		window.state.progress = 0;
+		window.state.graphicsQuality = 'performance';
+		await window.toggle3DMode();
+	});
+	try {
+		await page.waitForFunction(() => {
+			const stats = window.state.world3D?.getStats();
+			if (!window.state.is3DMode) throw new Error('3D world stopped during geography loading');
+			return stats?.mappedElevation && stats.mappedFeatures > 0 && stats.mappedRoads > 0 && stats.mappedWaterways > 0 && stats.trees > 0
+				&& stats.streaming.pending === 0;
+		}, null, { timeout: 60000 });
+	} catch (error) {
+		console.error('Geography diagnostics:', JSON.stringify({ queries: queries.length, errors, consoleErrors,
+			stats: await page.evaluate(() => window.state.world3D?.getStats()) }));
+		throw error;
+	}
+	await page.evaluate(() => { window.state.progress = 0.6; });
+	await page.waitForFunction(() => window.state.world3D.getStats().distance > 6000, null, { timeout: 30000 });
+	await page.waitForTimeout(14000);
+	assert.ok(queries.length >= 2 && queries[0] !== queries[queries.length - 1], 'map data follows the moving train');
+	await page.waitForFunction(() => {
+		const stats = window.state.world3D.getStats();
+		return stats.mappedCoverageStart > 4000 && stats.mappedFeatures > 0 && stats.mappedRoads > 0 && stats.trees > 0
+			&& stats.mappedWaterways > 0 && stats.streaming.pending === 0;
+	}, null, { timeout: 60000 });
+	await page.evaluate(() => {
+		const elevation = document.getElementById('world3dRealElevation');
+		elevation.checked = false;
+		elevation.dispatchEvent(new Event('change'));
+	});
+	await page.waitForFunction(() => !window.state.world3D.getStats().mappedElevation, null, { timeout: 15000 });
+	assert.deepEqual(errors, [], 'mapped geography produces no gameplay or shader errors');
+	console.log('Moving map corridor, mapped waterways, elevation opt-in and fallback passed');
+	await page.close();
 } finally {
 	await browser.close();
 }

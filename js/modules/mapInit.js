@@ -183,21 +183,17 @@ export function initMap() {
     let clickCount = 0;
 
     state.map.on('click', function (event) {
-        if (!state.routeMode) return;
+        if (!state.routeMode || state.mapRouteEditing) return;
 
         // Check if user clicked on an existing route point
-        const clickedFeature = state.map.forEachFeatureAtPixel(event.pixel, function (feature) {
-            return feature;
+        const pointIndex = state.map.forEachFeatureAtPixel(event.pixel, function (feature) {
+            const index = feature.get('routePointIndex');
+            return Number.isInteger(index) ? index + 1 : undefined;
         });
 
-        if (clickedFeature) {
-            const clickedCoord = ol.proj.toLonLat(clickedFeature.getGeometry().getCoordinates());
-            const clickedPointIndex = findRoutePointIndex(clickedCoord);
-
-            if (clickedPointIndex !== -1) {
-                togglePointType(clickedPointIndex);
-                return;
-            }
+        if (pointIndex) {
+            togglePointType(pointIndex - 1);
+            return;
         }
 
         clickCount++;
@@ -219,19 +215,6 @@ export function initMap() {
             clickCount = 0;
         }
     });
-
-    function findRoutePointIndex(clickedCoord) {
-        const tolerance = 0.001;
-        for (let i = 0; i < state.route.length; i++) {
-            const point = state.route[i];
-            const latDiff = Math.abs(point.latlng.lat - clickedCoord[1]);
-            const lngDiff = Math.abs(point.latlng.lng - clickedCoord[0]);
-            if (latDiff < tolerance && lngDiff < tolerance) {
-                return i;
-            }
-        }
-        return -1;
-    }
 
     function togglePointType(pointIndex) {
         const point = state.route[pointIndex];

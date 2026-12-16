@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createStreamingQueue } from '../js/modules/three-d/streaming.js';
-import { highSpeedDetail, speedBlurStrength } from '../js/modules/three-d/motionBlur.js';
+import { configuredMotionBlur, highSpeedDetail, speedBlurStrength } from '../js/modules/three-d/motionBlur.js';
 
 describe('bounded scene streaming', () => {
 	it('spreads builds over frames and only commits when the generator finishes', () => {
@@ -48,5 +48,12 @@ describe('extreme-speed resource budget', () => {
 		expect(highSpeedDetail(600)).toBe(false);
 		expect(highSpeedDetail(600, true)).toBe(true);
 		expect(highSpeedDetail(550, true)).toBe(false);
+	});
+	it('applies the selected blur intensity and respects reduced motion', () => {
+		expect(configuredMotionBlur(1240, false, 'off')).toBe(0);
+		expect(configuredMotionBlur(1240, false, 'low')).toBe(0.5);
+		expect(configuredMotionBlur(1240, false, 'strong')).toBe(1.5);
+		expect(configuredMotionBlur(1240, true, 'strong')).toBe(0);
+		expect(configuredMotionBlur(1240, false, 'invalid')).toBe(1);
 	});
 });

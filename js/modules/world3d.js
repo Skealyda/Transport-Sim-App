@@ -1,11 +1,13 @@
 import state from './state.js';
 import { createGeoScenery } from './three-d/geoScenery.js';
+import { createElevationSampler } from './three-d/terrain.js';
 import { buildCabTelemetry } from './three-d/cabControls.js';
 import { normalizeCabAppearance } from './three-d/cabAppearance.js';
 import { createCabMiniMap } from './three-d/cabMiniMap.js';
 import { showWorldNotice, clearWorldNotices } from './three-d/worldNotices.js';
 import { setTargetSpeedDirect, updateAccelerationFromSlider, updateBrakeFromSlider, toggleDoors, emergencyBrake, soundManualHorn, toggleManualAutopilot } from './manualControls.js';
-import { deriveSatelliteScenery, fetchSatelliteMosaic, fetchWorldScenery } from './net/worldScenery.js';
+import { fetchSatelliteMosaic, fetchWorldScenery } from './net/worldScenery.js';
+import { elevationGridFor, fetchElevationGrid } from './net/elevation.js';
 import { esriAttributions } from './mapAttribution.js';
 
 let view = null;
@@ -20,6 +22,8 @@ let automaticSceneryRoute = null;
 let cabChromeTimer = 0;
 let mobileDriveTimer = 0;
 let miniMap = null;
+let geographyTimer = 0;
+let elevationActive = false;
 const CAMERA_MODES = ['chase', 'cab', 'passenger', 'front', 'side', 'roof', 'free'];
 
 export function getCabMiniMapStats() { return miniMap?.getStats() || null; }
@@ -131,20 +135,101 @@ function showSceneryStatus() {
 	const status = document.getElementById('world3dStatus');
 	const terrainMode = !!view?.getStats().terrainStyle;
 	showWorldNotice('world3dStatus', terrainMode
-		? `Procedural terrain${geoScenery ? ' · mapped features along route' : ''}`
+		? `${elevationActive ? 'Mapped elevation' : 'Procedural terrain'}${geoScenery ? ' · mapped features nearby' : ''}`
 		: geoScenery || satelliteScenery
 		? `${satelliteScenery ? 'Satellite ground' : ''}${geoScenery ? `${satelliteScenery ? ' · ' : ''}mapped features along route` : ' · mapped structures unavailable'}`
 		: 'Loading route geography · illustrative scenery active');
 	status.title = terrainMode
-		? 'Deterministic procedural terrain is illustrative, not surveyed elevation. Select Terrain again to return to geographic ground.'
+		? 'Elevation, when enabled and available, is sampled and interpolated relative to the track; otherwise terrain is procedural. Select Terrain again to return to geographic ground.'
 		: geoScenery || satelliteScenery
 		? 'Route imagery and OpenStreetMap-derived features are used where available; uncovered areas are procedural.'
 		: 'Route geography loads automatically when available. Use Scenery to replace it with a local OSM-derived GeoJSON extract.';
 	const hasImagery = satelliteScenery && (!terrainMode || scenerySource === 'satellite');
 	const hasOsm = scenerySource === 'osm' || scenerySource === 'local';
-	document.getElementById('world3dAttribution').hidden = !hasOsm && !hasImagery;
+	document.getElementById('world3dAttribution').hidden = !hasOsm && !hasImagery && !elevationActive;
 	document.getElementById('world3dOsmAttribution').hidden = !hasOsm;
 	document.getElementById('world3dImageryAttribution').hidden = !hasImagery;
+	document.getElementById('world3dElevationAttribution').hidden = !elevationActive;
+}
+
+function startGeographyStreaming(request, route) {
+	let sceneryKey = null, sceneryAttempt = '', sceneryAttemptAt = 0, sceneryPending = false;
+	let elevationKey = null, elevationAttempt = '', elevationAttemptAt = 0, elevationPending = false;
+	let activeElevation = null;
+	const valid = () => request === sceneryRequest && view !== null && state.is3DMode && state.route === route;
+	const update = () => {
+		if (request === sceneryRequest && view && state.is3DMode && state.route !== route) {
+			clearInterval(geographyTimer);
+			if (scenerySource !== 'local') {
+				geoScenery = null;
+				scenerySource = null;
+				view.setGeoScenery(null);
+			}
+			view.setElevationGrid(null);
+			elevationActive = false;
+			startGeographyStreaming(request, state.route);
+			showSceneryStatus();
+			return;
+		}
+		if (!valid()) return;
+		const window = view.getGeographyWindow();
+		if (!window) return;
+		const now = Date.now();
+		const key = String(window.chunk);
+		if (scenerySource !== 'local' && !sceneryPending && sceneryKey !== key &&
+			(sceneryAttempt !== key || now - sceneryAttemptAt >= 30000)) {
+			sceneryAttempt = key;
+			sceneryAttemptAt = now;
+			sceneryPending = true;
+			fetchWorldScenery(window.points).then(collection => {
+				if (!valid() || scenerySource === 'local' || !collection ||
+					Math.abs(view.getGeographyWindow().chunk - window.chunk) > 1) return;
+				geoScenery = createGeoScenery(collection);
+				scenerySource = 'osm';
+				sceneryKey = key;
+				view.setGeoScenery(geoScenery, { start: window.start, end: window.end });
+				showSceneryStatus();
+			}).catch(error => console.warn('Automatic geographic scenery unavailable:', error.message))
+				.finally(() => { sceneryPending = false; });
+		}
+		if (!state.world3dEnvironment?.realElevation) {
+			if (elevationActive) {
+				view.setElevationGrid(null);
+				elevationActive = false;
+				activeElevation = null;
+				elevationKey = null;
+				showSceneryStatus();
+			}
+			return;
+		}
+		if (activeElevation && activeElevation(window.center) === null) {
+			view.setElevationGrid(null);
+			activeElevation = null;
+			elevationKey = null;
+			elevationActive = false;
+			showSceneryStatus();
+		}
+		const grid = elevationGridFor(window.center);
+		const gridKey = grid && `${grid.lat.toFixed(5)},${grid.lng.toFixed(5)}`;
+		if (!gridKey || elevationPending || elevationKey === gridKey ||
+			(elevationAttempt === gridKey && now - elevationAttemptAt < 30000)) return;
+		elevationPending = true;
+		elevationAttempt = gridKey;
+		elevationAttemptAt = now;
+		fetchElevationGrid(window.center).then(value => {
+			if (!valid() || !state.world3dEnvironment?.realElevation || !value) return;
+			const current = elevationGridFor(view.getGeographyWindow().center);
+			if (!current || current.lat !== grid.lat || current.lng !== grid.lng) return;
+			view.setElevationGrid(value, window.center);
+			activeElevation = createElevationSampler(value);
+			elevationKey = gridKey;
+			elevationActive = true;
+			showSceneryStatus();
+		}).catch(error => console.warn('Mapped elevation unavailable:', error.message))
+			.finally(() => { elevationPending = false; });
+	};
+	geographyTimer = setInterval(update, 6000);
+	setTimeout(update, 300);
 }
 
 function setTerrainStyle(enabled) {
@@ -202,6 +287,9 @@ function setMode(next) {
 
 function exit3D() {
 	sceneryRequest++;
+	clearInterval(geographyTimer);
+	geographyTimer = 0;
+	elevationActive = false;
 	clearTimeout(cabChromeTimer);
 	clearInterval(mobileDriveTimer);
 	mobileDriveTimer = 0;
@@ -285,31 +373,13 @@ export async function toggle3DMode() {
 		view.setGeoScenery(geoScenery);
 		const request = ++sceneryRequest;
 		const routePoints = state.route.map(point => point.latlng || point);
-		const center = routePoints[0];
-		fetchWorldScenery(state.route).then(collection => {
-			if (request !== sceneryRequest || view === null || state.is3DMode !== true) return;
-			if (scenerySource !== 'local' && collection?.features?.length) {
-				geoScenery = createGeoScenery(collection);
-				scenerySource = 'osm';
-				view.setGeoScenery(geoScenery);
-			}
-			showSceneryStatus();
-		}).catch(error => {
-			console.warn('Automatic geographic scenery unavailable:', error.message);
-		});
+		const center = routePoints[Math.min(state.index || 0, routePoints.length - 1)];
+		startGeographyStreaming(request, state.route);
 		fetchSatelliteMosaic(center.lat, center.lng).then(imagery => {
 			if (request !== sceneryRequest || view === null || state.is3DMode !== true) return;
 			if (imagery?.loaded) {
 				satelliteScenery = true;
 				view.setSatelliteScenery(imagery);
-				if (!geoScenery) {
-					const derived = deriveSatelliteScenery(imagery, state.route);
-					if (derived.features.length) {
-						geoScenery = createGeoScenery(derived);
-						scenerySource = 'satellite';
-						view.setGeoScenery(geoScenery);
-					}
-				}
 			}
 			showSceneryStatus();
 		}).catch(error => {

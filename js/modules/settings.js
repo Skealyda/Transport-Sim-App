@@ -10,6 +10,7 @@ import { updateSegmentSpeedSign } from './segmentSpeedSign.js';
 import { refreshActiveVehicleStyles } from './vehicle.js';
 import { defaultGraphicsQuality, normalizeGraphicsQuality, normalizeRenderDistance, resolveGraphicsQuality } from './graphicsQuality.js';
 import { normalizeBiomeSetting, normalizeBiomeChunkKm } from './three-d/biomes.js';
+import { normalizeMotionBlur } from './three-d/motionBlur.js';
 import { normalizeCabAppearance, normalizeCabMiniMapSettings } from './three-d/cabAppearance.js';
 import { normalizeRailScenery } from './three-d/railScenerySettings.js';
 import { normalizeHeadlamp } from './three-d/headlamp.js';
@@ -201,6 +202,10 @@ function update3DEnvironmentUI() {
 	}
 	const snow = document.getElementById('world3dSnowCover');
 	if (snow) snow.value = environment.snowCover || 'auto';
+	const elevation = document.getElementById('world3dRealElevation');
+	if (elevation) elevation.checked = environment.realElevation === true;
+	const motionBlur = document.getElementById('world3dMotionBlur');
+	if (motionBlur) motionBlur.value = normalizeMotionBlur(environment.motionBlur);
 	const hud = document.getElementById('world3dHudVisibleSetting');
 	if (hud) hud.checked = environment.hudVisible !== false;
 	const appearance = normalizeCabAppearance(environment);
@@ -301,6 +306,8 @@ function load3DEnvironmentFromStorage() {
 				weather: WORLD3D_WEATHER_OPTIONS.includes(saved.weather) ? saved.weather : 'live',
 				biome: normalizeBiomeSetting(saved.biome),
 				biomeChunkKm: normalizeBiomeChunkKm(saved.biomeChunkKm),
+				realElevation: saved.realElevation === true,
+				motionBlur: normalizeMotionBlur(saved.motionBlur),
 				snowCover: ['auto', 'off', 'light', 'deep'].includes(saved.snowCover) ? saved.snowCover : 'auto',
 				renderDistance: normalizeRenderDistance(saved.renderDistance),
 				railScenery: normalizeRailScenery(saved.railScenery),
@@ -312,7 +319,7 @@ function load3DEnvironmentFromStorage() {
 		}
 	} catch (error) {
 		console.warn('Unable to load 3D environment settings; restoring defaults.', error);
-		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, snowCover: 'auto', renderDistance: 'auto', railScenery: normalizeRailScenery(), ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
+		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, realElevation: false, motionBlur: 'normal', snowCover: 'auto', renderDistance: 'auto', railScenery: normalizeRailScenery(), ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
 	}
 	update3DEnvironmentUI();
 }
@@ -849,6 +856,16 @@ function groupSettingsByPurpose() {
 
 // Close settings dialog on outer click
 document.addEventListener('DOMContentLoaded', () => {
+	document.getElementById('world3dRealElevation')?.addEventListener('change', event => {
+		state.world3dEnvironment.realElevation = event.target.checked;
+		persist3DEnvironment();
+		document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
+	});
+	document.getElementById('world3dMotionBlur')?.addEventListener('change', event => {
+		state.world3dEnvironment.motionBlur = normalizeMotionBlur(event.target.value);
+		persist3DEnvironment();
+		update3DEnvironmentUI();
+	});
 	document.querySelectorAll('[data-world3d-headlamp]').forEach(control => {
 		control.addEventListener(control.type === 'range' ? 'input' : 'change', () => {
 			const environment = state.world3dEnvironment;
