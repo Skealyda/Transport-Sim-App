@@ -13,6 +13,7 @@ const state = {
     route: [],
     routeMode: false,
     mapRouteEditing: false,
+    stationSimulationActive: false,
     totalDistance: 0,
 
     // ====================================

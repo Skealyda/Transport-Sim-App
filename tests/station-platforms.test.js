@@ -31,7 +31,7 @@ describe('2D rail station platforms', () => {
 		vi.unstubAllGlobals();
 	});
 
-	it('bounds platforms to the route and skips waypoints and dummy points', () => {
+	it('creates full platforms at route endpoints and skips waypoints and dummy points', () => {
 		for (const key of ['route', 'smoothRoute', 'vectorSource', 'currentRouteType', 'world3D', 'trainCoaches', 'map']) original[key] = state[key];
 		features = [];
 		state.route = [
@@ -60,8 +60,11 @@ describe('2D rail station platforms', () => {
 
 		expect(features).toHaveLength(3);
 		expect(features.map(feature => feature.get('careerPlatformIdx'))).toEqual([0, 2, 4]);
-		expect(features[0].get('stationPath').coords[0][0]).toBe(0);
-		expect(features[2].get('stationPath').coords.at(-1)[0]).toBe(4000);
+		const { lengths, offsets } = trainIconLayout(10, null, 1, false);
+		for (const [feature, stopX] of [[features[0], 0], [features[2], 4000]]) {
+			expect(feature.get('stationPath').coords[0][0]).toBeLessThan(stopX - offsets.at(-1) - lengths.at(-1) / 2);
+			expect(feature.get('stationPath').coords.at(-1)[0]).toBeGreaterThan(stopX + lengths[0] / 2);
+		}
 		const middle = features[1].get('stationPath');
 		expect(middle.coords[0][0]).toBeLessThan(2000);
 		expect(middle.coords.at(-1)[0]).toBeGreaterThan(2000);
@@ -100,8 +103,8 @@ describe('2D rail station platforms', () => {
 		expect(animatePassengerFlow).toHaveBeenCalledWith({ stopIndex: 0, ...flow });
 	});
 
-	it('bounds zoom-scaled platforms while preserving train fit at close zoom', () => {
-		for (const key of ['route', 'smoothRoute', 'vectorSource', 'currentRouteType', 'trainCoaches', 'map', 'vehicleSizeMultiplier', 'stationSizeMultiplier']) original[key] = state[key];
+	it('hides overview platforms only in preview and preserves train-sized platforms in gameplay', () => {
+		for (const key of ['route', 'smoothRoute', 'vectorSource', 'currentRouteType', 'trainCoaches', 'map', 'vehicleSizeMultiplier', 'stationSizeMultiplier', 'stationSimulationActive']) original[key] = state[key];
 		features = [];
 		const view = new View({ center: [100000, 0], zoom: 14 });
 		state.route = [0, 1, 2].map((lng, i) => ({
@@ -112,6 +115,7 @@ describe('2D rail station platforms', () => {
 		state.trainCoaches = Array.from({ length: 10 }, () => ({}));
 		state.vehicleSizeMultiplier = 1;
 		state.stationSizeMultiplier = 1.2;
+		state.stationSimulationActive = false;
 		state.map = { getView: () => view };
 		state.vectorSource = {
 			addFeature: feature => features.push(feature),
@@ -126,26 +130,25 @@ describe('2D rail station platforms', () => {
 
 		createStationPlatforms();
 		const middle = features[1];
-		for (const zoom of [13, 14, 15, 16, 19]) {
+		for (const zoom of [13, 14, 15]) {
 			view.setZoom(zoom);
-			const rendered = middle.style(middle, view.getResolution());
-			const path = middle.get('stationPath');
-			expect(path.lengthProj).toBeLessThanOrEqual(path.baseLength + 0.001);
-			expect(path.coords[0][0]).toBeLessThanOrEqual(100000);
-			expect(path.coords.at(-1)[0]).toBeGreaterThanOrEqual(100000);
-			if (zoom >= 14) expect(rendered).not.toBeNull();
+			expect(middle.style(middle, view.getResolution())).toBeNull();
 		}
 		view.setZoom(14);
-		state.vehicleSizeMultiplier = 2;
-		middle.style(middle, view.getResolution());
-		expect(middle.get('stationPath').lengthProj).toBeLessThanOrEqual(middle.get('stationPath').baseLength + 0.001);
-		state.vehicleSizeMultiplier = 1;
-		view.setZoom(19);
-		middle.style(middle, view.getResolution());
-		const path = middle.get('stationPath');
-		const { lengths, offsets } = trainIconLayout(10, view, 1, false);
-		expect(path.coords[0][0]).toBeLessThan(100000 - offsets.at(-1) - lengths.at(-1) / 2);
-		expect(path.coords.at(-1)[0]).toBeGreaterThan(100000 + lengths[0] / 2);
+		state.stationSimulationActive = true;
 		expect(middle.style(middle, view.getResolution())).not.toBeNull();
+		for (const zoom of [14, 16, 19]) {
+			view.setZoom(zoom);
+			middle.style(middle, view.getResolution());
+			const path = middle.get('stationPath');
+			const { lengths, offsets } = trainIconLayout(10, view, 1, false);
+			expect(path.coords[0][0]).toBeLessThan(100000 - offsets.at(-1) - lengths.at(-1) / 2);
+			expect(path.coords.at(-1)[0]).toBeGreaterThan(100000 + lengths[0] / 2);
+		}
+		state.stationSimulationActive = false;
+		view.setZoom(16);
+		expect(middle.style(middle, view.getResolution())).not.toBeNull();
+		view.setZoom(14);
+		expect(middle.style(middle, view.getResolution())).toBeNull();
 	});
 });

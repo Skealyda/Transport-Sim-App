@@ -11,7 +11,7 @@ An installable, offline-capable transport simulator for desktop and mobile. It i
 - Local-first routes with browser storage, JSON import/export, and optional `Downloads/routes/routes.json` mirroring in supported desktop browsers
 - Installable PWA with a precached application shell and runtime map-tile caching
 
-On the 2D map, stops, waypoints, and dummy points have distinct markers. Rail platforms appear when zoomed in and are clipped to the route; map editing temporarily hides the active route so the editable preview stays clear.
+On the 2D map, stops, waypoints, and dummy points have distinct markers. Rail platforms are hidden in the zoomed-out route preview and shown at full size during gameplay; map editing temporarily hides the active route so the editable preview stays clear.
 
 ## Requirements
 

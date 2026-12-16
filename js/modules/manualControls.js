@@ -638,6 +638,7 @@ function stopSimulation() {
 	state.manualControlState.isBraking = false;
 	state.manualControlState.isPaused = false;
 	state.manualControlState.isManualMode = false;
+	state.stationSimulationActive = false;
 	state.manualUsesSmoothRoute = false;
 	state.manualControlState.doorsOpen = false;
 	clearEmergencyState();
@@ -751,6 +752,8 @@ function startManualSimulation(route, mode, maxSpeed, coachCount = 3) {
 		return;
 	}
 	state.manualControlState.isManualMode = true;
+	state.stationSimulationActive = true;
+	createStationPlatforms();
 
 	// Check if map container is visible
 	const mapElement = document.getElementById('map');

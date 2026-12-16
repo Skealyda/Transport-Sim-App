@@ -848,7 +848,7 @@ function locateStopOnTrack(track, stopIndex) {
     return best ? best.s : 0;
 }
 
-// Point and unit direction at arc length s.
+// Point and unit direction at arc length s, extending the end segments if needed.
 function pointAlong(coords, cum, s) {
     const n = coords.length;
     let i = 0;
@@ -906,12 +906,9 @@ function buildStationPath(stopIndex, extents = stationTrainExtents(), track = ge
     const mercator = 1 / Math.max(0.05, Math.cos(state.route[stopIndex].latlng.lat * Math.PI / 180));
     const baseLength = extents.baseLength * mercator;
     const clearance = Math.max(5 * mercator, extents.front * 0.18);
-    // Zoomed-out train icons are much larger than their real-world footprint.
-    const scale = Math.min(1, baseLength / (extents.front + extents.rear + 2 * clearance));
-    const platform = platformSpan(extents.front * scale, extents.rear * scale, baseLength, clearance * scale);
-    const s0 = Math.max(0, stop + platform.start);
-    const s1 = Math.min(track.cum.at(-1), stop + platform.end);
-    if (s1 <= s0) return null;
+    const platform = platformSpan(extents.front, extents.rear, baseLength, clearance);
+    const s0 = stop + platform.start;
+    const s1 = stop + platform.end;
     const coords = [pointAlong(trackCoords, track.cum, s0).c];
     for (let i = 0; i < trackCoords.length; i++) {
         if (track.cum[i] > s0 && track.cum[i] < s1) coords.push(trackCoords[i].slice());
@@ -952,6 +949,7 @@ const PLAT_DOT_R = 2.4;
 const PLATFORM_DOT_MOVE_MS = 200;
 const STATION_WORLD_LENGTH_M = 220;
 const STATION_HIDE_SCALE_THRESHOLD = 0.1;
+const STATION_PREVIEW_MIN_LENGTH_PX = 64;
 const _stationCrowdState = new Map();
 let _platformMotionTimer = null;
 
@@ -1221,6 +1219,7 @@ function stationStyleFunction(feature, resolution) {
     if (!path || !(resolution > 0)) return null;
     const lengthPx = path.baseLength / resolution;
     if (lengthPx / PLAT_W <= STATION_HIDE_SCALE_THRESHOLD) return null;
+    if (!state.stationSimulationActive && lengthPx < STATION_PREVIEW_MIN_LENGTH_PX) return null;
     const dots = feature.get('crowdDots') || [];
     const flowDots = feature.get('flowDots') || [];
     const cache = feature.get('_stationStyleCache');

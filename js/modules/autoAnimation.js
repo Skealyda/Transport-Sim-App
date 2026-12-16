@@ -159,6 +159,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 	}
 
 	let projectedStart = ol.proj.fromLonLat([startPoint.lng, startPoint.lat]);
+	state.stationSimulationActive = true;
 
 	// Pre-compute segment distances for O(1) lookup during animation
 	state.segmentDistances = [];
