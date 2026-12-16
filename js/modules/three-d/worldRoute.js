@@ -168,7 +168,7 @@ export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, ra
 	const span = platformSpan(trainCarLength(0) / 2, trainCarOffset(lastCar) + trainCarLength(lastCar) / 2, 190, 5);
 	const platformOverrun = 40;
 	const stations = route.flatMap((point, index) => {
-		if (['waypoint', 'dummy'].includes(point.type || 'stop')) return [];
+		if (point.type === 'dummy' || (point.type === 'waypoint' && !(point.placeName || point.name)?.trim())) return [];
 		const distance = boundaries[index];
 		return [{ distance, name: point.placeName || point.name || `Station ${index + 1}`, index,
 			platform: { start: distance + span.start, end: distance + Math.max(span.end, platformOverrun) } }];
@@ -181,11 +181,12 @@ export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, ra
 	});
 	const random = routeRandom(path);
 	const scenery = normalizeRailScenery(railScenery);
+	const stoppingStations = stations.filter(station => route[station.index].type !== 'waypoint');
 	const ocean = geography.isOcean ? findOceanSpans(path, geography.isOcean).map(span => ({
 		...span, kind: 'flyover', marine: true
 	})) : [];
 	const overlapsOcean = (start, end) => ocean.some(span => start < span.end + COAST_APPROACH && end > span.start - COAST_APPROACH);
-	const tunnels = tunnelLayout(path, stations, random, scenery)
+	const tunnels = tunnelLayout(path, stoppingStations, random, scenery)
 		.filter(section => !overlapsOcean(section.surfaceStart, section.surfaceEnd));
 	const elevated = elevatedLayout(path, stations, tunnels, random, scenery)
 		.filter(section => !overlapsOcean(section.start, section.end));

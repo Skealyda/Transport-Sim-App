@@ -68,6 +68,9 @@ describe('3D procedural terrain field', () => {
 		expect(() => createElevationSampler({ ...grid, elevations: [] })).toThrow('Invalid elevation grid');
 		const field = fieldFor([{ lng: 78, lat: 11 }, { lng: 78.005, lat: 11 }]);
 		field.setElevationGrid(grid);
+		expect(field.hasElevationAt({ lat: 11, lng: 78.015 })).toBe(true);
+		expect(field.hasElevationAt({ lat: 11, lng: 78.015 }, 0.9)).toBe(false);
+		expect(field.hasElevationAt({ lat: 11, lng: 78 }, 0.9)).toBe(true);
 		const along = field.toWorld({ lng: 78.0025, lat: 11 }).x / field.toWorld({ lng: 78.005, lat: 11 }).x;
 		const distance = along * createRoutePath([{ lng: 78, lat: 11 }, { lng: 78.005, lat: 11 }]).length;
 		expect(field.heightAtPoint({ lng: 78.0025, lat: 11 })).toBeCloseTo(62.5, 3);

@@ -3194,7 +3194,11 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			const end = Math.min(world.path.length, chunk * TERRAIN_UPDATE_METRES + 3500);
 			const count = Math.max(1, Math.ceil((end - start) / 200));
 			const center = world.path.pointAt(distance);
-			return { chunk, start, end, center, hasElevation: terrainField.hasElevationAt(center),
+			const aheadDistance = Math.min(world.path.length, distance + 5000);
+			const elevationAhead = world.path.pointAt(aheadDistance);
+			return { chunk, start, end, distance, center, elevationAhead, aheadDistance,
+				hasElevation: terrainField.hasElevationAt(center),
+				hasAheadElevation: terrainField.hasElevationAt(elevationAhead, 0.9),
 				points: Array.from({ length: count + 1 }, (_, index) => world.path.pointAt(start + (end - start) * index / count)) };
 		},
 		setElevationGrid(grid) {

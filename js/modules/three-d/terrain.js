@@ -226,7 +226,13 @@ export function createTerrainField(path, reliefAt = () => 1, stations = []) {
 		eastScaleAt: latitude => longitudeScale / (METRES_PER_DEGREE * Math.max(0.001, Math.cos(latitude * Math.PI / 180))),
 		sample,
 		railHeightAt,
-		hasElevationAt: point => measuredAt(point, null) !== null,
+		hasElevationAt: (point, minimumWeight = 0) => {
+			for (const sampler of elevations.values()) {
+				const weight = sampler.weight(point);
+				if (weight > 0 && weight >= minimumWeight && sampler(point) !== null) return true;
+			}
+			return false;
+		},
 		setElevationGrid(grid) {
 			if (grid) {
 				const key = `${grid.lat}:${grid.lng}`;

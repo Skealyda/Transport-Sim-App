@@ -79,6 +79,13 @@ async function exercise(viewport) {
 		await page.evaluate(() => { window.state.progress = 0.93; });
 		await page.waitForFunction(() => window.state.world3D.getStats().terrainTriangles > 0 &&
 			window.state.world3D.getStats().terrainOpenings > 0);
+		await page.waitForFunction(() => window.state.world3D.getStats().stationCount === 3 &&
+			window.state.world3D.getStats().visibleStationCount > 0 &&
+			window.state.world3D.getStats().streaming.pending === 0, null, { timeout: 60000 });
+		assert.equal(await page.evaluate(() => window.state.route[1].type), 'waypoint',
+			'the visible intermediate station remains a non-stopping waypoint');
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabTelemetry.nextStop), 'C',
+			'cab navigation still skips the pass-through station');
 		const terrainStats = await page.evaluate(() => window.state.world3D.getStats());
 		assert.ok(terrainStats.terrainVertices > 10000, 'procedural terrain builds a detailed surface mesh');
 		assert.ok(terrainStats.terrainTriangles < 500000, 'procedural terrain stays within the scene triangle budget');
@@ -100,7 +107,7 @@ async function exercise(viewport) {
 		assert.ok(await page.locator('#manualControlPanel').isVisible());
 		assert.match(await page.locator('#world3dStatus').textContent(), /route geography|satellite ground|mapped features/i);
 		assert.match(await page.locator('#world3dStatus').getAttribute('title'), /loads automatically|features are used/i);
-		assert.equal(await page.evaluate(() => window.state.world3D.getStats().stationCount), 2);
+		assert.equal(await page.evaluate(() => window.state.world3D.getStats().stationCount), 3);
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().portalCount), 2);
 		await page.waitForFunction(() => window.state.world3D.getStats().groundOpenings > 0);
 		await page.evaluate(() => { window.state.progress = 0; });
@@ -130,6 +137,8 @@ async function exercise(viewport) {
 		await page.evaluate(() => { window.state.performanceModeEnabled = false; window.state.targetFPS = 60; });
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().tunnelShadows), false,
 			'tunnel lighting avoids six-pass point-light shadows');
+		await page.waitForFunction(() => window.state.world3D.getStats().tunnelLights.some(
+			light => light.distance < 0 && light.intensity > 65), null, { timeout: 15000 });
 		const initialLights = await page.evaluate(() => window.state.world3D.getStats().tunnelLights);
 		assert.ok(initialLights.length <= 3, 'tunnel lighting uses a bounded local light budget');
 		assert.ok(initialLights.some(light => light.distance < 0 && light.intensity > 65),

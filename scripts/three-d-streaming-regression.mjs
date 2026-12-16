@@ -216,18 +216,22 @@ try {
 			stats: await page.evaluate(() => window.state.world3D?.getStats()) }));
 		throw error;
 	}
-	await Promise.all([
-		page.waitForEvent('response', {
-			predicate: response => new URL(response.url()).hostname === 'api.open-meteo.com' && elevationQueries.length >= 2,
-			timeout: 30000
-		}),
-		page.evaluate(() => { window.state.progress = 0.1; })
-	]);
+	await page.waitForFunction(() => window.state.world3D.getGeographyWindow().hasAheadElevation,
+		null, { timeout: 30000 });
+	assert.equal(await page.evaluate(() => {
+		const window = globalThis.state.world3D.getGeographyWindow();
+		return window.aheadDistance - window.distance;
+	}), 5000, 'elevation look-ahead follows 5 km of the route');
+	assert.ok(elevationQueries.length >= 2, 'the current and ahead elevation grids load before moving');
+	assert.ok(elevationQueries[1] - elevationQueries[0] > 0.04 &&
+		elevationQueries[1] - elevationQueries[0] < 0.055, 'the next grid is centered about 5 km ahead');
+	await page.evaluate(() => { window.state.progress = 0.1; });
 	await page.waitForFunction(() => {
 		const stats = window.state.world3D.getStats();
 		return stats.terrainCell === 1 && stats.trackHeight > 155 && window.state.currentTrackGrade > 0.5;
 	}, null, { timeout: 30000 });
-	assert.notEqual(elevationQueries[0], elevationQueries[1], 'crossing the 1 km boundary requests the next elevation grid');
+	assert.equal(await page.evaluate(() => window.state.world3D.getGeographyWindow().hasAheadElevation), true,
+		'elevation stays loaded ahead after crossing a 1 km boundary');
 	await page.evaluate(() => { window.state.progress = 0.6; });
 	await page.waitForFunction(() => window.state.world3D.getStats().distance > 6000, null, { timeout: 30000 });
 	await page.waitForTimeout(14000);
@@ -235,8 +239,15 @@ try {
 	await page.waitForFunction(() => {
 		const stats = window.state.world3D.getStats();
 		return stats.mappedCoverageStart > 4000 && stats.mappedFeatures > 0 && stats.mappedRoads > 0 && stats.trees > 0
-			&& stats.mappedWaterways > 0 && stats.streaming.pending === 0;
+			&& stats.mappedWaterways > 0 && stats.streaming.pending === 0
+			&& window.state.world3D.getGeographyWindow().hasAheadElevation;
 	}, null, { timeout: 60000 });
+	await page.evaluate(() => { window.state.progress = 0.99; });
+	await page.waitForFunction(() => {
+		const window = globalThis.state.world3D.getGeographyWindow();
+		return window.aheadDistance - window.distance < 5000 &&
+			Math.abs(window.elevationAhead.lng - 78.1) < 0.00001;
+	}, null, { timeout: 15000 });
 	await page.evaluate(() => {
 		const elevation = document.getElementById('world3dRealElevation');
 		elevation.checked = false;

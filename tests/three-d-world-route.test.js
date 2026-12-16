@@ -58,6 +58,24 @@ describe('3D world route', () => {
 		expect(world.distanceAt(1, 0.5)).toBeCloseTo((world.boundaries[1] + world.path.length) / 2);
 	});
 
+	it('renders named pass-through waypoints as stations, but excludes dummy and unnamed routing points', () => {
+		const points = [
+			{ latlng: { lat: 11, lng: 78 }, placeName: 'Start', type: 'stop' },
+			{ latlng: { lat: 11, lng: 78.02 }, placeName: 'Passing', type: 'waypoint' },
+			{ latlng: { lat: 11, lng: 78.04 }, type: 'waypoint' },
+			{ latlng: { lat: 11, lng: 78.06 }, placeName: 'Dummy', type: 'dummy' },
+			{ latlng: { lat: 11, lng: 78.08 }, placeName: 'End', type: 'stop' }
+		];
+		const world = createWorldRoute(points, null, true);
+		expect(world.stations.map(({ name, index }) => ({ name, index }))).toEqual([
+			{ name: 'Start', index: 0 }, { name: 'Passing', index: 1 }, { name: 'End', index: 4 }
+		]);
+		expect(world.stations[1].distance).toBeCloseTo(world.boundaries[1]);
+		expect(points[1].type).toBe('waypoint');
+		const unnamed = points.map((point, index) => index === 1 ? { ...point, placeName: '' } : point);
+		expect(world.tunnels).toEqual(createWorldRoute(unnamed, null, true).tunnels);
+	});
+
 	it('fits the entire rake behind the locomotive stop, including at the route endpoints', () => {
 		for (const coachCount of [10, 18]) {
 			const world = createWorldRoute(route, null, true, coachCount);

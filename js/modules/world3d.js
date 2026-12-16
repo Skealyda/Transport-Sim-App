@@ -154,7 +154,8 @@ function showSceneryStatus() {
 
 function startGeographyStreaming(request, route) {
 	let sceneryKey = null, sceneryAttempt = '', sceneryAttemptAt = 0, sceneryPending = false;
-	let elevationKey = null, elevationAttempt = '', elevationAttemptAt = 0, elevationPending = false;
+	const elevationKeys = new Set();
+	let elevationAttempt = '', elevationAttemptAt = 0, elevationPending = false;
 	const valid = () => request === sceneryRequest && view !== null && state.is3DMode && state.route === route;
 	const update = () => {
 		if (request === sceneryRequest && view && state.is3DMode && state.route !== route) {
@@ -192,10 +193,10 @@ function startGeographyStreaming(request, route) {
 				.finally(() => { sceneryPending = false; });
 		}
 		if (!state.world3dEnvironment?.realElevation) {
-			if (elevationKey !== null) {
+			if (elevationKeys.size) {
 				view.setElevationGrid(null);
 				elevationActive = false;
-				elevationKey = null;
+				elevationKeys.clear();
 				showSceneryStatus();
 			}
 			return;
@@ -204,20 +205,27 @@ function startGeographyStreaming(request, route) {
 			elevationActive = window.hasElevation;
 			showSceneryStatus();
 		}
-		const grid = elevationGridFor(window.center);
-		const gridKey = grid && `${grid.lat.toFixed(5)},${grid.lng.toFixed(5)}`;
-		if (!gridKey || elevationPending || elevationKey === gridKey ||
-			(elevationAttempt === gridKey && now - elevationAttemptAt < 30000)) return;
+		if (elevationPending) return;
+		const candidates = [
+			{ point: window.center, distance: window.distance, covered: window.hasElevation },
+			{ point: window.elevationAhead, distance: window.aheadDistance, covered: window.hasAheadElevation }
+		];
+		const target = candidates.map(candidate => {
+			const grid = elevationGridFor(candidate.point);
+			return { ...candidate, key: grid && `${grid.lat.toFixed(5)},${grid.lng.toFixed(5)}` };
+		}).find(candidate => !candidate.covered && candidate.key && !elevationKeys.has(candidate.key) &&
+			(candidate.key !== elevationAttempt || now - elevationAttemptAt >= 30000));
+		if (!target) return;
 		elevationPending = true;
-		elevationAttempt = gridKey;
+		elevationAttempt = target.key;
 		elevationAttemptAt = now;
-		fetchElevationGrid(window.center).then(value => {
+		fetchElevationGrid(target.point).then(value => {
 			if (!valid() || !state.world3dEnvironment?.realElevation || !value) return;
-			// A neighbouring grid remains useful while the next cell loads.
 			const current = view.getGeographyWindow();
-			if (!current || Math.abs(current.chunk - window.chunk) > 2) return;
+			if (!current || target.distance < current.distance - 2000 || target.distance > current.distance + 7000) return;
 			view.setElevationGrid(value);
-			elevationKey = gridKey;
+			elevationKeys.add(target.key);
+			if (elevationKeys.size > 6) elevationKeys.delete(elevationKeys.values().next().value);
 			elevationActive = view.getGeographyWindow().hasElevation;
 			showSceneryStatus();
 		}).catch(error => console.warn('Mapped elevation unavailable:', error.message))
