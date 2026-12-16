@@ -45,6 +45,12 @@ The production application is in `dist/`. Deploy that directory to any static HT
 
 On a supported desktop or mobile browser, use **Install app** or **Add to Home Screen** after the first successful load. The app shell remains available offline. Routes and settings stay on the device.
 
+### Commit and deploy on Windows
+
+Run `deploy.bat` from the `main` branch to review and confirm the changes, check imports, run tests, build, commit all non-ignored changes, and push to `origin/main`. Review the list carefully for secrets and unwanted files before confirming; previously staged changes are included. Changes made while validation runs are also included. Git must be configured with a commit identity and permission to push. If validation or the push fails, fix the reported error and run the script again; a failed push leaves any new commit locally.
+
+The existing GitHub Actions workflow deploys new pushes to `main` to GitHub Pages. Enable GitHub Pages with **GitHub Actions** as its source in the repository settings and check the Actions run for deployment status. If there are no new commits to push, the script does not trigger a new deployment; run the workflow manually from GitHub Actions if needed.
+
 ## Offline behavior
 
 - Core simulation, saved routes, HUD, audio, and 3D rendering work after the app has been installed/cached.

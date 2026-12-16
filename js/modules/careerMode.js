@@ -905,7 +905,10 @@ function buildStationPath(stopIndex, extents = stationTrainExtents(), track = ge
     // Web Mercator stretches distances by 1/cos(lat).
     const mercator = 1 / Math.max(0.05, Math.cos(state.route[stopIndex].latlng.lat * Math.PI / 180));
     const baseLength = extents.baseLength * mercator;
-    const platform = platformSpan(extents.front, extents.rear, baseLength, Math.max(5 * mercator, extents.front * 0.18));
+    const clearance = Math.max(5 * mercator, extents.front * 0.18);
+    // Zoomed-out train icons are much larger than their real-world footprint.
+    const scale = Math.min(1, baseLength / (extents.front + extents.rear + 2 * clearance));
+    const platform = platformSpan(extents.front * scale, extents.rear * scale, baseLength, clearance * scale);
     const s0 = Math.max(0, stop + platform.start);
     const s1 = Math.min(track.cum.at(-1), stop + platform.end);
     if (s1 <= s0) return null;
