@@ -145,7 +145,7 @@ function showSceneryStatus() {
 		? 'Route imagery and OpenStreetMap-derived features are used where available; uncovered areas are procedural.'
 		: 'Route geography loads automatically when available. Use Scenery to replace it with a local OSM-derived GeoJSON extract.';
 	const hasImagery = satelliteScenery && (!terrainMode || scenerySource === 'satellite');
-	const hasOsm = scenerySource === 'osm' || scenerySource === 'local';
+	const hasOsm = !!view || scenerySource === 'osm' || scenerySource === 'local';
 	document.getElementById('world3dAttribution').hidden = !hasOsm && !hasImagery && !elevationActive;
 	document.getElementById('world3dOsmAttribution').hidden = !hasOsm;
 	document.getElementById('world3dImageryAttribution').hidden = !hasImagery;

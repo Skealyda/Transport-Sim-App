@@ -18,6 +18,18 @@ const scenicWorld = settings => createWorldRoute(scenicRoute, null, true, 10, se
 const flyoversOf = world => world.elevated.filter(section => section.kind === 'flyover');
 
 describe('3D world route', () => {
+	it('uses the detailed Pamban shoreline for the sea crossing while retaining nearby land', () => {
+		const isOcean = decodeOceanMask(gunzipSync(readFileSync(new URL('../assets/ocean-mask.bin', import.meta.url))));
+		expect(isOcean(9.283, 79.2)).toBe(true);
+		expect(isOcean(9.283, 79.215)).toBe(false);
+		expect(isOcean(9.27, 79.2)).toBe(false);
+		const points = [{ lat: 9.283, lng: 79.18 }, { lat: 9.283, lng: 79.22 }];
+		const world = createWorldRoute(points, null, true, 10, { flyoverFrequency: 'off' }, { isOcean });
+		const crossing = world.ocean.find(span => span.end - span.start > 1000);
+		expect(crossing).toBeDefined();
+		expect(world.heightAt((crossing.start + crossing.end) / 2)).toBeGreaterThanOrEqual(10);
+	});
+
 	it('bridges mapped San Francisco Bay water even when illustrative flyovers are off', () => {
 		const isOcean = decodeOceanMask(gunzipSync(readFileSync(new URL('../assets/ocean-mask.bin', import.meta.url))));
 		expect(isOcean(11, 78)).toBe(false);

@@ -106,9 +106,24 @@ try {
 	await page.evaluate(() => { window.state.progress = 0.6; });
 	await page.waitForFunction(cell => window.state.world3D.getStats().terrainCell > cell,
 		coastal.terrainCell, { timeout: 60000 });
+	await page.evaluate(async () => {
+		await window.toggle3DMode();
+		const state = window.state;
+		state.route = [79.18, 79.22].map(lng => ({ latlng: { lat: 9.283, lng }, type: 'waypoint' }));
+		state.index = 0;
+		state.progress = 0.5;
+		state.smoothRoute = [];
+		await window.toggle3DMode();
+	});
+	await page.waitForFunction(() => {
+		const stats = window.state.world3D?.getStats();
+		return stats?.oceanVisible && stats.oceanSpans > 0 && stats.trackHeight >= 10 &&
+			stats.terrainVertices > 0 && stats.streaming.pending === 0;
+	}, null, { timeout: 60000 });
 	assert.deepEqual(errors, [], 'no uncaught offline gameplay errors');
 	console.log('Offline app-shell reload, saved routes, 2D train icon, lazy 3D assets, cab HUD and train movement passed');
 	console.log('Offline coastal flyover, water shader, terrain detail and 1 km terrain streaming passed');
+	console.log('Offline Pamban strait and marine flyover passed');
 	console.log('Offline map availability:', JSON.stringify(maps));
 	await context.close();
 } finally {

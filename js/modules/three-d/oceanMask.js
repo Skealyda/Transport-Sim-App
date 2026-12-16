@@ -1,3 +1,5 @@
+import pambanCoast from './pambanCoastData.js';
+
 const ROWS_PER_DEGREE = 250;
 const LONGITUDE_SCALE = 10000;
 const ROW_COUNT = 180 * ROWS_PER_DEGREE;
@@ -23,6 +25,18 @@ export function decodeOceanMask(bytes) {
 	});
 	if (cursor !== bytes.length) throw new Error('Unexpected trailing ocean mask data');
 	return (lat, lng) => {
+		if (lat >= pambanCoast.south && lat < pambanCoast.north &&
+			lng >= pambanCoast.west && lng < pambanCoast.east) {
+			const row = pambanCoast.rows[Math.floor((lat - pambanCoast.south) * pambanCoast.rowsPerDegree)];
+			const x = lng * pambanCoast.longitudeScale;
+			let low = 1, high = row.length;
+			while (low < high) {
+				const middle = (low + high) >>> 1;
+				if (row[middle] <= x) low = middle + 1;
+				else high = middle;
+			}
+			return Boolean(row[0] ^ ((low - 1) & 1));
+		}
 		const edges = rows[Math.floor((lat + 90) * ROWS_PER_DEGREE)];
 		if (!edges) return false;
 		const x = (((lng + 180) % 360 + 360) % 360) * LONGITUDE_SCALE;
