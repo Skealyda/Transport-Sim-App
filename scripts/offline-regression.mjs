@@ -11,6 +11,9 @@ try {
 	const page = await context.newPage();
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
+	page.on('console', message => {
+		if (message.type() === 'error' && /THREE|WebGL|shader/i.test(message.text())) errors.push(message.text());
+	});
 	await page.addInitScript(() => localStorage.setItem('voiceAnnouncements', 'false'));
 	await page.goto(baseURL, { waitUntil: 'load' });
 	await page.evaluate(() => navigator.serviceWorker.ready);
@@ -68,8 +71,44 @@ try {
 		return { cachedTiles: entries.length, cachedTileAvailable: !!cachedTile, newTileAvailable };
 	});
 	assert.equal(maps.newTileAvailable, false, 'new map data still needs connectivity');
+	await page.evaluate(async () => {
+		await window.toggle3DMode();
+		const state = window.state;
+		state.route = [-122.52, -122.49].map(lng => ({ latlng: { lat: 37.81, lng }, type: 'waypoint' }));
+		state.index = 0;
+		state.progress = 0;
+		state.smoothRoute = [];
+		state.manualControlState.isManualMode = false;
+		state.graphicsQuality = 'performance';
+		state.world3dEnvironment.railScenery = { ...state.world3dEnvironment.railScenery, flyoverFrequency: 'off' };
+		for (const [id, value] of [['world3dTerrainDetail', 'low'], ['world3dGrassPattern', 'off']]) {
+			const control = document.getElementById(id);
+			control.value = value;
+			control.dispatchEvent(new Event('change'));
+		}
+		await window.toggle3DMode();
+	});
+	await page.waitForFunction(() => {
+		const stats = window.state.world3D?.getStats();
+		return stats?.oceanVisible && stats.oceanSpans > 0 && stats.terrainVertices > 0 && stats.streaming.pending === 0;
+	}, null, { timeout: 60000 });
+	const coastal = await page.evaluate(() => window.state.world3D.getStats());
+	assert.ok(coastal.trackHeight >= 10, 'coastal route crosses the water at flyover height offline');
+	assert.equal(coastal.mountains, false, 'open ocean has no generated mountain backdrop');
+	assert.equal(coastal.grassPattern, 'off');
+	await page.evaluate(() => {
+		const detail = document.getElementById('world3dTerrainDetail');
+		detail.value = 'high';
+		detail.dispatchEvent(new Event('change'));
+	});
+	await page.waitForFunction(vertices => window.state.world3D.getStats().terrainVertices > vertices * 4,
+		coastal.terrainVertices, { timeout: 60000 });
+	await page.evaluate(() => { window.state.progress = 0.6; });
+	await page.waitForFunction(cell => window.state.world3D.getStats().terrainCell > cell,
+		coastal.terrainCell, { timeout: 60000 });
 	assert.deepEqual(errors, [], 'no uncaught offline gameplay errors');
 	console.log('Offline app-shell reload, saved routes, 2D train icon, lazy 3D assets, cab HUD and train movement passed');
+	console.log('Offline coastal flyover, water shader, terrain detail and 1 km terrain streaming passed');
 	console.log('Offline map availability:', JSON.stringify(maps));
 	await context.close();
 } finally {

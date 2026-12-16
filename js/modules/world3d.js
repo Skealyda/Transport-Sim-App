@@ -1,6 +1,6 @@
 import state from './state.js';
 import { createGeoScenery } from './three-d/geoScenery.js';
-import { createElevationSampler } from './three-d/terrain.js';
+import { loadOceanMask } from './three-d/oceanMask.js';
 import { buildCabTelemetry } from './three-d/cabControls.js';
 import { normalizeCabAppearance } from './three-d/cabAppearance.js';
 import { createCabMiniMap } from './three-d/cabMiniMap.js';
@@ -140,7 +140,7 @@ function showSceneryStatus() {
 		? `${satelliteScenery ? 'Satellite ground' : ''}${geoScenery ? `${satelliteScenery ? ' · ' : ''}mapped features along route` : ' · mapped structures unavailable'}`
 		: 'Loading route geography · illustrative scenery active');
 	status.title = terrainMode
-		? 'Elevation, when enabled and available, is sampled and interpolated relative to the track; otherwise terrain is procedural. Select Terrain again to return to geographic ground.'
+		? 'Mapped elevation, when enabled and available, shapes the terrain and track grades. Otherwise land relief is procedural. Select Terrain again for flat imagery.'
 		: geoScenery || satelliteScenery
 		? 'Route imagery and OpenStreetMap-derived features are used where available; uncovered areas are procedural.'
 		: 'Route geography loads automatically when available. Use Scenery to replace it with a local OSM-derived GeoJSON extract.';
@@ -155,7 +155,6 @@ function showSceneryStatus() {
 function startGeographyStreaming(request, route) {
 	let sceneryKey = null, sceneryAttempt = '', sceneryAttemptAt = 0, sceneryPending = false;
 	let elevationKey = null, elevationAttempt = '', elevationAttemptAt = 0, elevationPending = false;
-	let activeElevation = null;
 	const valid = () => request === sceneryRequest && view !== null && state.is3DMode && state.route === route;
 	const update = () => {
 		if (request === sceneryRequest && view && state.is3DMode && state.route !== route) {
@@ -193,20 +192,16 @@ function startGeographyStreaming(request, route) {
 				.finally(() => { sceneryPending = false; });
 		}
 		if (!state.world3dEnvironment?.realElevation) {
-			if (elevationActive) {
+			if (elevationKey !== null) {
 				view.setElevationGrid(null);
 				elevationActive = false;
-				activeElevation = null;
 				elevationKey = null;
 				showSceneryStatus();
 			}
 			return;
 		}
-		if (activeElevation && activeElevation(window.center) === null) {
-			view.setElevationGrid(null);
-			activeElevation = null;
-			elevationKey = null;
-			elevationActive = false;
+		if (elevationActive !== window.hasElevation) {
+			elevationActive = window.hasElevation;
 			showSceneryStatus();
 		}
 		const grid = elevationGridFor(window.center);
@@ -218,17 +213,17 @@ function startGeographyStreaming(request, route) {
 		elevationAttemptAt = now;
 		fetchElevationGrid(window.center).then(value => {
 			if (!valid() || !state.world3dEnvironment?.realElevation || !value) return;
-			const current = elevationGridFor(view.getGeographyWindow().center);
-			if (!current || current.lat !== grid.lat || current.lng !== grid.lng) return;
-			view.setElevationGrid(value, window.center);
-			activeElevation = createElevationSampler(value);
+			// A neighbouring grid remains useful while the next cell loads.
+			const current = view.getGeographyWindow();
+			if (!current || Math.abs(current.chunk - window.chunk) > 2) return;
+			view.setElevationGrid(value);
 			elevationKey = gridKey;
-			elevationActive = true;
+			elevationActive = view.getGeographyWindow().hasElevation;
 			showSceneryStatus();
 		}).catch(error => console.warn('Mapped elevation unavailable:', error.message))
 			.finally(() => { elevationPending = false; });
 	};
-	geographyTimer = setInterval(update, 6000);
+	geographyTimer = setInterval(update, 1000);
 	setTimeout(update, 300);
 }
 
@@ -347,9 +342,13 @@ export async function toggle3DMode() {
 	const container = document.getElementById('world3dContainer');
 	button.textContent = '⏳ Loading 3D…';
 	try {
-		const [THREE, { createWorldView }] = await Promise.all([
+		const [THREE, { createWorldView }, isOcean] = await Promise.all([
 			import('three'),
-			import('./three-d/worldView.js')
+			import('./three-d/worldView.js'),
+			loadOceanMask().catch(error => {
+				console.warn('Offline ocean geography unavailable:', error.message);
+				return null;
+			})
 		]);
 		container.style.display = 'block';
 		view = createWorldView(THREE, container, state, error => {
@@ -358,7 +357,7 @@ export async function toggle3DMode() {
 			alert(`3D world stopped: ${error.message}`);
 		}, { limit: setTargetSpeedDirect, power: updateAccelerationFromSlider, brake: updateBrakeFromSlider,
 			doors: toggleDoors, emergency: emergencyBrake, horn: soundManualHorn, autopilot: toggleManualAutopilot,
-			wipers: enabled => document.getElementById('compactWiper').setAttribute('aria-pressed', String(enabled)) });
+			wipers: enabled => document.getElementById('compactWiper').setAttribute('aria-pressed', String(enabled)) }, isOcean);
 		document.getElementById('compactWiper').setAttribute('aria-pressed', 'false');
 		state.world3D = view;
 		state.is3DMode = true;

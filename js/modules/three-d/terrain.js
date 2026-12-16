@@ -1,7 +1,55 @@
 const METRES_PER_DEGREE = 111195;
 const CELL_SIZE = 320;
 const ROUTE_INDEX_MARGIN = 180;
-const wrapLongitude = value => ((value + 540) % 360) - 180;
+export const TERRAIN_UPDATE_METRES = 1000;
+const wrapLongitude = value => value >= -180 && value < 180 ? value : ((value + 540) % 360) - 180;
+export const normalizeGrassPattern = value => ['natural', 'soft', 'off'].includes(value) ? value : 'natural';
+export const normalizeTerrainDetail = value => ['auto', 'low', 'high'].includes(value) ? value : 'auto';
+
+// Grid distance (metres) from each vertex to the nearest vertex of the opposite kind, via a two-pass chamfer.
+function chamferDistances(wet, stride, step, toWet) {
+	const rows = wet.length / stride;
+	const distances = new Float32Array(wet.length).fill(Infinity);
+	for (let i = 0; i < wet.length; i++) if (Boolean(wet[i]) === toWet) distances[i] = 0;
+	const diagonal = step * Math.SQRT2;
+	const relax = (i, j, cost) => { if (distances[j] + cost < distances[i]) distances[i] = distances[j] + cost; };
+	for (let row = 0; row < rows; row++) {
+		for (let column = 0; column < stride; column++) {
+			const i = row * stride + column;
+			if (column > 0) relax(i, i - 1, step);
+			if (row > 0) {
+				relax(i, i - stride, step);
+				if (column > 0) relax(i, i - stride - 1, diagonal);
+				if (column < stride - 1) relax(i, i - stride + 1, diagonal);
+			}
+		}
+	}
+	for (let row = rows - 1; row >= 0; row--) {
+		for (let column = stride - 1; column >= 0; column--) {
+			const i = row * stride + column;
+			if (column < stride - 1) relax(i, i + 1, step);
+			if (row < rows - 1) {
+				relax(i, i + stride, step);
+				if (column < stride - 1) relax(i, i + stride + 1, diagonal);
+				if (column > 0) relax(i, i + stride - 1, diagonal);
+			}
+		}
+	}
+	return distances;
+}
+
+// Lowers land into a shore slope and sea vertices into a seabed so terrain meets sea level (y = 0) at the coast.
+export function shapeCoastline(heights, wet, stride, step) {
+	if (!wet.some(Boolean)) return heights;
+	const toSea = chamferDistances(wet, stride, step, true);
+	const toLand = wet.every(Boolean) ? null : chamferDistances(wet, stride, step, false);
+	for (let i = 0; i < heights.length; i++) {
+		heights[i] = wet[i]
+			? Math.min(heights[i], -1.5 - Math.min(38, (toLand ? toLand[i] : Infinity) * 0.04))
+			: Math.min(heights[i], 0.35 + Math.max(0, toSea[i] - step * 0.5) * 0.16);
+	}
+	return heights;
+}
 
 function hash(x, z, seed) {
 	let value = Math.imul(x, 374761393) + Math.imul(z, 668265263) + Math.imul(seed, 1442695041);
@@ -40,12 +88,12 @@ function insertSegment(index, segment) {
 	}
 }
 
-export function createTerrainField(path, reliefAt = () => 1) {
+export function createTerrainField(path, reliefAt = () => 1, stations = []) {
 	const anchor = path.vertices[0];
 	const longitudeScale = Math.cos(anchor.lat * Math.PI / 180) * METRES_PER_DEGREE;
 	const routeIndex = new Map();
-	let elevation = null;
-	let reference = null;
+	const elevations = new Map();
+	const railSamples = new Map();
 
 	function toWorld(point) {
 		return {
@@ -112,26 +160,81 @@ export function createTerrainField(path, reliefAt = () => 1) {
 		const height = Math.max(0, Math.min(72, 24 + broad * 23 + rolling * 13 + local * 6 + detail * 2));
 		const blend = smoothstep(Math.max(0, Math.min(1, (routeOffset - 18) / 222)));
 		const variation = rolling * 0.5 + broad * 0.5;
-		if (!elevation || !Number.isFinite(reference)) {
-			return { height: height * blend * reliefAt(routeDistance, x, z), routeOffset, routeDistance, variation };
+		const rail = Number.isFinite(routeDistance) ? railHeightAt(routeDistance) : 0;
+		const procedural = rail + height * reliefAt(routeDistance, x, z);
+		const measured = elevations.size ? measuredAt(fromWorld(x, z), procedural) : procedural;
+		return { height: rail + (measured - rail) * blend, routeOffset, routeDistance, variation };
+	}
+
+	function measuredAt(point, fallback = 0) {
+		let total = 0, weights = 0, strongest = 0;
+		for (const sampler of elevations.values()) {
+			const weight = sampler.weight(point);
+			if (weight <= 0) continue;
+			const height = sampler(point);
+			if (height === null) continue;
+			total += height * weight;
+			weights += weight;
+			strongest = Math.max(strongest, weight);
 		}
-		const point = fromWorld(x, z);
-		const pointElevation = elevation(point);
-		const measured = Number.isFinite(pointElevation) ? (pointElevation - reference) * blend : null;
-		const weight = measured === null ? 0 : elevation.weight(point);
-		const procedural = weight < 1 ? height * blend * reliefAt(routeDistance, x, z) : 0;
-		return { height: procedural * (1 - weight) + (measured ?? 0) * weight,
-			routeOffset, routeDistance, variation };
+		if (!weights) return fallback;
+		return fallback === null ? total / weights : total / weights * strongest + fallback * (1 - strongest);
+	}
+
+	function elevationAlong(distance) {
+		const step = 100;
+		const value = Math.max(0, Math.min(path.length, distance)) / step;
+		const index = Math.floor(value);
+		function knot(i) {
+			if (!railSamples.has(i)) {
+				const at = i * step;
+				railSamples.set(i, (
+					measuredAt(path.pointAt(at - step)) +
+					measuredAt(path.pointAt(at)) * 2 +
+					measuredAt(path.pointAt(at + step))
+				) / 4);
+			}
+			return railSamples.get(i);
+		}
+		const a = knot(index - 1), b = knot(index), c = knot(index + 1), d = knot(index + 2);
+		const t = value - index;
+		return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+	}
+
+	function railHeightAt(distance) {
+		if (!elevations.size) return 0;
+		const height = elevationAlong(distance);
+		let low = 0, high = stations.length;
+		while (low < high) {
+			const middle = (low + high) >>> 1;
+			if (stations[middle].platform.end < distance) low = middle + 1;
+			else high = middle;
+		}
+		const previous = stations[low - 1], next = stations[low];
+		const behind = previous ? distance - previous.platform.end : Infinity;
+		const ahead = next ? Math.max(0, next.platform.start - distance) : Infinity;
+		const gap = Math.min(behind, ahead);
+		if (gap >= 180) return height;
+		const weight = smoothstep(1 - gap / 180);
+		return height + (elevationAlong((behind < ahead ? previous : next).distance) - height) * weight;
 	}
 
 	return {
 		anchor,
 		toWorld,
 		fromWorld,
+		eastScaleAt: latitude => longitudeScale / (METRES_PER_DEGREE * Math.max(0.001, Math.cos(latitude * Math.PI / 180))),
 		sample,
-		setElevationGrid(grid, point) {
-			elevation = grid ? createElevationSampler(grid) : null;
-			reference = elevation?.(point || { lat: grid.lat, lng: grid.lng }) ?? null;
+		railHeightAt,
+		hasElevationAt: point => measuredAt(point, null) !== null,
+		setElevationGrid(grid) {
+			if (grid) {
+				const key = `${grid.lat}:${grid.lng}`;
+				elevations.delete(key);
+				elevations.set(key, createElevationSampler(grid));
+				if (elevations.size > 6) elevations.delete(elevations.keys().next().value);
+			} else elevations.clear();
+			railSamples.clear();
 		},
 		heightAtPoint(point) {
 			const position = toWorld(point);
@@ -144,20 +247,33 @@ export function createElevationSampler(grid) {
 	if (!grid || !Number.isInteger(grid.size) || grid.size < 2 || !Number.isFinite(grid.lat) ||
 		!Number.isFinite(grid.lng) || !(grid.spacing > 0) || !(grid.longitudeSpacing > 0) ||
 		!Array.isArray(grid.elevations) || grid.elevations.length !== grid.size ** 2 ||
-		!grid.elevations.every(Number.isFinite)) throw new Error('Invalid elevation grid');
+		!grid.elevations.every(value => value === null || Number.isFinite(value))) throw new Error('Invalid elevation grid');
 	const half = (grid.size - 1) / 2;
+	const snap = value => Math.abs(value - Math.round(value)) < 1e-8 ? Math.round(value) : value;
 	const coordinates = point => ({
-		column: (point.lng - grid.lng) / grid.longitudeSpacing + half,
-		row: (point.lat - grid.lat) / grid.spacing + half
+		column: snap(wrapLongitude(point.lng - grid.lng) / grid.longitudeSpacing + half),
+		row: snap((point.lat - grid.lat) / grid.spacing + half)
 	});
 	const sample = point => {
 		const { column, row } = coordinates(point);
 		if (column < 0 || row < 0 || column > grid.size - 1 || row > grid.size - 1) return null;
 		const x = Math.min(grid.size - 2, Math.floor(column)), y = Math.min(grid.size - 2, Math.floor(row));
 		const u = column - x, v = row - y;
-		const at = (dx, dy) => grid.elevations[(y + dy) * grid.size + x + dx];
-		return (at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) +
-			(at(0, 1) * (1 - u) + at(1, 1) * u) * v;
+		const offset = y * grid.size + x;
+		const a = grid.elevations[offset], b = grid.elevations[offset + 1];
+		const c = grid.elevations[offset + grid.size], d = grid.elevations[offset + grid.size + 1];
+		if (a !== null && b !== null && c !== null && d !== null) {
+			return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+		}
+		const values = [a, b, c, d];
+		const weights = [(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v];
+		let total = 0, weight = 0;
+		for (let i = 0; i < 4; i++) {
+			if (values[i] === null) continue;
+			total += values[i] * weights[i];
+			weight += weights[i];
+		}
+		return weight ? total / weight : null;
 	};
 	sample.weight = point => {
 		const { column, row } = coordinates(point);

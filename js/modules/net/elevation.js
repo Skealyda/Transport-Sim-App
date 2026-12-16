@@ -8,9 +8,9 @@ const SIZE = 9;
 const SPACING = 0.008;
 
 export function elevationGridFor(point) {
-	const lat = Math.round(point.lat / (SPACING * 2)) * SPACING * 2;
+	const lat = Math.round(point.lat / SPACING) * SPACING;
 	const longitudeSpacing = SPACING / Math.cos(lat * Math.PI / 180);
-	const lng = Math.round(point.lng / (longitudeSpacing * 2)) * longitudeSpacing * 2;
+	const lng = Math.round(point.lng / longitudeSpacing) * longitudeSpacing;
 	if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 85 ||
 		Math.abs(lng) + longitudeSpacing * 4 > 180) return null;
 	return { lat, lng, spacing: SPACING, size: SIZE };
@@ -41,7 +41,7 @@ export async function fetchElevationGrid(point) {
 			if (!response.ok) throw new Error(`Elevation provider HTTP ${response.status}`);
 			const data = await response.json();
 			if (!Array.isArray(data.elevation) || data.elevation.length !== SIZE * SIZE ||
-				!data.elevation.every(Number.isFinite)) throw new Error('Invalid elevation response');
+				!data.elevation.every(value => value === null || Number.isFinite(value))) throw new Error('Invalid elevation response');
 			const value = { ...grid, longitudeSpacing, elevations: data.elevation };
 			store[key] = { t: Date.now(), v: value };
 			const keys = Object.keys(store).sort((a, b) => store[b].t - store[a].t);

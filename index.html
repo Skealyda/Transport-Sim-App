@@ -1292,9 +1292,23 @@
                 <label>3D Cabin Environment</label>
                 <div class="world3d-environment-grid">
                     <label class="world3d-hud-toggle" for="world3dRealElevation">
-                        <span>Real elevation (online)</span>
+                        <span>Real terrain and track elevation</span>
                         <input id="world3dRealElevation" type="checkbox">
                         <span>Open-Meteo's free service is for non-commercial use; sends nearby coordinates.</span>
+                    </label>
+                    <label for="world3dGrassPattern">Grass pattern
+                        <select id="world3dGrassPattern">
+                            <option value="natural" selected>Natural patches and blades</option>
+                            <option value="soft">Soft patches</option>
+                            <option value="off">Off</option>
+                        </select>
+                    </label>
+                    <label for="world3dTerrainDetail">Terrain detail
+                        <select id="world3dTerrainDetail">
+                            <option value="auto" selected>Automatic</option>
+                            <option value="low">Low - coarser terrain mesh</option>
+                            <option value="high">High - finer terrain mesh</option>
+                        </select>
                     </label>
                     <label for="world3dMotionBlur">Motion blur
                         <select id="world3dMotionBlur">

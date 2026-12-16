@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { createRoutePath } from '../js/modules/three-d/routePath.js';
-import { createElevationSampler, createTerrainField } from '../js/modules/three-d/terrain.js';
+import { createElevationSampler, createTerrainField, shapeCoastline } from '../js/modules/three-d/terrain.js';
+
+describe('3D coastline shaping', () => {
+	it('slopes land down to the shore and sinks sea vertices below sea level', () => {
+		const stride = 8;
+		const wet = Uint8Array.from({ length: stride * stride }, (_, i) => i % stride >= 5 ? 1 : 0);
+		const heights = shapeCoastline(new Float32Array(stride * stride).fill(60), wet, stride, 20);
+		const row = Array.from(heights.slice(0, stride));
+		expect(row[0]).toBeGreaterThan(row[3]);
+		expect(row[4]).toBeGreaterThan(0);
+		expect(row[4]).toBeLessThan(3);
+		expect(row[3]).toBeGreaterThan(row[4]);
+		expect(row.slice(5).every(height => height < -1)).toBe(true);
+	});
+});
 
 function fieldFor(points) {
 	return createTerrainField(createRoutePath(points));
@@ -45,7 +59,7 @@ describe('3D procedural terrain field', () => {
 		}
 	});
 
-	it('interpolates measured elevation while preserving the track corridor and offline fallback', () => {
+	it('puts rails and terrain on the same elevation datum and retains overlapping grids', () => {
 		const grid = { lat: 11, lng: 78, spacing: 0.01, longitudeSpacing: 0.01, size: 5,
 			elevations: Array.from({ length: 25 }, (_, index) => Math.floor(index / 5) * 20 + index % 5 * 10) };
 		const sample = createElevationSampler(grid);
@@ -53,11 +67,30 @@ describe('3D procedural terrain field', () => {
 		expect(sample({ lat: 12, lng: 78 })).toBeNull();
 		expect(() => createElevationSampler({ ...grid, elevations: [] })).toThrow('Invalid elevation grid');
 		const field = fieldFor([{ lng: 78, lat: 11 }, { lng: 78.005, lat: 11 }]);
-		field.setElevationGrid(grid, { lng: 78, lat: 11 });
-		expect(field.heightAtPoint({ lng: 78.002, lat: 11 })).toBe(0);
-		expect(field.heightAtPoint({ lng: 78.002, lat: 11.005 })).toBeCloseTo(12, 4);
+		field.setElevationGrid(grid);
+		const along = field.toWorld({ lng: 78.0025, lat: 11 }).x / field.toWorld({ lng: 78.005, lat: 11 }).x;
+		const distance = along * createRoutePath([{ lng: 78, lat: 11 }, { lng: 78.005, lat: 11 }]).length;
+		expect(field.heightAtPoint({ lng: 78.0025, lat: 11 })).toBeCloseTo(62.5, 3);
+		expect(field.railHeightAt(distance + 50)).toBeGreaterThan(field.railHeightAt(distance - 50));
+		expect(field.heightAtPoint({ lng: 78.0025, lat: 11.005 })).toBeCloseTo(72.5, 3);
+		field.setElevationGrid({ ...grid, lng: 78.02,
+			elevations: grid.elevations.map(value => value + 20) });
+		expect(field.heightAtPoint({ lng: 78.0025, lat: 11 })).toBeCloseTo(62.5, 3);
 		field.setElevationGrid(null);
-		expect(field.heightAtPoint({ lng: 78.002, lat: 11.005 })).not.toBeCloseTo(12, 4);
+		expect(field.railHeightAt(distance)).toBe(0);
+	});
+
+	it('ignores missing DEM samples and levels station platforms without flattening the approach', () => {
+		const path = createRoutePath([{ lng: 78, lat: 11 }, { lng: 78.03, lat: 11 }]);
+		const field = createTerrainField(path, undefined, [{ distance: 1100, platform: { start: 900, end: 1150 } }]);
+		const grid = { lat: 11, lng: 78.01, spacing: 0.01, longitudeSpacing: 0.01, size: 5,
+			elevations: Array.from({ length: 25 }, (_, index) => 80 + index % 5 * 30) };
+		grid.elevations[0] = null;
+		expect(createElevationSampler(grid)({ lat: 10.98, lng: 77.99 })).toBeNull();
+		expect(createElevationSampler(grid)({ lat: 10.985, lng: 77.995 })).toBeCloseTo(100);
+		field.setElevationGrid(grid);
+		expect(field.railHeightAt(900)).toBeCloseTo(field.railHeightAt(1150), 8);
+		expect(field.railHeightAt(1500)).toBeGreaterThan(field.railHeightAt(800));
 	});
 });
 

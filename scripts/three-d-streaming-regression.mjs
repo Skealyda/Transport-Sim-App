@@ -153,6 +153,7 @@ try {
 	}
 	const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
 	const queries = [];
+	const elevationQueries = [];
 	const errors = [];
 	const consoleErrors = [];
 	page.on('pageerror', error => errors.push(error.message));
@@ -182,7 +183,9 @@ try {
 			] } });
 		}
 		if (url.hostname === 'api.open-meteo.com') {
-			return route.fulfill({ json: { elevation: Array.from({ length: 81 }, (_, index) => index) } });
+			const longitudes = url.searchParams.get('longitude').split(',').map(Number);
+			elevationQueries.push(longitudes[40]);
+			return route.fulfill({ json: { elevation: longitudes.map(lng => 180 + (lng - 78) * 1110) } });
 		}
 		return route.abort();
 	});
@@ -213,6 +216,18 @@ try {
 			stats: await page.evaluate(() => window.state.world3D?.getStats()) }));
 		throw error;
 	}
+	await Promise.all([
+		page.waitForEvent('response', {
+			predicate: response => new URL(response.url()).hostname === 'api.open-meteo.com' && elevationQueries.length >= 2,
+			timeout: 30000
+		}),
+		page.evaluate(() => { window.state.progress = 0.1; })
+	]);
+	await page.waitForFunction(() => {
+		const stats = window.state.world3D.getStats();
+		return stats.terrainCell === 1 && stats.trackHeight > 155 && window.state.currentTrackGrade > 0.5;
+	}, null, { timeout: 30000 });
+	assert.notEqual(elevationQueries[0], elevationQueries[1], 'crossing the 1 km boundary requests the next elevation grid');
 	await page.evaluate(() => { window.state.progress = 0.6; });
 	await page.waitForFunction(() => window.state.world3D.getStats().distance > 6000, null, { timeout: 30000 });
 	await page.waitForTimeout(14000);

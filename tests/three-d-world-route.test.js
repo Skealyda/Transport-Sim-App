@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { createWorldRoute } from '../js/modules/three-d/worldRoute.js';
+import { decodeOceanMask } from '../js/modules/three-d/oceanMask.js';
 import { sampleRoutePosition } from '../js/modules/routePosition.js';
 import { trainCarLength, trainCarOffset } from '../js/modules/three-d/trainModel.js';
 
@@ -15,6 +18,23 @@ const scenicWorld = settings => createWorldRoute(scenicRoute, null, true, 10, se
 const flyoversOf = world => world.elevated.filter(section => section.kind === 'flyover');
 
 describe('3D world route', () => {
+	it('bridges mapped San Francisco Bay water even when illustrative flyovers are off', () => {
+		const isOcean = decodeOceanMask(gunzipSync(readFileSync(new URL('../assets/ocean-mask.bin', import.meta.url))));
+		expect(isOcean(11, 78)).toBe(false);
+		expect(isOcean(46, -87)).toBe(false); // Lake Superior is not ocean.
+		expect(isOcean(0, 179.99) && isOcean(0, -179.99)).toBe(true);
+		const points = [{ lat: 37.81, lng: -122.53 }, { lat: 37.81, lng: -122.30 }];
+		const world = createWorldRoute(points, null, true, 10, { flyoverFrequency: 'off' }, { isOcean });
+		const span = world.ocean.find(section => section.start > 800 && section.end - section.start > 1000);
+		expect(span).toBeDefined();
+		const middle = (span.start + span.end) / 2;
+		expect(world.elevatedAt(middle)).toMatchObject({ kind: 'flyover', marine: true });
+		expect(world.heightAt(middle)).toBeGreaterThanOrEqual(10);
+		expect(world.heightAt(span.start)).toBeCloseTo(world.heightAt(middle), 6);
+		expect(world.isTunnelAt(middle)).toBe(false);
+		expect(Math.abs(world.gradeAt(span.start - 275))).toBeLessThan(0.04);
+	});
+
 	it('keeps platform tracks level and maps manual progress to distance', () => {
 		const world = createWorldRoute(route, null, true);
 		expect(world.stations.map(s => s.name)).toEqual(['A', 'B']);

@@ -6,7 +6,8 @@ export { nearestTunnelLampDistances, tunnelLampDistance, tunnelLightingBand } fr
 import { pointInPolygon } from './geoScenery.js';
 import { createTreeModels, SPECIES, TREE_SPECIES } from './treeModels.js';
 import { createHillField } from './hills.js';
-import { createTerrainField } from './terrain.js';
+import { createTerrainField, normalizeGrassPattern, normalizeTerrainDetail, shapeCoastline, TERRAIN_UPDATE_METRES } from './terrain.js';
+import { createSurfaceDetails } from './surfaceDetails.js';
 import { showWorldNotice } from './worldNotices.js';
 import { createCabControls } from './cabControls.js';
 import { createFramePacer } from '../framePacing.js';
@@ -30,6 +31,7 @@ import { offsetPosition } from './pose.js';
 const DEG = Math.PI / 180;
 const METRES = 111195;
 const SCENERY_CHUNK_METRES = 320;
+const COAST_AREA_SIZE = 6200;
 
 function local(point, origin) {
 	const longitude = ((point.lng - origin.lng + 540) % 360) - 180;
@@ -105,7 +107,7 @@ export function windStrength(windSpeed, weatherKey) {
 	return Math.max(0, Math.min(1.4, base + storm));
 }
 
-export function createWorldView(THREE, container, state, onError, cabActions) {
+export function createWorldView(THREE, container, state, onError, cabActions, isOcean) {
 	const cabAssistButton = document.getElementById('world3dAssist');
 	const renderer = new THREE.WebGLRenderer({ antialias: !state.isMobileDevice, powerPreference: 'high-performance' });
 	function currentGraphicsConfig(quality = state.graphicsQuality || 'balanced') {
@@ -323,6 +325,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		grassContext.globalAlpha = 1;
 		grassContext.fillStyle = hexColour(base);
 		grassContext.fillRect(0, 0, 256, 256);
+		if (normalizeGrassPattern(state.world3dEnvironment?.grassPattern) === 'off') return;
 		grassContext.globalAlpha = 0.45;
 		for (let i = 0; i < 110; i++) {
 			const x = grassRandom() * 256;
@@ -430,17 +433,23 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		platform: new THREE.MeshLambertMaterial({ color: 0xbfc4bf, emissive: 0x44443b }),
 		edge: new THREE.MeshBasicMaterial({ color: 0xe6c64f }),
 		lamp: new THREE.MeshBasicMaterial({ color: 0xdcd8c7 }),
-		water: new THREE.MeshStandardMaterial({ color: 0x388ba2, metalness: 0.18, roughness: 0.24, side: THREE.DoubleSide }),
+		water: new THREE.MeshStandardMaterial({ color: 0x327487, roughness: 0.26, side: THREE.DoubleSide }),
+		ocean: new THREE.MeshStandardMaterial({ color: 0x16465b, roughness: 0.2 }),
 		farmland: new THREE.MeshLambertMaterial({ color: 0xbfa75e, side: THREE.DoubleSide }),
 		cropland: new THREE.MeshLambertMaterial({ color: 0x7da649 }),
 		furrow: new THREE.MeshLambertMaterial({ color: 0x97854e }),
 		hill: new THREE.MeshLambertMaterial({ color: 0x6f9c59, flatShading: true }),
-		terrain: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }),
+		terrain: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
 		window: new THREE.MeshStandardMaterial({ color: 0x243b4a, roughness: 0.25, metalness: 0.2 }),
 		dark: new THREE.MeshLambertMaterial({ color: 0x303a3e }),
 		white: new THREE.MeshLambertMaterial({ color: 0xe4ded0 })
 	};
 	materials.tunnelLining.onBeforeCompile = patchTunnelFinish;
+	const surfaceDetails = createSurfaceDetails(THREE);
+	surfaceDetails.patch(materials.grass, 'grass');
+	surfaceDetails.patch(materials.terrain, 'terrain');
+	surfaceDetails.patch(materials.water, 'water');
+	surfaceDetails.patch(materials.ocean, 'ocean');
 	// Shared shader patches: valley height fog with a sun-side tint, plus wind sway for plants.
 	const effects = createMaterialEffects(THREE);
 	const SWAY = { trunk: 0.012, leaf: 0.012, birchBark: 0.012, palmLeaf: 0.016, bamboo: 0.016, groundCover: 0.35 };
@@ -462,6 +471,12 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	);
 	const terrain = new THREE.Mesh(new THREE.BufferGeometry(), materials.terrain);
 	const terrainSnow = new THREE.Mesh(new THREE.BufferGeometry(), groundSnow.material);
+	const ocean = new THREE.Mesh(new THREE.PlaneGeometry(COAST_AREA_SIZE * 4, COAST_AREA_SIZE * 4), materials.ocean);
+	ocean.rotation.x = -Math.PI / 2;
+	ocean.visible = false;
+	ocean.receiveShadow = true;
+	surfaceDetails.patch(groundSnow.material, 'land');
+	surfaceDetails.patch(underlay.material, 'land');
 	const treeModels = createTreeModels(THREE);
 	const distantTreeModels = createTreeModels(THREE, { lowDetail: true });
 	const buildingKits = createBuildingKits(THREE);
@@ -536,7 +551,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	terrainSnow.position.y = 0.035;
 	terrainSnow.receiveShadow = true;
 	terrainSnow.visible = false;
-	scene.add(ground, groundSnow, terrain, terrainSnow, underlay);
+	scene.add(ground, groundSnow, terrain, terrainSnow, underlay, ocean);
 	const hills = new THREE.Group();
 	const hillInstances = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 9, 6), materials.hill, 49);
 	hillInstances.count = 0;
@@ -591,8 +606,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 	let adaptiveReductions = 0;
 	let geoScenery = null;
 	let mappedCoverage = null;
-	let elevationGrid = null;
-	let elevationReference = null;
+	const elevationGrids = new Map();
+	let coastCenter = null;
+	let coastCell = null;
+	let grassPattern = '';
+	let terrainDetail = 'auto';
 	const mappedBiomeCells = new Map();
 	const terrainReliefCells = new Map();
 	let orbitYaw = 0;
@@ -1193,10 +1211,12 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		const segments = terrainSegments();
 		const stride = segments + 1;
 		const centerWorld = terrainField.toWorld(center);
+		const eastScale = terrainField.eastScaleAt(center.lat);
 		const positions = new Float32Array(stride * stride * 3);
 		const uvs = new Float32Array(stride * stride * 2);
 		const colors = new Float32Array(stride * stride * 3);
 		const indices = [];
+		const wet = new Uint8Array(isOcean ? stride * stride : 0);
 		const paletteCache = new Map();
 		function coloursAt(along) {
 			const id = Number.isFinite(along) ? themeAt(along).biome.id : theme.biome.id;
@@ -1214,23 +1234,47 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const x = (column / segments - 0.5) * size;
 				const index = row * stride + column;
 				const offset = index * 3;
-				const sample = terrainField.sample(centerWorld.x + x, centerWorld.z + z);
+				const sample = terrainField.sample(centerWorld.x + x * eastScale, centerWorld.z + z);
 				const { grass, grassLight, soil, rock } = coloursAt(sample.routeDistance);
 				positions[offset] = x;
 				positions[offset + 1] = -0.12 + sample.height;
 				positions[offset + 2] = z;
 				uvs[index * 2] = column / segments;
 				uvs[index * 2 + 1] = row / segments;
-				const variation = Math.max(0, Math.min(1, 0.5 + sample.variation * 0.9 + sample.height / 180));
+				const variation = Math.max(0, Math.min(1, 0.5 + sample.variation * 0.9));
 				color.copy(grass).lerp(grassLight, variation);
 				if (Number.isFinite(sample.routeOffset)) {
 					const shoulder = 1 - Math.max(0, Math.min(1, (sample.routeOffset - 5) / 20));
 					color.lerp(soil, shoulder * 0.5);
 				}
-				if (sample.height > 64) color.lerp(rock, Math.min(0.78, (sample.height - 64) / 32));
+				if (sample.routeDistance !== Infinity) {
+					const relief = sample.height - terrainField.railHeightAt(sample.routeDistance);
+					if (relief > 64) color.lerp(rock, Math.min(0.78, (relief - 64) / 32));
+				}
 				colors[offset] = color.r;
 				colors[offset + 1] = color.g;
 				colors[offset + 2] = color.b;
+				if (isOcean) {
+					const point = terrainField.fromWorld(centerWorld.x + x * eastScale, centerWorld.z + z);
+					wet[index] = isOcean(point.lat, point.lng) ? 1 : 0;
+				}
+			}
+			yield;
+		}
+		if (isOcean && wet.some(Boolean)) {
+			const heights = new Float32Array(stride * stride);
+			for (let i = 0; i < heights.length; i++) heights[i] = positions[i * 3 + 1];
+			shapeCoastline(heights, wet, stride, size / segments);
+			const sand = new THREE.Color(0xcdbb8c), seabed = new THREE.Color(0x4d5a4f);
+			for (let i = 0; i < heights.length; i++) {
+				const shore = 1 - Math.max(0, Math.min(1, (heights[i] - 1.2) / 2.4));
+				if (wet[i] || shore > 0 && heights[i] < positions[i * 3 + 1] - 0.01) {
+					color.setRGB(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]).lerp(wet[i] ? seabed : sand, wet[i] ? 0.8 : shore * 0.85);
+					colors[i * 3] = color.r;
+					colors[i * 3 + 1] = color.g;
+					colors[i * 3 + 2] = color.b;
+				}
+				positions[i * 3 + 1] = heights[i];
 			}
 			yield;
 		}
@@ -1257,11 +1301,14 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 		geometry.setIndex(indices);
 		geometry.computeVertexNormals();
+		geometry.computeBoundingBox();
 		geometry.computeBoundingSphere();
 		return geometry;
 	}
 
 	function terrainSegments() {
+		if (terrainDetail === 'low') return 96;
+		if (terrainDetail === 'high' && !graphics.performanceCapped) return 256;
 		return graphics.sceneDetail < 0.8 ? 128 : 192;
 	}
 
@@ -1295,7 +1342,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 
 	function* rebuildTerrain(distance, revision) {
 		if (!terrainField) return;
-		const centerDistance = Math.max(0, Math.min(world.path.length, Math.round(distance / 2000) * 2000));
+		const nextCell = Math.floor(distance / TERRAIN_UPDATE_METRES);
+		const centerDistance = Math.min(world.path.length, (nextCell + 0.5) * TERRAIN_UPDATE_METRES);
 		const routeCenter = terrainField.toWorld(world.path.pointAt(centerDistance));
 		const gridStep = 5000 / terrainSegments();
 		const center = terrainField.fromWorld(
@@ -1310,7 +1358,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		terrain.geometry.dispose();
 		terrain.geometry = geometry;
 		terrainSnow.geometry = geometry;
-		terrainCell = Math.round(distance / 2000);
+		terrainCell = nextCell;
 		renderedTerrainRevision = revision;
 	}
 
@@ -1498,13 +1546,15 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		satelliteTexture.needsUpdate = true;
 	}
 
-	// Ground height (scene metres) under a local point; flat routes keep the ground plane at -0.12.
+	const oceanAt = point => isOcean?.(point.lat, point.lng) === true;
+
 	function localGround(x, z) {
-		return terrainStyle ? terrainField.sample(originTerrain.x + x, originTerrain.z + z).height - 0.12 : -0.12;
+		return terrainStyle ? terrainField.sample(originTerrain.x + x * terrainField.eastScaleAt(origin.lat),
+			originTerrain.z + z).height - 0.12 : -0.12;
 	}
 
 	function inCutting(along, offset) {
-		return world.heightAt(along) < -0.05 && offset < (terrainStyle ? 19 : 10.5);
+		return world.structureHeightAt(along) < -0.05 && offset < (terrainStyle ? 19 : 10.5);
 	}
 
 	function* addThemedTrees(list, nearCrossing) {
@@ -1589,7 +1639,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			const from = Math.min(portal.distance, portal.coverDistance);
 			const to = Math.max(portal.distance, portal.coverDistance);
 			for (let d = Math.ceil(from / 10) * 10; d <= to; d += 10) {
-				if (world.isTunnelAt(d) || world.heightAt(d) > -1.5) continue;
+				if (world.isTunnelAt(d) || world.structureHeightAt(d) > -1.5) continue;
 				const pose = world.path.poseAt(d, 2);
 				const point = local(pose, origin);
 				const yaw = yawQuaternion(-pose.bearing * DEG);
@@ -1709,7 +1759,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		for (let index = first; index <= last; index++) {
 			if (index % 16 === 0) yield;
 			const d = index * step;
-			if (world.heightAt(d - 4) < -0.05 || world.heightAt(d + 4) < -0.05 || nearCrossing(d, 8) || isBlocked(d)) continue;
+			if (world.structureHeightAt(d - 4) < -0.05 || world.structureHeightAt(d + 4) < -0.05 ||
+				world.elevatedAt(d)?.marine || nearCrossing(d, 8) || isBlocked(d)) continue;
 			const kind = style === 'mixed' ? (Math.floor(d / 400) % 2 ? 'stone' : 'fence') : style;
 			const pose = world.path.poseAt(d, 2);
 			const point = local(pose, origin);
@@ -1732,7 +1783,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			const pose = world.path.poseAt(crossing.along, 2);
 			const point = local(pose, origin);
 			const yaw = yawQuaternion(-pose.bearing * DEG);
-			const at = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(yaw).add(new THREE.Vector3(point.x, 0, point.z));
+			const baseHeight = world.heightAt(crossing.along);
+			const at = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(yaw)
+				.add(new THREE.Vector3(point.x, baseHeight, point.z));
 			roads.push({ position: at(0, 0.27, 0), quaternion: yaw, scale: new THREE.Vector3(6.4, 0.12, 5) });
 			for (const side of [-1, 1]) {
 				// Approach ramps fall from rail height to the ground over 17 m.
@@ -2031,7 +2084,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				groundCoverCache.set(cacheKey, generateGroundCover(world.path, index, themeAt(index * 80 + 40).biome.groundCover, density));
 			}
 			for (const item of groundCoverCache.get(cacheKey)) {
-				if (Math.abs(item.along - distance) > 100 || inCutting(item.along, item.offset)) continue;
+				if (Math.abs(item.along - distance) > 100 || inCutting(item.along, item.offset) || oceanAt(item)) continue;
 				if (item.offset < 21 && activeCrossings.some(crossing => Math.abs(crossing.along - item.along) < 3.2)) continue;
 				const mesh = groundCoverMeshes[item.kind];
 				const slot = counts[item.kind];
@@ -2059,7 +2112,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		const tunnelRibs = [], tunnelServices = [], cuttingShoulders = [], tunnelRocks = [];
 		const spans = [], railings = [], bridgeFrames = [];
 		const refugeSide = d => d % 256 === 0 ? 1 : -1;
-		const hasRefuge = d => d % 128 === 0 && world.elevatedAt(d)?.kind === 'flyover' && world.heightAt(d) > 4;
+		const hasRefuge = d => d % 128 === 0 && world.elevatedAt(d)?.kind === 'flyover'
+			&& world.structureHeightAt(d) > 4;
 		const details = new Map();
 		const detailPart = (name, material, t, x, y, z, width, height, length) => {
 			if (!details.has(name)) details.set(name, new Map());
@@ -2088,10 +2142,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				railBases.push({ ...t, position: t.position.clone().add(offset).add(new THREE.Vector3(0, -0.07, 0)), scale: new THREE.Vector3(0.22, 0.045, sectionLength) });
 			}
 
-			const height = world.heightAt(d);
+			const height = world.structureHeightAt(d);
 			const covered = world.isTunnelAt(d);
 			const elevation = world.elevatedAt(d);
-			if (elevation && height > 0.08) {
+			if (elevation && (height > 0.08 || elevation.marine && d >= elevation.start && d <= elevation.end)) {
 				const at = (x, y) => t.position.clone().add(new THREE.Vector3(x, y, 0).applyQuaternion(t.quaternion));
 				spans.push({ ...t, position: at(0, -0.5), scale: new THREE.Vector3(5.5, 0.88, sectionLength) });
 				for (const side of [-1, 1]) {
@@ -2137,7 +2191,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				for (const side of [-1, 1]) {
 					const offset = new THREE.Vector3(side * 8, wallHeight / 2, 0).applyQuaternion(t.quaternion);
 					cutWalls.push({ ...t, position: t.position.clone().add(offset), scale: new THREE.Vector3(0.4, wallHeight, sectionLength) });
-					cuttingShoulders.push({ position: t.position.clone().setY(-0.15)
+					cuttingShoulders.push({ position: t.position.clone().setY(world.surfaceHeightAt(d) - 0.15)
 						.add(new THREE.Vector3(side * 30, 0, 0).applyQuaternion(yaw)),
 						quaternion: yaw,
 						scale: new THREE.Vector3(44, 0.18, sectionLength + 1) });
@@ -2145,7 +2199,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			}
 			if (covered) {
 				if (world.portals.some(portal => Math.abs(portal.coverDistance - d) < 58)) {
-					cuttingShoulders.push({ position: t.position.clone().setY(-0.15),
+					cuttingShoulders.push({ position: t.position.clone().setY(world.surfaceHeightAt(d) - 0.15),
 						quaternion: yawQuaternion(-world.path.poseAt(d, 2).bearing * DEG), scale: new THREE.Vector3(104, 0.18, sectionLength + 1) });
 				}
 				if (tunnelLightingBand(d, world.stations) !== 3) {
@@ -2174,11 +2228,13 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		}
 		for (let d = Math.max(0, Math.ceil(start / 32) * 32); d < end; d += 32) {
 			const elevation = world.elevatedAt(d);
-			if (!elevation || world.heightAt(d) < 1.1) continue;
+			if (!elevation) continue;
+			const offshore = elevation.marine && d >= elevation.start && d <= elevation.end;
+			if (!offshore && world.structureHeightAt(d) < 1.1) continue;
 			const pier = transformAt(d);
-			const ground = localGround(pier.position.x, pier.position.z);
+			const ground = offshore ? -2.5 : localGround(pier.position.x, pier.position.z);
 			const height = pier.position.y - ground;
-			if (elevation.kind === 'flyover' && world.heightAt(d) > 2.3) {
+			if (elevation.kind === 'flyover' && height > 2.3) {
 				const level = { ...pier, position: pier.position.clone().setY(ground),
 					quaternion: yawQuaternion(-world.path.poseAt(d, 2).bearing * DEG) };
 				if (height > 2.3) {
@@ -2345,7 +2401,10 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			if (!sceneryCellCache.has(index)) sceneryCellCache.set(index,
 				generateCorridorSceneryRange(world.path, index * 80, index * 80 + 79.99, sparse, themeAt, highSpeed ? 0.55 : 1));
 			const chunk = sceneryCellCache.get(index);
-			for (const kind of Object.keys(generated)) generated[kind].push(...chunk[kind]);
+			for (const kind of Object.keys(generated)) {
+				generated[kind].push(...chunk[kind].filter(item => !oceanAt(
+					Number.isFinite(item.lat) ? item : world.path.pointAt(item.along))));
+			}
 			yield;
 		}
 		if (mappedCoverage && geoScenery) {
@@ -2354,7 +2413,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			if (start <= end) generated.trees.push(...(yield* generateMappedWoodTrees(
 				world.path, start, end, themeAt, point => geoScenery.classify(point))));
 		}
-		const surfaceAt = along => world.heightAt(along) > -0.05;
+		const surfaceAt = along => world.structureHeightAt(along) > -0.05 && !oceanAt(world.path.pointAt(along));
 		const crossings = generated.crossings.filter(crossing => surfaceAt(crossing.along - 30) && surfaceAt(crossing.along + 30)
 			&& !world.elevatedAt(crossing.along)
 			&& !['building', 'water'].includes(geoScenery?.classify(world.path.pointAt(crossing.along)).category));
@@ -2444,7 +2503,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			const tile = 5000 / grassTexture.repeat.x;
 			grassTexture.offset.set(((anchorOffset.x / tile) % 1 + 1) % 1, ((-anchorOffset.z / tile) % 1 + 1) % 1);
 		}
-		const hillSamples = hillField(origin);
+		const hillSamples = hillField(origin).filter(hill => !oceanAt(hill));
 		hillInstances.count = hillSamples.length;
 		hillSamples.forEach((hill, index) => {
 			const point = local(hill, origin);
@@ -2499,7 +2558,11 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		if (routeSnapshot && routeSnapshot.route === state.route && routeSnapshot.smooth === state.smoothRoute &&
 			routeSnapshot.platformCapacity === platformCapacity && routeSnapshot.railScenery === railScenery &&
 			(routeSnapshot.manual === manual || (!manual && state.index >= state.route.length - 1))) return;
-		world = createWorldRoute(state.route, state.smoothRoute, manual && !state.manualUsesSmoothRoute, platformCapacity, railScenery);
+		world = createWorldRoute(state.route, state.smoothRoute, manual && !state.manualUsesSmoothRoute,
+			platformCapacity, railScenery, {
+				isOcean,
+				heightAt: distance => terrainStyle ? terrainField?.railHeightAt(distance) ?? 0 : 0
+			});
 		streaming.clear();
 		sceneryCellCache.clear();
 		sceneryRevision++;
@@ -2507,16 +2570,31 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		hillField = createHillField(world.path);
 		mappedBiomeCells.clear();
 		terrainReliefCells.clear();
-		terrainField = createTerrainField(world.path, terrainRelief);
-		if (elevationGrid) terrainField.setElevationGrid(elevationGrid, elevationReference);
-		if (!origin) {
+		terrainField = createTerrainField(world.path, terrainRelief, world.stations);
+		for (const grid of elevationGrids.values()) terrainField.setElevationGrid(grid);
+		if (!origin || routeSnapshot?.route !== state.route) {
 			origin = world.path.pointAt(world.distanceAt(state.index, state.progress));
-			originTerrain = terrainField.toWorld(origin);
 		}
+		originTerrain = terrainField.toWorld(origin);
+		coastCell = null;
 		terrainBuildKey = '';
 		routeSnapshot = { route: state.route, smooth: state.smoothRoute, platformCapacity, railScenery, manual };
 		cell = null;
 		terrainCell = null;
+	}
+
+	function updateCoast(nextCell) {
+		if (!isOcean) return;
+		if (coastCell !== nextCell) {
+			coastCell = nextCell;
+			coastCenter = world.path.pointAt((nextCell + 0.5) * TERRAIN_UPDATE_METRES);
+			ocean.visible = surfaceDetails.updateMask(coastCenter, COAST_AREA_SIZE, isOcean) > 0;
+		}
+		const point = local(coastCenter, origin);
+		ocean.position.set(point.x, 0, point.z);
+		surfaceDetails.uniforms.uCoastArea.value.set(
+			point.x - COAST_AREA_SIZE / 2, point.z - COAST_AREA_SIZE / 2,
+			1 / COAST_AREA_SIZE, Number(ocean.visible));
 	}
 
 	function resize() {
@@ -2644,7 +2722,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			}
 			motionBlur = configuredMotionBlur(speedKmh, reducedMotion.matches, state.world3dEnvironment?.motionBlur);
 			const distance = world.distanceAt(state.index, state.progress);
-			const tunnelDepth = Math.max(0, -world.heightAt(distance));
+			const tunnelDepth = Math.max(0, -world.structureHeightAt(distance));
 			state.currentTunnelDepth = tunnelDepth;
 			state.currentTrackGrade = world.gradeAt(distance) * 100;
 			const elevated = world.elevatedAt(distance);
@@ -2656,6 +2734,17 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			const environmentDate = resolveEnvironmentDate(new Date(), pose.lng, state.world3dEnvironment);
 			sceneDate = environmentDate;
 			const environment = state.world3dEnvironment || {};
+			const nextDetail = normalizeTerrainDetail(environment.terrainDetail);
+			if (nextDetail !== terrainDetail) {
+				terrainDetail = nextDetail;
+				terrainRevision++;
+			}
+			const nextGrass = normalizeGrassPattern(environment.grassPattern);
+			if (nextGrass !== grassPattern) {
+				grassPattern = nextGrass;
+				paintGrass(theme.biome.ground.base, theme.biome.ground.patches);
+				grassTexture.needsUpdate = true;
+			}
 			const settingKey = `${environment.biome}:${environment.biomeChunkKm}`;
 			if (settingKey !== scenerySettingKey) {
 				scenerySettingKey = settingKey;
@@ -2676,13 +2765,19 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 					|| Math.abs(sceneryBuild.cell - nextCell) > 3)) {
 				scheduleScenery(nextCell);
 			}
-			const nextTerrainCell = Math.round(distance / 2000);
+			const nextTerrainCell = Math.floor(distance / TERRAIN_UPDATE_METRES);
 			const terrainKey = `${nextTerrainCell}:${terrainRevision}`;
 			if (terrainStyle && (nextTerrainCell !== terrainCell || renderedTerrainRevision !== terrainRevision) && terrainBuildKey !== terrainKey) {
 				terrainBuildKey = terrainKey;
 				streaming.set('terrain', rebuildTerrain(distance, terrainRevision));
 			}
 			streaming.step(graphics.sceneDetail < 0.9 ? 2 : 3);
+			updateCoast(nextTerrainCell);
+			const surfaceUniforms = surfaceDetails.uniforms;
+			surfaceUniforms.uSurfaceOrigin.value.set(originTerrain.x, originTerrain.z);
+			surfaceUniforms.uGrassDetail.value = (grassPattern === 'natural' ? 1 : grassPattern === 'soft' ? 0.35 : 0)
+				* theme.biome.groundCover.density * (terrainStyle || !satelliteTexture ? 1 : 0);
+			underlay.position.y = terrainStyle ? (terrain.geometry.boundingBox?.min.y ?? 0) - 32 : -32;
 			if (terrainCenter && origin) {
 				const offset = local(terrainCenter, origin);
 				terrain.position.set(offset.x, 0, offset.z);
@@ -2708,8 +2803,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				: mode === 'cab' ? distance + 7 : mode === 'front' ? distance + 45 / zoom
 				: ['chase', 'free'].includes(mode) ? distance - Math.max(32 * zoom, trainLength + 22) : distance;
 			tunnelBlend = world.tunnelBlendAt(cameraDistance);
-			if ((mode === 'roof' && world.heightAt(distance) + 16 * zoom > 0) ||
-				(mode === 'side' && world.heightAt(distance) + 8 * zoom > 0)) tunnelBlend = 0;
+			if ((mode === 'roof' && world.structureHeightAt(distance) + 16 * zoom > 0) ||
+				(mode === 'side' && world.structureHeightAt(distance) + 8 * zoom > 0)) tunnelBlend = 0;
 			const shadows = graphics.shadows && !highSpeed;
 			renderer.shadowMap.enabled = shadows;
 			const cabManual = mode === 'cab' && !!state.manualControlState?.isManualMode;
@@ -2745,6 +2840,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			sunDirection.set(solar.east, solar.up, -solar.north).normalize();
 			const biomeSky = theme.biome.sky;
 			skyColor.setHex(overcast ? biomeSky.overcastHorizon : biomeSky.horizon).multiplyScalar(0.05 + daylight * 0.95);
+			surfaceUniforms.uWaterSky.value.copy(skyColor);
 			skyColor.lerp(warmHorizon.setHex(0xf2a66e).multiplyScalar(warmLight), sunset * 0.35);
 			scene.background.copy(skyColor);
 			scene.fog.color.copy(skyColor).lerp(scratchColour.setHex(0x131b1c), shelter);
@@ -2848,7 +2944,9 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			effectUniforms.uTrainGust.value = Math.min(1, speedKmh / 120) * 0.6;
 			const lowSun = elevation > -0.03 ? 1 - THREE.MathUtils.smoothstep(elevation, 0.08, 0.5) : 0;
 			effectUniforms.uHeightFogDensity.value = heightFogDensity(weatherKey, sunset) * (1 - shelter);
-			effectUniforms.uFogBase.value = -12;
+			effectUniforms.uFogBase.value = world.surfaceHeightAt(distance) - 12;
+			surfaceUniforms.uWaveTime.value = effectsTime;
+			surfaceUniforms.uWaveWind.value = effectUniforms.uWind.value;
 			effectUniforms.uFogSunDirection.value.copy(sunDirection);
 			effectUniforms.uFogSunColor.value.setRGB(1, 0.78, 0.55).multiplyScalar(0.35 + daylight * 0.65);
 			effectUniforms.uFogSunStrength.value = (1 - shelter) * daylight * (0.35 + 0.65 * sunset) * (overcast ? 0.3 : 1);
@@ -2893,7 +2991,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 				const back = Math.max(32 * zoom, trainLength + 22);
 				const rearDistance = distance - back;
 				const rear = transformAt(rearDistance).position;
-				const shelterBehind = THREE.MathUtils.smoothstep(-world.heightAt(rearDistance), 1, 8.5);
+				const shelterBehind = THREE.MathUtils.smoothstep(-world.structureHeightAt(rearDistance), 1, 8.5);
 				const height = THREE.MathUtils.lerp(Math.max(3, (13 + orbitPitch * (mode === 'free' ? 10 : 0)) * zoom), 4.2, shelterBehind);
 				const orbit = mode === 'free' ? orbitYaw * (1 - shelterBehind) : 0;
 				const direction = new THREE.Vector3(Math.sin(heading + orbit), 0, -Math.cos(heading + orbit));
@@ -2952,11 +3050,12 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			mountains.uniforms.uHorizon.value.copy(skyColor);
 			mountains.uniforms.uHazeBoost.value = /fog|mist/i.test(weatherKey || '') ? 0.6 : overcast ? 0.22 : 0;
 			mountains.follow(camera);
-			mountains.mesh.visible = true;
+			const offshore = oceanAt(pose);
+			mountains.mesh.visible = !offshore;
 			updateGroundCover(distance, underground);
 			birds.update(effectsTime, camera.position, 0,
 				!underground && daylight > 0.05 && !/rain|drizzle|shower|thunder|storm|snow/i.test(weatherKey || ''));
-			const dusty = shouldRaiseDust(speedKmh, weatherKey, wetness, underground || snowDepth > 0.3 || theme.biome.id === 'snow');
+			const dusty = shouldRaiseDust(speedKmh, weatherKey, wetness, underground || offshore || snowDepth > 0.3 || theme.biome.id === 'snow');
 			const dustSources = [];
 			if (dusty) {
 				const cars = train.children.length;
@@ -3090,18 +3189,23 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 		getGeographyWindow() {
 			if (!world) return null;
 			const distance = world.distanceAt(state.index, state.progress);
-			const chunk = Math.floor(distance / 2000);
-			const start = Math.max(0, chunk * 2000 - 800);
-			const end = Math.min(world.path.length, chunk * 2000 + 3500);
+			const chunk = Math.floor(distance / TERRAIN_UPDATE_METRES);
+			const start = Math.max(0, chunk * TERRAIN_UPDATE_METRES - 800);
+			const end = Math.min(world.path.length, chunk * TERRAIN_UPDATE_METRES + 3500);
 			const count = Math.max(1, Math.ceil((end - start) / 200));
-			return { chunk, start, end, center: world.path.pointAt(distance),
+			const center = world.path.pointAt(distance);
+			return { chunk, start, end, center, hasElevation: terrainField.hasElevationAt(center),
 				points: Array.from({ length: count + 1 }, (_, index) => world.path.pointAt(start + (end - start) * index / count)) };
 		},
-		setElevationGrid(grid, point) {
-			if (elevationGrid === grid) return;
-			elevationGrid = grid;
-			elevationReference = point;
-			terrainField?.setElevationGrid(grid, point);
+		setElevationGrid(grid) {
+			if (grid) {
+				const key = `${grid.lat}:${grid.lng}`;
+				elevationGrids.delete(key);
+				elevationGrids.set(key, grid);
+				if (elevationGrids.size > 6) elevationGrids.delete(elevationGrids.keys().next().value);
+			} else elevationGrids.clear();
+			terrainField?.setElevationGrid(grid);
+			groundCoverKey = '';
 			terrainRevision++;
 			sceneryRevision++;
 		},
@@ -3174,6 +3278,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			underground: world?.isTunnelAt(world.distanceAt(state.index, state.progress)), weather: weatherKey || null, groundOpenings: groundOpeningCount,
 			terrainStyle, terrainTriangles: terrain.geometry.index?.count / 3 || 0,
 			terrainVertices: terrain.geometry.attributes.position?.count || 0,
+			terrainCell, terrainDetail, grassPattern, oceanVisible: ocean.visible, oceanSpans: world?.ocean.length || 0,
 			terrainOpenings: terrainOpeningCount,
 			trackHeight: world?.heightAt(world.distanceAt(state.index, state.progress)), cameraHeight: camera.position.y,
 			cameraFov: camera.fov,
@@ -3210,7 +3315,7 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 			roads: scenery?.userData.roadCount || 0,
 			mappedRoads: scenery?.userData.mappedRoadCount || 0,
 			mappedWaterways: scenery?.userData.mappedWaterwayCount || 0,
-			mappedElevation: !!elevationGrid,
+			mappedElevation: elevationGrids.size > 0,
 			mappedCoverageStart: mappedCoverage?.start ?? null,
 			streaming: streaming.stats(),
 			sceneryCachedCells: sceneryCellCache.size,
@@ -3282,6 +3387,8 @@ export function createWorldView(THREE, container, state, onError, cabActions) {
 					terrain.geometry.dispose();
 					if (terrainSnow.geometry !== terrain.geometry) terrainSnow.geometry.dispose();
 					terrain.material.dispose();
+					ocean.geometry.dispose();
+					surfaceDetails.dispose();
 			underlay.geometry.dispose();
 			underlay.material.dispose();
 			hills.traverse(object => object.geometry?.dispose());

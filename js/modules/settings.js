@@ -10,6 +10,7 @@ import { updateSegmentSpeedSign } from './segmentSpeedSign.js';
 import { refreshActiveVehicleStyles } from './vehicle.js';
 import { defaultGraphicsQuality, normalizeGraphicsQuality, normalizeRenderDistance, resolveGraphicsQuality } from './graphicsQuality.js';
 import { normalizeBiomeSetting, normalizeBiomeChunkKm } from './three-d/biomes.js';
+import { normalizeGrassPattern, normalizeTerrainDetail } from './three-d/terrain.js';
 import { normalizeMotionBlur } from './three-d/motionBlur.js';
 import { normalizeCabAppearance, normalizeCabMiniMapSettings } from './three-d/cabAppearance.js';
 import { normalizeRailScenery } from './three-d/railScenerySettings.js';
@@ -204,6 +205,10 @@ function update3DEnvironmentUI() {
 	if (snow) snow.value = environment.snowCover || 'auto';
 	const elevation = document.getElementById('world3dRealElevation');
 	if (elevation) elevation.checked = environment.realElevation === true;
+	const grass = document.getElementById('world3dGrassPattern');
+	if (grass) grass.value = normalizeGrassPattern(environment.grassPattern);
+	const terrain = document.getElementById('world3dTerrainDetail');
+	if (terrain) terrain.value = normalizeTerrainDetail(environment.terrainDetail);
 	const motionBlur = document.getElementById('world3dMotionBlur');
 	if (motionBlur) motionBlur.value = normalizeMotionBlur(environment.motionBlur);
 	const hud = document.getElementById('world3dHudVisibleSetting');
@@ -307,6 +312,8 @@ function load3DEnvironmentFromStorage() {
 				biome: normalizeBiomeSetting(saved.biome),
 				biomeChunkKm: normalizeBiomeChunkKm(saved.biomeChunkKm),
 				realElevation: saved.realElevation === true,
+				grassPattern: normalizeGrassPattern(saved.grassPattern),
+				terrainDetail: normalizeTerrainDetail(saved.terrainDetail),
 				motionBlur: normalizeMotionBlur(saved.motionBlur),
 				snowCover: ['auto', 'off', 'light', 'deep'].includes(saved.snowCover) ? saved.snowCover : 'auto',
 				renderDistance: normalizeRenderDistance(saved.renderDistance),
@@ -319,7 +326,7 @@ function load3DEnvironmentFromStorage() {
 		}
 	} catch (error) {
 		console.warn('Unable to load 3D environment settings; restoring defaults.', error);
-		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, realElevation: false, motionBlur: 'normal', snowCover: 'auto', renderDistance: 'auto', railScenery: normalizeRailScenery(), ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
+		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, realElevation: false, grassPattern: 'natural', terrainDetail: 'auto', motionBlur: 'normal', snowCover: 'auto', renderDistance: 'auto', railScenery: normalizeRailScenery(), ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
 	}
 	update3DEnvironmentUI();
 }
@@ -860,6 +867,14 @@ document.addEventListener('DOMContentLoaded', () => {
 		state.world3dEnvironment.realElevation = event.target.checked;
 		persist3DEnvironment();
 		document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
+	});
+	document.getElementById('world3dGrassPattern')?.addEventListener('change', event => {
+		state.world3dEnvironment.grassPattern = normalizeGrassPattern(event.target.value);
+		persist3DEnvironment();
+	});
+	document.getElementById('world3dTerrainDetail')?.addEventListener('change', event => {
+		state.world3dEnvironment.terrainDetail = normalizeTerrainDetail(event.target.value);
+		persist3DEnvironment();
 	});
 	document.getElementById('world3dMotionBlur')?.addEventListener('change', event => {
 		state.world3dEnvironment.motionBlur = normalizeMotionBlur(event.target.value);

@@ -141,6 +141,8 @@ const state = {
         biome: 'auto',
         biomeChunkKm: 25,
         realElevation: false,
+        grassPattern: 'natural',
+        terrainDetail: 'auto',
         motionBlur: 'normal',
         renderDistance: 'auto',
         railScenery: normalizeRailScenery(),

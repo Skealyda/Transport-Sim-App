@@ -3,11 +3,14 @@ import { platformSpan } from '../railPlatform.js';
 import { FLYOVER_LENGTHS, normalizeRailScenery, TUNNEL_LENGTHS } from './railScenerySettings.js';
 import { createRoutePath } from './routePath.js';
 import { trainCarLength, trainCarOffset } from './trainModel.js';
+import { findOceanSpans } from './oceanMask.js';
 
 const STATION_DEPTH = 28;
 const RAMP_LENGTH = 900;
 const TUNNEL_COVER_DEPTH = 8.5;
 const MIN_SURFACE_GAP = 160;
+const COAST_APPROACH = 550;
+const SEA_CLEARANCE = 14;
 
 const depthOnRamp = fraction => STATION_DEPTH * (1 - fraction * fraction * (3 - 2 * fraction));
 
@@ -128,7 +131,7 @@ function elevatedLayout(path, stations, tunnels, random, { flyoverFrequency, fly
 	return elevated;
 }
 
-export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, railScenery) {
+export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, railScenery, geography = {}) {
 	if (!Array.isArray(route) || route.length < 2) throw new Error('A route with at least two points is required.');
 	const smooth = !manual && Array.isArray(smoothRoute) && smoothRoute.length > 2;
 	const source = smooth ? smoothRoute : route.map(point => point.latlng || point);
@@ -178,8 +181,29 @@ export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, ra
 	});
 	const random = routeRandom(path);
 	const scenery = normalizeRailScenery(railScenery);
-	const tunnels = tunnelLayout(path, stations, random, scenery);
-	const elevated = elevatedLayout(path, stations, tunnels, random, scenery);
+	const ocean = geography.isOcean ? findOceanSpans(path, geography.isOcean).map(span => ({
+		...span, kind: 'flyover', marine: true
+	})) : [];
+	const overlapsOcean = (start, end) => ocean.some(span => start < span.end + COAST_APPROACH && end > span.start - COAST_APPROACH);
+	const tunnels = tunnelLayout(path, stations, random, scenery)
+		.filter(section => !overlapsOcean(section.surfaceStart, section.surfaceEnd));
+	const elevated = elevatedLayout(path, stations, tunnels, random, scenery)
+		.filter(section => !overlapsOcean(section.start, section.end));
+	const surfaceHeightAt = distance => geography.heightAt?.(distance) ?? 0;
+
+	function marineAt(distance) {
+		if (!ocean.length) return null;
+		let low = 0, high = ocean.length;
+		while (low < high) {
+			const middle = (low + high) >>> 1;
+			if (ocean[middle].end < distance) low = middle + 1;
+			else high = middle;
+		}
+		const previous = ocean[low - 1], next = ocean[low];
+		const behind = previous ? distance - previous.end : Infinity;
+		const ahead = next ? Math.max(0, next.start - distance) : Infinity;
+		return Math.min(behind, ahead) < COAST_APPROACH ? (behind < ahead ? previous : next) : null;
+	}
 	function sectionAt(distance) {
 		let low = 0, high = tunnels.length;
 		while (low < high) {
@@ -191,12 +215,17 @@ export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, ra
 		return section?.surfaceStart <= distance ? section : null;
 	}
 
-	function heightAt(distance) {
+	function structureHeightAt(distance) {
 		distance = Math.max(0, Math.min(path.length, distance));
 		const section = sectionAt(distance);
 		if (!section) {
 			const viaduct = elevatedAt(distance);
 			if (!viaduct) return 0;
+			if (viaduct.marine) {
+				const gap = Math.max(0, viaduct.start - distance, distance - viaduct.end);
+				const t = 1 - gap / COAST_APPROACH;
+				return Math.max(0, SEA_CLEARANCE - surfaceHeightAt(distance)) * t * t * (3 - 2 * t);
+			}
 			const ramp = Math.min(380, (viaduct.end - viaduct.start) / 3);
 			const t = Math.min(1, (distance - viaduct.start) / ramp, (viaduct.end - distance) / ramp);
 			return viaduct.height * t * t * (3 - 2 * t);
@@ -206,7 +235,13 @@ export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, ra
 		return depth > 1e-8 ? -depth : 0;
 	}
 
+	function heightAt(distance) {
+		return surfaceHeightAt(distance) + structureHeightAt(distance);
+	}
+
 	function elevatedAt(distance) {
+		const marine = marineAt(Math.max(0, Math.min(path.length, distance)));
+		if (marine) return marine;
 		let low = 0, high = elevated.length;
 		while (low < high) {
 			const middle = (low + high) >>> 1;
@@ -259,7 +294,8 @@ export function createWorldRoute(route, smoothRoute, manual, coachCount = 10, ra
 		return t * t * (3 - 2 * t);
 	}
 
-	return { path, stations, portals, tunnels, elevated, elevatedAt, boundaries, heightAt, distanceAt, isTunnelAt, tunnelBlendAt,
-		isRampAt: distance => heightAt(distance) < -0.05 && !isTunnelAt(distance),
+	return { path, stations, portals, tunnels, elevated, ocean, elevatedAt, boundaries, heightAt, surfaceHeightAt,
+		structureHeightAt, distanceAt, isTunnelAt, tunnelBlendAt,
+		isRampAt: distance => structureHeightAt(distance) < -0.05 && !isTunnelAt(distance),
 		gradeAt: distance => (heightAt(distance + 1) - heightAt(distance - 1)) / 2 };
 }
