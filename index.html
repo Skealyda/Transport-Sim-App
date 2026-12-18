@@ -1619,8 +1619,9 @@
                     <div class="gamepad-options">
                         <label><input id="trainGamepadCruise" type="checkbox"> Hold speed when controls are released (Cruise)</label>
                         <label><input id="trainGamepadVibration" type="checkbox"> Vibration</label>
+                        <button type="button" id="trainGamepadTestVibration" disabled>Test vibration</button>
                     </div>
-                    <p id="trainGamepadHaptics"></p>
+                    <p id="trainGamepadHaptics" role="status"></p>
                     <label for="trainGamepadTractionVibration">Acceleration vibration · <span id="trainGamepadTractionVibrationValue"></span></label>
                     <input id="trainGamepadTractionVibration" type="range" min="0" max="100" step="1">
                     <label for="trainGamepadBrakeVibration">Braking vibration · <span id="trainGamepadBrakeVibrationValue"></span></label>

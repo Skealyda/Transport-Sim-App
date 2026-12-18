@@ -30,6 +30,8 @@ Push the spring-return lever up for power or down for service braking. **W / Up*
 
 On supported controllers, applied traction produces a smooth rumble and service braking produces a stronger pulse that fades as the train stops. **Acceleration vibration** and **Braking vibration** independently scale those effects from 0% (off) to 100%; the **Vibration** switch also turns off door, assist, and emergency cues. These settings stay on this device and work offline once the app is cached. Use HTTPS or localhost; controller detection and rumble depend on the browser and hardware. Press a button with the page focused, then center the controls. The driving panel hides its lever and driving buttons when a usable controller is ready and restores them on disconnect.
 
+Use **Settings → Joystick → Test vibration** with **Vibration** enabled to send a half-second, full-strength pulse without starting a train. Input can work even when the browser cannot drive the motors. On Windows, if a Cosmic Byte Stellaris does not vibrate over Bluetooth, try a USB data cable or its 2.4 GHz receiver in PC (XInput) mode in Chrome or Edge. Reconnect, press a controller button with the app focused, and run the test again. If the test reports that the controller accepted the command but you felt nothing, the controller itself is ignoring rumble: check its vibration setting and battery, or try a wired connection.
+
 In **Career**, the station board shows passenger flow, coach occupancy, fares, balance and the next action. Wait for boarding before closing doors. Auto Doors can handle both door actions in Manual and Semi-Auto, but never applies power. In Career Manual, passing more than 150 m beyond an unserved station pauses the run. End the run or continue with a full fare refund for riders due there. Refunded riders keep their seats until the next served stop and aren't refunded again. A refund that exhausts the balance ends the run.
 
 ## Requirements
@@ -71,6 +73,8 @@ Run `deploy.bat` from the `main` branch to review and confirm the changes, check
 The existing GitHub Actions workflow deploys new pushes to `main` to GitHub Pages. Enable GitHub Pages with **GitHub Actions** as its source in the repository settings and check the Actions run for deployment status. If there are no new commits to push, the script does not trigger a new deployment; run the workflow manually from GitHub Actions if needed.
 
 ## Offline behavior
+
+If 3D View reports that its files could not be loaded, reconnect and reload the app before trying again. If it reports that WebGL 2 could not start, check your browser's hardware acceleration setting or try another WebGL 2-capable browser. The 2D view remains available.
 
 - Core simulation, saved routes, HUD, audio, and 3D rendering work after the app has been installed/cached.
 - The 3D world opens with the **Terrain** view. Terrain uses real elevation downloaded for saved routes or cached on this device; where none is available, land relief is generated locally. Toggle Terrain off to return to geographic ground and imagery.

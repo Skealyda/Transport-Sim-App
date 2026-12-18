@@ -17,6 +17,7 @@ const vibrationFields = {
 };
 const RUMBLE_INTERVAL = 80;
 const RUMBLE_DURATION = 105;
+const TEST_RUMBLE = { duration: 500, weakMagnitude: 1, strongMagnitude: 1 };
 
 function defaults() {
 	return {
@@ -80,7 +81,7 @@ function loadSettings() {
 	return defaults();
 }
 
-let settings, controls, currentPad, capture, previewFrame, activeActuator;
+let settings, controls, currentPad, capture, previewFrame, activeRumble;
 let armed = false;
 let blurred = false;
 let usable = false;
@@ -91,6 +92,7 @@ let rumbleStarted = 0;
 let nextRumble = 0;
 let cueUntil = 0;
 let hapticsFailed = false;
+let hapticsTest = '';
 let storageFailed = false;
 let warning = '';
 const ui = id => document.getElementById(`trainGamepad${id}`);
@@ -111,6 +113,7 @@ function selectPad(devices) {
 		usable = false;
 		capture = null;
 		hapticsFailed = false;
+		hapticsTest = '';
 	}
 	currentPad = pad;
 	return pad;
@@ -159,21 +162,25 @@ function supportsDualRumble(actuator) {
 }
 
 function actuatorFor(pad) {
-	const actuator = pad?.vibrationActuator ?? pad?.hapticActuators?.[0];
-	if (typeof actuator?.pulse === 'function' || supportsDualRumble(actuator)) return actuator;
+	const supportsRumble = actuator => supportsDualRumble(actuator) || typeof actuator?.pulse === 'function';
+	return supportsRumble(pad?.vibrationActuator) ? pad.vibrationActuator
+		: pad?.hapticActuators?.find(supportsRumble);
 }
 
 async function playRumble(actuator, effect) {
-	activeActuator = actuator;
+	const request = { actuator };
+	activeRumble = request;
 	try {
-		if (supportsDualRumble(actuator)) {
-			await actuator.playEffect('dual-rumble', effect);
-		} else {
-			await actuator.pulse(Math.max(effect.strongMagnitude, effect.weakMagnitude), effect.duration);
-		}
+		const result = supportsDualRumble(actuator)
+			? await actuator.playEffect('dual-rumble', effect)
+			: await actuator.pulse(Math.max(effect.strongMagnitude, effect.weakMagnitude), effect.duration);
+		if (activeRumble !== request || result === 'preempted') return 'interrupted';
+		if (result === 'complete' || result === true) return 'complete';
 	} catch {
-		if (actuator === actuatorFor(currentPad)) hapticsFailed = true;
+		if (activeRumble !== request) return 'interrupted';
 	}
+	hapticsFailed = true;
+	return 'failed';
 }
 
 export function trainRumble(event) {
@@ -186,8 +193,9 @@ export function trainRumble(event) {
 }
 
 function stopRumble() {
-	const actuator = activeActuator;
-	activeActuator = null;
+	const actuator = activeRumble?.actuator;
+	activeRumble = null;
+	if (hapticsTest === 'playing') hapticsTest = 'interrupted';
 	driveRumble = '';
 	cueUntil = 0;
 	if (!actuator) return;
@@ -243,7 +251,8 @@ export function resetTrainGamepad() {
 }
 
 export function pollTrainGamepad(enabled) {
-	if (!enabled || !controls || blurred || document.hidden || previewFrame != null) {
+	if (previewFrame != null) return; // Settings already released the driving controls.
+	if (!enabled || !controls || blurred || document.hidden) {
 		usable = false;
 		resetTrainGamepad();
 		return;
@@ -368,6 +377,35 @@ function updateDeviceList(devices) {
 	}
 }
 
+function updateHaptics(pad) {
+	const supported = !!actuatorFor(pad);
+	const test = ui('TestVibration');
+	test.disabled = !supported || !settings.vibration || blurred || document.hidden || hapticsTest === 'playing';
+	let status = '';
+	if (pad && !settings.vibration) status = 'Vibration is off.';
+	else if (pad && !supported) status = 'This browser does not expose vibration for this controller. Try USB or the included receiver in PC (XInput) mode.';
+	else if (hapticsFailed) status = 'The controller did not accept the vibration command. Reconnect it or try USB or the included receiver in PC (XInput) mode, then test again.';
+	else if (hapticsTest === 'playing') status = 'Testing vibration…';
+	else if (hapticsTest === 'complete') status = 'The controller accepted the test. If you felt nothing, its motors are off or not responding: check its vibration setting and battery, or try a USB data cable.';
+	else if (hapticsTest === 'interrupted') status = 'Vibration test interrupted.';
+	updateText(ui('Haptics'), status);
+}
+
+async function testVibration() {
+	const pad = selectPad(readDevices());
+	const actuator = actuatorFor(pad);
+	if (actuator && settings.vibration && !blurred && !document.hidden && hapticsTest !== 'playing') {
+		hapticsFailed = false;
+		hapticsTest = 'playing';
+		updateHaptics(pad);
+		const playback = playRumble(actuator, TEST_RUMBLE);
+		const request = activeRumble;
+		const result = await playback;
+		if (activeRumble === request) hapticsTest = result;
+	}
+	updateHaptics(currentPad);
+}
+
 function preview() {
 	const devices = readDevices();
 	updateDeviceList(devices);
@@ -383,7 +421,7 @@ function preview() {
 	else if (settings.device === 'off') status = 'Controller input off.';
 	else if (pad) status = demand == null ? 'Mapping unavailable. Remap the controls or reset below.' : `Connected · ${pad.id}`;
 	updateText(ui('Status'), status);
-	updateText(ui('Haptics'), pad && (!actuatorFor(pad) || hapticsFailed) ? 'Vibration unavailable on this controller or browser.' : '');
+	updateHaptics(pad);
 	updateText(ui('Warning'), warning || (storageFailed ? 'Unable to save. Changes apply for this session only.' : ''));
 	const pressed = [...held].map(index => `Button ${index}`);
 	const previewText = demand == null ? 'No drive input' : demand === 0 ? 'Neutral' : `${demand > 0 ? 'Power' : 'Brake'} ${Math.abs(demand)}%`;
@@ -441,7 +479,9 @@ function setupSettings() {
 	ui('Vibration').addEventListener('change', event => {
 		settings.vibration = event.target.checked;
 		saveSettings();
+		hapticsTest = '';
 	});
+	ui('TestVibration').addEventListener('click', testVibration);
 	for (const [id, field] of Object.entries(vibrationFields)) {
 		ui(id).addEventListener('input', event => {
 			settings[field] = Number(event.target.value);
@@ -467,6 +507,7 @@ function setupSettings() {
 			refresh();
 			preview();
 		} else {
+			if (previewFrame != null) stopRumble();
 			cancelAnimationFrame(previewFrame);
 			previewFrame = null;
 			capture = null;
@@ -487,6 +528,8 @@ export function initTrainGamepad(callbacks) {
 		resetTrainGamepad();
 		capture = null;
 		currentPad = null;
+		hapticsFailed = false;
+		hapticsTest = '';
 	});
 	window.addEventListener('blur', () => {
 		blurred = true;

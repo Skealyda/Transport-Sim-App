@@ -205,7 +205,7 @@ it('confirms actions after a lever reset and safely stops or rejects vibration',
 it('ramps traction, pulses stronger braking, tapers near a stop and cancels on release', async () => {
 	const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
 	const { pad, poll, updateTrainDrivingRumble } = await setup();
-	const playEffect = vi.fn(), reset = vi.fn();
+	const playEffect = vi.fn().mockResolvedValue('complete'), reset = vi.fn();
 	pad.vibrationActuator = { playEffect, reset };
 	const output = () => playEffect.mock.lastCall[1];
 	const traction = { power: 100, brake: 0, speed: 20 };
@@ -252,7 +252,7 @@ it('honors independent vibration strengths and yields to existing cues on pulse-
 	const { pad, poll, trainRumble, updateTrainDrivingRumble } = await setup({
 		...triggers, tractionVibration: 0, brakeVibration: 50
 	});
-	const pulse = vi.fn();
+	const pulse = vi.fn().mockResolvedValue(true);
 	pad.hapticActuators = [{ pulse }];
 	poll();
 	pad.buttons[7].value = 1;
@@ -277,4 +277,33 @@ it('honors independent vibration strengths and yields to existing cues on pulse-
 	expect(pulse.mock.lastCall[0]).toBeCloseTo(0.4);
 	poll(false);
 	expect(pulse).toHaveBeenLastCalledWith(0, 0);
+});
+
+it('uses a legacy rumble actuator when the primary actuator has no compatible effect', async () => {
+	const { pad, poll, trainRumble } = await setup();
+	const playEffect = vi.fn(), pulse = vi.fn().mockResolvedValue(true);
+	pad.vibrationActuator = { effects: ['trigger-rumble'], playEffect };
+	pad.hapticActuators = [{}, { pulse }];
+	poll();
+	await trainRumble('emergency');
+	expect(playEffect).not.toHaveBeenCalled();
+	expect(pulse).toHaveBeenCalledWith(1, 350);
+});
+
+it('does not mute the controller when rumble is preempted or a stopped request rejects', async () => {
+	const { pad, poll, trainRumble, resetTrainGamepad } = await setup();
+	let rejectStopped;
+	const playEffect = vi.fn()
+		.mockImplementationOnce(() => new Promise((resolve, reject) => { rejectStopped = reject; }))
+		.mockResolvedValueOnce('preempted')
+		.mockResolvedValue('complete');
+	pad.vibrationActuator = { playEffect, reset: vi.fn() };
+	poll();
+	const stopped = trainRumble('doors');
+	resetTrainGamepad();
+	rejectStopped(new Error('Stopped'));
+	await stopped;
+	await trainRumble('doors');
+	await trainRumble('emergency');
+	expect(playEffect).toHaveBeenCalledTimes(3);
 });

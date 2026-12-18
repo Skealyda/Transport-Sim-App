@@ -397,6 +397,7 @@ export async function toggle3DMode() {
 	const button = document.getElementById('toggle3DBtn');
 	const container = document.getElementById('world3dContainer');
 	button.textContent = '⏳ Loading 3D…';
+	let loadingAssets = true;
 	try {
 		const [THREE, { createWorldView }, isOcean] = await Promise.all([
 			import('three'),
@@ -407,6 +408,7 @@ export async function toggle3DMode() {
 			}),
 			loadRegionalAtlas()
 		]);
+		loadingAssets = false;
 		container.style.display = 'block';
 		view = createWorldView(THREE, container, state, error => {
 			console.error('3D world failed:', error);
@@ -446,7 +448,13 @@ export async function toggle3DMode() {
 	} catch (error) {
 		console.error('3D world could not start:', error);
 		exit3D();
-		alert('The 3D world could not be loaded. Run npm install and restart the server, then try again.');
+		if (loadingAssets) {
+			alert('The 3D files could not be loaded. Reconnect if you’re offline, reload the app, and try 3D View again.');
+		} else if (error instanceof Error && error.message.startsWith('Error creating WebGL context')) {
+			alert('The 3D view could not start WebGL 2. Try enabling hardware acceleration in your browser and restarting it, or use another browser that supports WebGL 2. You can continue in 2D.');
+		} else {
+			alert('The 3D view could not start. You can continue in 2D. If reloading doesn’t help, check the browser console for details.');
+		}
 	} finally {
 		loading = false;
 	}

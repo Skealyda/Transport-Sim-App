@@ -46,6 +46,23 @@ try {
 	await page.waitForFunction(() => document.getElementById('trainGamepadTractionVibration').value === '37');
 	assert.equal(await page.locator('#trainGamepadBrakeVibration').inputValue(), '64');
 	assert.equal(await page.locator('#trainGamepadTriggerResponse').inputValue(), 'linear');
+	const testVibration = page.getByRole('button', { name: 'Test vibration' });
+	await page.waitForFunction(() => document.getElementById('trainGamepadHaptics').textContent.includes('does not expose vibration'));
+	assert.ok(await testVibration.isDisabled());
+	await page.evaluate(() => {
+		window.pad.hapticActuators = [{
+			pulse(strength, duration) {
+				window.lastVibration = { strength, duration };
+				return Promise.resolve(window.acceptVibration === true);
+			}
+		}];
+	});
+	await testVibration.click();
+	await page.waitForFunction(() => document.getElementById('trainGamepadHaptics').textContent.includes('did not accept'));
+	await page.evaluate(() => { window.acceptVibration = true; });
+	await testVibration.click();
+	await page.waitForFunction(() => document.getElementById('trainGamepadHaptics').textContent.includes('completed the test'));
+	assert.deepEqual(await page.evaluate(() => window.lastVibration), { strength: 1, duration: 500 });
 	await page.evaluate(() => window.closeSettingsDialog());
 	await page.evaluate(() => {
 		const state = window.state;
