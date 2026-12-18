@@ -1,7 +1,8 @@
 // Indices match the instance buckets in worldView.js and the species ids used by scenery.js.
 export const SPECIES = Object.freeze({
 	broadleaf: 0, tallBroadleaf: 1, conifer: 2, blossom: 3, palm: 4,
-	tallPine: 5, birch: 6, acacia: 7, bamboo: 8, cactus: 9, scrub: 10
+	tallPine: 5, birch: 6, acacia: 7, bamboo: 8, cactus: 9, scrub: 10,
+	banyan: 11, bambooClump: 12, alpineShrub: 13, mangrove: 14
 });
 
 // `bark`/`leaves` name entries in the worldView materials table; `foliage` names a biome palette.
@@ -16,7 +17,11 @@ export const TREE_SPECIES = Object.freeze([
 	{ id: 'acacia', bark: 'trunk', leaves: 'leaf', foliage: 'acacia', height: [6, 11], width: [0.9, 1.25] },
 	{ id: 'bamboo', bark: 'bamboo', leaves: 'palmLeaf', foliage: 'bamboo', height: [9, 16], width: [0.9, 1.2] },
 	{ id: 'cactus', bark: null, leaves: 'cactus', foliage: 'cactus', height: [3, 9], width: [0.9, 1.1] },
-	{ id: 'scrub', bark: null, leaves: 'leaf', foliage: 'scrub', height: [0.8, 2.2], width: [1.1, 1.6] }
+	{ id: 'scrub', bark: null, leaves: 'leaf', foliage: 'scrub', height: [0.8, 2.2], width: [1.1, 1.6] },
+	{ id: 'banyan', bark: 'trunk', leaves: 'leaf', foliage: 'banyan', height: [10, 18], width: [1.5, 2.1] },
+	{ id: 'bambooClump', bark: 'bamboo', leaves: 'palmLeaf', foliage: 'bamboo', height: [7, 13], width: [1.1, 1.5] },
+	{ id: 'alpineShrub', bark: null, leaves: 'leaf', foliage: 'alpine', height: [0.5, 1.4], width: [1.1, 1.7] },
+	{ id: 'mangrove', bark: 'trunk', leaves: 'leaf', foliage: 'mangrove', height: [4, 9], width: [1.1, 1.5] }
 ].map(Object.freeze));
 
 // The models are one metre tall; instances scale them to their chosen height.
@@ -208,6 +213,97 @@ export function createTreeModels(THREE, { lowDetail = false } = {}) {
 		clumps.forEach(([x, y, z, width, height], i) => foliage(body, x, y, z, width, height, i * 3 + 1, width * 0.92));
 	}
 
+	// Short massive trunk, wide flat-topped canopy and a few aerial prop roots.
+	function banyan(bark, leaves) {
+		branch(bark, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.01, 0.5, 0), 0.075, 0.055, 7);
+		const limbs = lowDetail ? 3 : 6;
+		for (let i = 0; i < limbs; i++) {
+			const angle = i * Math.PI * 2 / limbs + 0.3;
+			const reach = 0.36 + (i % 3) * 0.04;
+			const end = new THREE.Vector3(Math.cos(angle) * reach, 0.64 + (i % 2) * 0.04, Math.sin(angle) * reach);
+			branch(bark, new THREE.Vector3(0, 0.44, 0), end, 0.03, 0.014, 5);
+			if (i < (lowDetail ? 2 : 5)) {
+				const root = new THREE.Vector3(end.x * 0.82, 0, end.z * 0.82);
+				branch(bark, new THREE.Vector3(end.x * 0.82, end.y - 0.02, end.z * 0.82), root, 0.008, 0.012, 4);
+			}
+		}
+		foliage(leaves, 0, 0.84, 0, 0.5, 0.1, 31);
+		const clumps = lowDetail ? 3 : 9;
+		for (let i = 0; i < clumps; i++) {
+			const angle = i * 2.399;
+			const radius = 0.22 + (i % 3) * 0.11;
+			foliage(leaves, Math.cos(angle) * radius, 0.76 + (i % 2) * 0.05, Math.sin(angle) * radius, 0.22, 0.09, i * 5 + 2);
+		}
+	}
+
+	// Tight clump of tall arching culms that fan out into feathery tops.
+	function bambooClump(bark, leaves) {
+		const blades = [];
+		const culms = lowDetail ? 7 : 16;
+		for (let i = 0; i < culms; i++) {
+			const angle = i * 2.399;
+			const spread = 0.008 + (i % 5) * 0.007;
+			const base = new THREE.Vector3(Math.cos(angle) * spread, 0, Math.sin(angle) * spread);
+			const lean = 0.09 + (i % 4) * 0.035;
+			const mid = new THREE.Vector3(Math.cos(angle) * lean * 0.45, 0.55, Math.sin(angle) * lean * 0.45);
+			const top = new THREE.Vector3(Math.cos(angle) * lean, 0.86 + ((i * 3) % 5) * 0.025, Math.sin(angle) * lean);
+			branch(bark, base, mid, 0.006, 0.005, 4);
+			branch(bark, mid, top, 0.005, 0.0025, 4);
+			const sprays = lowDetail ? 3 : 7;
+			for (let j = 0; j < sprays; j++) {
+				const at = mid.clone().lerp(top, 0.35 + j * 0.65 / sprays);
+				const bladeAngle = angle + (j - sprays / 2) * 0.55;
+				const out = new THREE.Vector3(Math.cos(bladeAngle), -0.42, Math.sin(bladeAngle)).multiplyScalar(0.055 + (j % 3) * 0.012);
+				const side = new THREE.Vector3(-Math.sin(bladeAngle), 0, Math.cos(bladeAngle)).multiplyScalar(0.006);
+				const tip = at.clone().add(out);
+				const middle = at.clone().addScaledVector(out, 0.5);
+				blades.push(at.x, at.y, at.z, middle.x + side.x, middle.y, middle.z + side.z, tip.x, tip.y, tip.z);
+				blades.push(at.x, at.y, at.z, tip.x, tip.y, tip.z, middle.x - side.x, middle.y, middle.z - side.z);
+			}
+		}
+		triangles(leaves, blades);
+	}
+
+	// Low cushion/juniper mound with a few upright sprays; no trunk.
+	function alpineShrub(body) {
+		foliage(body, 0, 0.4, 0, 0.55, 0.38, 41, 0.5);
+		const cushions = lowDetail ? 2 : 5;
+		for (let i = 0; i < cushions; i++) {
+			const angle = i * Math.PI * 2 / cushions + 0.4;
+			foliage(body, Math.cos(angle) * 0.42, 0.21, Math.sin(angle) * 0.4, 0.26, 0.19, i * 7 + 5, 0.24);
+		}
+		for (let i = 0; i < (lowDetail ? 1 : 3); i++) {
+			const angle = i * 2.1;
+			addPart(body, new THREE.ConeGeometry(0.09, 0.42, 5), new THREE.Vector3(Math.cos(angle) * 0.14, 0.68, Math.sin(angle) * 0.14),
+				new THREE.Vector3(1, 1, 1), new THREE.Quaternion().setFromAxisAngle(up, angle), true);
+		}
+	}
+
+	// Trunk raised on arching stilt roots under a dense, low and broad canopy.
+	function mangrove(bark, leaves) {
+		branch(bark, new THREE.Vector3(0, 0.3, 0), new THREE.Vector3(0.01, 0.66, 0), 0.032, 0.02, 6);
+		const roots = lowDetail ? 4 : 8;
+		for (let i = 0; i < roots; i++) {
+			const angle = i * Math.PI * 2 / roots + 0.2;
+			const reach = 0.3 + (i % 3) * 0.04;
+			const start = new THREE.Vector3(0, 0.3 + (i % 2) * 0.06, 0);
+			const elbow = new THREE.Vector3(Math.cos(angle) * reach * 0.5, 0.36 + (i % 2) * 0.05, Math.sin(angle) * reach * 0.5);
+			const foot = new THREE.Vector3(Math.cos(angle) * reach, 0, Math.sin(angle) * reach);
+			branch(bark, start, elbow, 0.014, 0.012, 4);
+			branch(bark, elbow, foot, 0.012, 0.009, 4);
+		}
+		for (let i = 0; i < (lowDetail ? 2 : 5); i++) {
+			const angle = i * 2.399;
+			branch(bark, new THREE.Vector3(0, 0.58, 0), new THREE.Vector3(Math.cos(angle) * 0.2, 0.74, Math.sin(angle) * 0.2), 0.012, 0.005, 4);
+		}
+		foliage(leaves, 0, 0.8, 0, 0.36, 0.14, 51);
+		const clumps = lowDetail ? 3 : 8;
+		for (let i = 0; i < clumps; i++) {
+			const angle = i * Math.PI * 2 / clumps;
+			foliage(leaves, Math.cos(angle) * 0.26, 0.7 + (i % 2) * 0.05, Math.sin(angle) * 0.26, 0.17, 0.11, i * 3 + 17);
+		}
+	}
+
 	function combine(parts) {
 		if (!parts.length) return null;
 		const positions = [], normals = [], uvs = [];
@@ -236,7 +332,12 @@ export function createTreeModels(THREE, { lowDetail = false } = {}) {
 		else if (species === SPECIES.bamboo) bamboo(bark, leaves);
 		else if (species === SPECIES.cactus) cactus(leaves);
 		else if (species === SPECIES.scrub) scrub(leaves);
+		else if (species === SPECIES.banyan) banyan(bark, leaves);
+		else if (species === SPECIES.bambooClump) bambooClump(bark, leaves);
+		else if (species === SPECIES.alpineShrub) alpineShrub(leaves);
+		else if (species === SPECIES.mangrove) mangrove(bark, leaves);
 		else broadleaf(bark, leaves, species);
-		return { bark: combine(bark), leaves: combine(leaves) };
+		if (!TREE_SPECIES[species].bark) bark.forEach(geometry => geometry.dispose());
+		return { bark: TREE_SPECIES[species].bark ? combine(bark) : null, leaves: combine(leaves) };
 	});
 }

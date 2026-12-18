@@ -49,9 +49,8 @@ async function checkManualMotion() {
 			document.getElementById('maxSpeedInput').value = '120';
 			state.maxGForceLimit = 1;
 			startManualSimulation(state.route, 'train', 120, 3);
-			state.manualControlState.targetSpeed = 120;
-			state.manualControlState.acceleration = 100;
-			state.manualControlState.brakeLevel = 0;
+			state.accelGForceLimit = 1;
+			window.updateAccelerationFromSlider(100);
 		});
 		await manualPage.waitForFunction(() => window.state.manualControlState.currentSpeed === 120);
 		const start = await manualPage.evaluate(() => ({
@@ -263,8 +262,8 @@ async function checkFpsLimits(automatic = false) {
 				animateMovement(state.route, 'train', 120, 3);
 			} else {
 				startManualSimulation(state.route, 'train', 120, 3);
-				state.manualControlState.targetSpeed = 120;
-				state.manualControlState.acceleration = 100;
+				state.accelGForceLimit = 1;
+				window.updateAccelerationFromSlider(100);
 			}
 		}, automatic);
 		await fpsPage.waitForFunction(automatic => (automatic ? window.state.currentDisplaySpeed : window.state.manualControlState.currentSpeed) >= 119, automatic);

@@ -53,12 +53,18 @@ export function createBirds(THREE) {
 	const forwardAxis = new THREE.Vector3(0, 0, 1);
 	const bankQuaternion = new THREE.Quaternion();
 
-	function update(time, center, groundY, visible) {
-		uniforms.uTime.value = time;
+	function update(time, center, groundY, visible, density = 1) {
 		mesh.visible = visible;
-		if (!visible) return;
+		if (!visible) {
+			mesh.count = 0;
+			return;
+		}
+		uniforms.uTime.value = time;
+		const safeDensity = Number.isFinite(density) ? Math.max(0, Math.min(1, density)) : 1;
+		const targetCount = Math.floor(total * safeDensity);
 		let index = 0;
 		for (const flock of FLOCKS) {
+			if (index >= targetCount) break;
 			const angle = flock.phase + time * flock.speed;
 			const heading = angle + Math.sign(flock.speed) * Math.PI / 2;
 			const forwardX = Math.cos(heading), forwardZ = Math.sin(heading);
@@ -66,6 +72,7 @@ export function createBirds(THREE) {
 			const leadZ = center.z + Math.sin(angle) * flock.radius;
 			bankQuaternion.setFromAxisAngle(forwardAxis, Math.sign(flock.speed) * 0.22);
 			for (let bird = 0; bird < flock.birds; bird++) {
+				if (index >= targetCount) break;
 				const offset = formationOffset(bird);
 				const wobble = Math.sin(time * 0.7 + bird * 1.9) * 0.8;
 				position.set(
@@ -78,6 +85,7 @@ export function createBirds(THREE) {
 				mesh.setMatrixAt(index++, matrix.compose(position, quaternion, scale));
 			}
 		}
+		mesh.count = index;
 		mesh.instanceMatrix.needsUpdate = true;
 	}
 

@@ -294,13 +294,20 @@ export async function connectRoutesFolder() {
 async function runSync() {
 	if (initPromise) await initPromise;
 	if (folder) mergeFileIntoMirror(await readFolderFile());
-	seedBundledRoutes();
+	const seeded = seedBundledRoutes();
 	mirror.dirty = [];
 	mirror.pendingDeletes = [];
 	mirror.syncedAt = Date.now();
 	saveMirror();
 	await writeFolderFile();
+	announceRouteSync(seeded);
 	return true;
+}
+
+// Seeding and folder merges change routes without a user edit; offline map downloads reconcile on this.
+function announceRouteSync(seeded) {
+	if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+	window.dispatchEvent(new CustomEvent('routes:synced', { detail: { seeded } }));
 }
 
 /** Refresh the optional folder mirror; concurrent callers share one run. */
@@ -373,6 +380,30 @@ export async function loadRoute(name) {
 		...route,
 		points: route.points.map(p => ({ ...p, latlng: { lat: p.latlng[0], lng: p.latlng[1] } }))
 	};
+}
+
+/**
+ * Read-only geometry inventory of saved routes for offline map downloads.
+ * Reads the shared device copy so edits made in other tabs are included.
+ */
+export function getRouteInventory() {
+	let routes = mirror.routes;
+	try {
+		const parsed = JSON.parse(localStorage.getItem(MIRROR_KEY) || 'null');
+		if (parsed && parsed.routes && typeof parsed.routes === 'object') routes = parsed.routes;
+	} catch { /* fall back to this tab's copy */ }
+	const inventory = [];
+	for (const [name, route] of Object.entries(routes || {})) {
+		if (!Array.isArray(route?.points)) continue;
+		const points = [];
+		for (const point of route.points) {
+			const lat = Number(point?.latlng?.[0]);
+			const lng = Number(point?.latlng?.[1]);
+			if (Number.isFinite(lat) && Number.isFinite(lng)) points.push({ lat, lng });
+		}
+		inventory.push({ id: name, name, points, updatedAt: Number(route.updated_at) || 0 });
+	}
+	return inventory;
 }
 
 // ---------- Manual export / import (mobile and browsers without folder access) ----------

@@ -19,7 +19,9 @@ export function groundCoverCells(distance, radius = 80) {
 
 // Tufts and flower specks for one 80 m cell, identical every time the cell is generated.
 // Items cluster near the ballast and thin out towards MAX_OFFSET.
-export function generateGroundCover(path, cell, groundCover, density = 1) {
+// `context` ({ wetland, cover, nearWater }) adds reed beds for wetland themes after the base items,
+// so cells without wetland context are unchanged.
+export function generateGroundCover(path, cell, groundCover, density = 1, context = null) {
 	const items = [];
 	const flowers = groundCover?.flowers || [];
 	const tufts = groundCover?.tufts?.length ? groundCover.tufts : [0x6f9c4f];
@@ -44,7 +46,45 @@ export function generateGroundCover(path, cell, groundCover, density = 1) {
 			yaw: random(cell, slot * 7 + 6) * Math.PI * 2
 		});
 	}
+	addReeds(path, cell, context, density, items);
 	return items;
+}
+
+const REED_COLOURS = [0x8a9a50, 0x9aa860, 0x7a8a48, 0xb0a868];
+const WET_COVERS = new Set(['wetland', 'mangrove', 'water']);
+
+// Reed beds on banks and wetland: one or two patches per cell, 12–78 m from the line.
+function addReeds(path, cell, context, density, items) {
+	const wetland = Math.min(1, Math.max(0, context?.wetland || 0));
+	if (!wetland || !(density > 0)) return;
+	const wetCover = WET_COVERS.has(context.cover);
+	const known = context.cover !== undefined || context.nearWater !== undefined;
+	const chance = wetCover ? 1 : context.nearWater ? Math.min(1, wetland * 2.5) : known ? 0 : wetland;
+	if (random(cell, 20000) >= chance) return;
+	const cellStart = cell * GROUND_COVER_CELL_METRES;
+	const patches = wetCover && random(cell, 20001) < 0.5 ? 2 : 1;
+	const perPatch = Math.round(14 + 26 * wetland * Math.min(1, density));
+	for (let patch = 0; patch < patches; patch++) {
+		const centreAlong = cellStart + 10 + random(cell, 20010 + patch) * (GROUND_COVER_CELL_METRES - 20);
+		const centreOffset = 20 + random(cell, 20020 + patch) * 44;
+		const side = (random(cell, 20030 + patch) < 0.5 ? -1 : 1) * (patch ? -1 : 1);
+		for (let slot = 0; slot < perPatch; slot++) {
+			const key = 20100 + patch * 400 + slot * 5;
+			const angle = random(cell, key) * Math.PI * 2;
+			const reach = Math.sqrt(random(cell, key + 1));
+			const along = centreAlong + Math.cos(angle) * reach * 10;
+			const offset = Math.max(12, Math.min(MAX_OFFSET, centreOffset + Math.sin(angle) * reach * 7));
+			if (along < 0 || along > path.length) continue;
+			const center = path.poseAt(along, 1);
+			items.push({
+				...offsetPosition(center.lng, center.lat, center.bearing + side * 90, offset),
+				along, side, offset, kind: 'reed',
+				colour: REED_COLOURS[Math.floor(random(cell, key + 2) * REED_COLOURS.length) % REED_COLOURS.length],
+				scale: 0.8 + random(cell, key + 3) * 0.6,
+				yaw: random(cell, key + 4) * Math.PI * 2
+			});
+		}
+	}
 }
 
 function blade(positions, colours, x, z, angle, lean, height, width, base, tip) {
@@ -87,5 +127,26 @@ export function createGroundCoverModels(THREE) {
 		for (let i = 0; i < head.attributes.position.count; i++) colours.push(1, 1, 1);
 		head.dispose();
 	});
-	return { tuft3: tuft(3), tuft5: tuft(5), flower: build(THREE, positions, colours) };
+	return { tuft3: tuft(3), tuft5: tuft(5), flower: build(THREE, positions, colours), reed: reed(THREE) };
+}
+
+// Tall reed blades with a few dark cattail heads, roughly 1.4–1.9 units tall.
+function reed(THREE) {
+	const positions = [], colours = [];
+	const base = [0.5, 0.55, 0.42], tip = [1, 1, 0.92], stalk = [0.55, 0.6, 0.4];
+	for (let i = 0; i < 9; i++) {
+		const angle = i * 2.399;
+		const radius = 0.04 + (i % 3) * 0.05;
+		blade(positions, colours, Math.cos(angle) * radius, Math.sin(angle) * radius, angle,
+			0.12 + (i % 4) * 0.06, 1.3 + ((i * 5) % 4) * 0.15, 0.03, base, tip);
+	}
+	[[0.05, 0.02, 1.55], [-0.08, 0.06, 1.4], [0.02, -0.09, 1.7]].forEach(([x, z, height]) => {
+		blade(positions, colours, x, z, x * 7, 0.02, height, 0.01, stalk, stalk);
+		const head = new THREE.CylinderGeometry(0.03, 0.03, 0.22, 5).toNonIndexed();
+		head.translate(x + 0.02, height - 0.16, z);
+		positions.push(...head.attributes.position.array);
+		for (let i = 0; i < head.attributes.position.count; i++) colours.push(0.42, 0.28, 0.16);
+		head.dispose();
+	});
+	return build(THREE, positions, colours);
 }

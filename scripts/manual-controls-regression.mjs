@@ -33,24 +33,18 @@ async function exercise(viewport) {
 			await page.locator('#transportMode').selectOption(mode);
 			await page.locator('#maxSpeedInput').fill('120');
 			await page.locator('#simulateDialog .btn-primary-compact').click();
-			await page.locator('#manualControlPanel').waitFor({ state: 'visible' });
+			await page.locator(mode === 'train' ? '#trainDashboard' : '#manualControlPanel').waitFor({ state: 'visible' });
 			await page.waitForTimeout(350);
 		}
 		await start();
-		const panel = page.locator('#manualControlPanel');
+		const panel = page.locator('#trainDashboard');
 		const bounds = await panel.boundingBox();
 		assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width + 1, 'panel fits viewport width');
-		assert.ok(bounds.height <= (viewport.width <= 768 ? viewport.height * 0.45 + 1 : 300), 'controls stay compact');
+		assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height + 1, 'controls fit the viewport');
 		assert.equal(await page.locator('.page-container > h2').count(), 0, 'title row is removed');
 		await page.mouse.move(0, 0);
-		const overflow = await panel.locator('.manual-actions button:visible, .speed-presets button').evaluateAll(buttons =>
-			buttons.filter(button => {
-				const range = document.createRange();
-				range.selectNodeContents(button);
-				const text = range.getBoundingClientRect();
-				const box = button.getBoundingClientRect();
-				return text.width > box.width;
-			}).map(button => button.textContent));
+		const overflow = await panel.locator('button:visible').evaluateAll(buttons =>
+			buttons.filter(button => button.scrollWidth > button.clientWidth + 1).map(button => button.textContent));
 		assert.deepEqual(overflow, [], 'control labels fit their buttons');
 		const waitingAtOrigin = await page.evaluate(async () =>
 			(await import('/js/modules/passengerTraffic.js')).getWaitingPassengers(0).length);
@@ -58,46 +52,39 @@ async function exercise(viewport) {
 		assert.equal(await page.evaluate(() => window.state.vectorSource.getFeatures()
 			.filter(feature => feature.get('careerPlatformIdx') !== undefined).length), 2,
 		'2D platforms appear at stops but not waypoints');
-		await page.locator('#doorsBtn').click();
-		assert.equal(await page.locator('#doorsBtn').textContent(), 'Close doors');
+		await page.locator('#trainDoors').click();
+		assert.equal(await page.locator('#trainDoors').textContent(), 'Close doors');
 		assert.equal(await page.evaluate(async () =>
 			(await import('/js/modules/passengerTraffic.js')).getWaitingPassengers(0).length), 0,
 		'passengers board when the doors open');
 		assert.ok(await page.evaluate(() => window.state.vectorSource.getFeatures()
 			.find(feature => feature.get('careerPlatformIdx') === 0).get('flowDots').length) > 0,
 		'boarding produces a visible platform flow');
-		await page.locator('.speed-btn').last().click();
-		assert.match(dialogs.pop(), /close doors/i);
+		await page.keyboard.press('w');
 		assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 0);
-		await page.locator('#doorsBtn').click();
-		await page.locator('.speed-btn').last().click();
-		assert.equal(await page.evaluate(() => window.state.manualControlState.acceleration), 0, 'raising the limit does not apply power');
+		await page.locator('#trainDoors').click();
+		assert.equal(await page.evaluate(() => window.state.manualControlState.currentSpeed), 0);
+		const lever = await page.locator('#trainLever').boundingBox();
+		await page.mouse.move(lever.x + lever.width / 2, lever.y + 10);
+		await page.mouse.down();
+		await page.waitForFunction(() => window.state.manualControlState.currentSpeed > 3);
+		await page.mouse.up();
+		const held = await page.evaluate(() => window.state.manualControlState.cruiseSpeed);
 		await page.waitForTimeout(300);
-		assert.equal(await page.evaluate(() => window.state.manualControlState.currentSpeed), 0, 'the limit alone does not move the vehicle');
-		await page.locator('#accelerationSlider').fill('20');
-		await page.waitForFunction(() => window.state.manualControlState.currentSpeed > 1);
-		await page.locator('#doorsBtn').click();
+		assert.equal(await page.evaluate(() => window.state.manualControlState.currentSpeed), held);
+		await page.locator('#trainDoors').click();
 		assert.match(dialogs.pop(), /stop the vehicle/i);
 		assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), false);
 
-		const input = page.locator('#targetSpeedInput');
-		await input.fill('45');
-		await page.waitForTimeout(300);
-		assert.equal(await input.inputValue(), '45', 'typing is not overwritten by live updates');
-		await input.press('Tab');
-		assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 45);
-		await input.fill('999');
-		await input.press('Tab');
-		assert.match(dialogs.pop(), /between 0 and 120/i);
-		assert.equal(await input.inputValue(), '45');
-		await page.locator('#accelerationSlider').fill('100');
-		await page.waitForFunction(() => window.state.manualControlState.currentSpeed > 15);
-		await page.locator('#brakeSlider').fill('100');
-		const beforeBrake = await page.evaluate(() => window.state.manualControlState.currentSpeed);
-		await page.waitForFunction(speed => window.state.manualControlState.currentSpeed < speed - 1, beforeBrake);
-		await page.locator('#brakeSlider').fill('0');
-		await page.waitForFunction(speed => window.state.manualControlState.currentSpeed > speed, beforeBrake - 1);
-		await page.locator('#pauseBtn').click();
+		await page.keyboard.down('s');
+		await page.waitForFunction(speed => window.state.manualControlState.currentSpeed < speed - 0.5, held);
+		await page.keyboard.up('s');
+		const lower = await page.evaluate(() => window.state.manualControlState.cruiseSpeed);
+		await page.waitForTimeout(250);
+		assert.equal(await page.evaluate(() => window.state.manualControlState.currentSpeed), lower);
+		await page.keyboard.press('c');
+		await page.waitForFunction(speed => window.state.manualControlState.currentSpeed < speed, lower);
+		await page.locator('#trainPause').click();
 		const paused = await page.evaluate(() => ({ speed: window.state.manualControlState.currentSpeed, progress: window.state.progress }));
 		await page.waitForTimeout(400);
 		assert.deepEqual(await page.evaluate(() => ({ speed: window.state.manualControlState.currentSpeed, progress: window.state.progress })), paused);
@@ -124,13 +111,7 @@ async function exercise(viewport) {
 		assert.ok(Math.abs(physics.acceleration - permitted) < 1e-8);
 		assert.ok(Math.abs(physics.brake - permitted) < 1e-8);
 		assert.equal(physics.targetBraking, 3, 'a lowered limit decelerates gently without exceeding the G-force limit');
-		await input.fill('0');
-		await input.press('Tab');
-		assert.equal(await page.evaluate(() => window.state.manualControlState.acceleration), 100, 'lowering the limit preserves power');
-		await input.fill('45');
-		await input.press('Tab');
-		assert.equal(await page.evaluate(() => window.state.manualControlState.acceleration), 100, 'raising the limit preserves power');
-		await page.locator('#resumeBtn').click();
+		await page.locator('#trainPause').click();
 		await page.waitForFunction(progress => window.state.progress > progress, paused.progress);
 
 		await page.evaluate(() => { window.state.progress = 1; });
@@ -143,33 +124,25 @@ async function exercise(viewport) {
 		assert.ok(Math.abs(transition.lng - transition.start) < 0.001, 'vehicle stays at the waypoint on transition');
 		assert.ok(transition.title.includes('B \u2192 C'));
 
-		await page.locator('.manual-emergency').click();
+		await page.locator('#trainEmergency').click();
 		assert.equal(await page.evaluate(() => window.state.safetyState.emergencyBrakeApplied), true);
 		await page.waitForFunction(() => !window.state.safetyState.emergencyBrakeApplied, null, { timeout: 10000 });
 		assert.ok(await page.evaluate(() => window.state.manualControlState.currentSpeed < 0.1));
-		await page.locator('#brakeSlider').fill('0');
-		await page.locator('.speed-btn').last().click();
-		await page.locator('#accelerationSlider').fill('20');
+		await page.keyboard.down('w');
 		await page.waitForFunction(() => window.state.manualControlState.currentSpeed > 0.1);
-		await page.locator('.minimize-btn').click();
-		assert.ok(await panel.evaluate(element => element.classList.contains('minimized')));
-		const compactBounds = await panel.boundingBox();
-		assert.ok(compactBounds.width <= 251 && compactBounds.width * compactBounds.height < bounds.width * bounds.height,
-			'minimized controls occupy less screen area');
-		await page.locator('#compactSpeed').fill('40');
-		assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 40);
-		assert.equal(await page.locator('#targetSpeedInput').inputValue(), '40');
-		await page.locator('#compactPower').fill('35');
-		assert.equal(await page.locator('#accelerationSlider').inputValue(), '35');
-		await page.locator('#compactBrake').fill('25');
-		assert.equal(await page.locator('#brakeSlider').inputValue(), '25');
-		await page.locator('.manual-compact-emergency').click();
+		await page.keyboard.up('w');
+		const compact = page.locator('#trainCompact');
+		if (viewport.height > 500) {
+			await compact.click();
+			assert.ok(await panel.evaluate(element => element.classList.contains('is-compact')));
+		} else {
+			assert.ok(await compact.isHidden(), 'short landscape layouts are already compact');
+		}
+		await page.locator('#trainEmergency').click();
 		assert.ok(await page.evaluate(() => window.state.safetyState.emergencyBrakeApplied || window.state.manualControlState.currentSpeed < 0.1));
-		assert.equal(await page.locator('#compactSpeed').inputValue(), '0');
-		assert.equal(await page.locator('#compactPower').inputValue(), '0');
-		await page.locator('.manual-compact-restore').click();
-		assert.ok(!(await panel.evaluate(element => element.classList.contains('minimized'))));
-		await page.locator('#stopBtn').click();
+		assert.equal(await page.evaluate(() => window.state.manualControlState.demand), 0);
+		if (viewport.height > 500) await compact.click();
+		await page.locator('#trainStop').click();
 		assert.equal(await panel.isVisible(), false);
 		assert.equal(await page.evaluate(() => window.state.manualControlState.currentSpeed), 0);
 
@@ -205,9 +178,9 @@ async function exercise(viewport) {
 			});
 			await start();
 			assert.equal(await page.evaluate(() => window.state.manualUsesSmoothRoute), true);
-			await page.locator('.speed-btn').last().click();
-			await page.locator('#accelerationSlider').fill('20');
+			await page.keyboard.down('w');
 			await page.waitForFunction(() => window.state.manualControlState.currentSpeed > 1);
+			await page.keyboard.up('w');
 			await page.evaluate(() => {
 				const map = window.state.map;
 				const original = map.forEachFeatureAtPixel;
@@ -255,7 +228,7 @@ async function exercise(viewport) {
 			});
 			assert.ok(Math.abs(autoCurve.lat - autoCurve.expected) < 0.00001, 'automatic handover follows the same curved track');
 			await page.evaluate(async () => (await import('/js/modules/manualControls.js')).toggleManualAutopilot());
-			await page.locator('#stopBtn').click();
+			await page.locator('#trainStop').click();
 		}
 		assert.deepEqual(errors, [], 'no uncaught browser errors');
 		console.log(`Manual controls passed at ${viewport.width}x${viewport.height}`);
@@ -453,7 +426,123 @@ async function exerciseAutopilot() {
 	}
 }
 
+async function exerciseTrainModes() {
+	const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+	const errors = [];
+	page.on('pageerror', error => errors.push(error.message));
+	page.on('console', message => {
+		if (message.type() === 'error' && message.text().includes('manual animation loop')) {
+			errors.push(message.text());
+			console.error(message.text());
+		}
+	});
+	await page.addInitScript(() => {
+		localStorage.setItem('voiceAnnouncements', 'false');
+		Object.defineProperty(navigator, 'getGamepads', { value: () => [window.pad] });
+		localStorage.setItem('careerPassengerTrafficMultiplier', '0.1');
+	});
+	await page.route('https://**', route => route.abort());
+	try {
+		await page.goto(baseURL, { waitUntil: 'domcontentloaded' });
+		await page.evaluate(async () => {
+			window.career = await import('/js/modules/careerMode.js');
+			window.state.route = [0, 0.002, 0.004, 0.009].map((offset, i) => ({
+				latlng: { lat: 11, lng: 78 + offset }, placeName: 'ABCD'[i], type: i === 1 ? 'waypoint' : 'stop'
+			}));
+			window.state.currentRouteType = 'rail';
+			window.state.stationDelayTime = 0.5;
+		});
+		for (const career of [false, true]) {
+			for (const mode of ['automatic', 'manual', 'semiAuto']) {
+				await page.evaluate(({ mode, career }) => {
+					window.stopSimulation();
+					localStorage.setItem('careerAutoDoors', String(mode === 'semiAuto'));
+					window.showSimulateDialog();
+				}, { mode, career });
+				await page.locator('#transportMode').selectOption('train');
+				await page.locator(`label[for="${career ? 'trainCareer' : 'freeDrive'}"]`).click();
+				await page.locator(`label[for="${mode === 'automatic' ? 'auto' : mode}Mode"]`).click();
+				await page.locator('#simulateDialog .btn-primary-compact').click();
+				assert.deepEqual(await page.evaluate(() => [
+					window.state.careerMode, window.state.semiAutoMode, window.state.manualControlState.isManualMode
+				]), [career, mode === 'semiAuto', mode !== 'automatic']);
+				assert.equal(await page.locator('#trainStationBoard').isVisible(), career);
+				assert.equal(await page.locator('#trainAutopilot').isVisible(), !career && mode === 'manual');
+				if (mode === 'automatic') {
+					assert.ok(await page.evaluate(() => window.state.manualControlState.doorsOpen));
+					if (!career) await page.evaluate(() => window.skipToNextLeg());
+					await page.waitForFunction(() => window.state.currentDisplaySpeed > 0, null, { timeout: 20000 });
+					console.log(`${career ? 'Career' : 'Free Drive'} automatic passed`);
+					continue;
+				}
+				if (career) {
+					const board = await page.locator('#trainStationBoard').boundingBox();
+					const desk = await page.locator('#trainDashboard').boundingBox();
+					assert.ok(board.x + board.width <= desk.x, 'station service does not cover driving controls');
+				}
+				if (!career || mode === 'manual') await page.locator('#trainDoors').tap();
+				if (career) {
+					await page.keyboard.press('d');
+					assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), true, 'boarding locks doors');
+					await page.waitForFunction(() => !window.career.isBoardingInProgress());
+				}
+				if (!career || mode === 'manual') await page.locator('#trainDoors').tap();
+				await page.waitForFunction(() => !window.state.manualControlState.doorsOpen);
+				assert.equal(await page.evaluate(() => window.state.manualControlState.currentSpeed), 0);
+				await page.evaluate(() => {
+					window.pad = { id: 'Test pad', index: 0, axes: [0, 0], buttons: Array(12).fill(0) };
+				});
+				await page.waitForFunction(() => document.body.classList.contains('train-gamepad-active'));
+				await page.locator('#trainLever').waitFor({ state: 'hidden' });
+				await page.evaluate(() => { window.pad.buttons[7] = 0.8; });
+				await page.waitForFunction(() => window.state.manualControlState.currentSpeed > 0.1);
+				if (!career && mode === 'manual') {
+					await page.keyboard.down('s');
+					await page.evaluate(() => { window.pad.buttons[7] = 1; });
+					await page.waitForTimeout(100);
+					assert.equal(await page.evaluate(() => window.state.manualControlState.demand), -100,
+						'keyboard braking takes priority over a changing trigger');
+					await page.keyboard.up('s');
+					await page.waitForFunction(() => window.state.manualControlState.demand === 100);
+				}
+				if (mode === 'semiAuto') {
+					await page.evaluate(() => {
+						window.state.index = 1;
+						window.state.progress = 0.95;
+						window.state.manualControlState.currentSpeed = 10;
+						window.setSimulationTimeScale(5);
+					});
+					await page.waitForFunction(() => window.state.manualControlState.currentSpeed === 0);
+					assert.ok(await page.evaluate(() => {
+						const s = window.state;
+						return (s.index === 2 && s.progress === 0) || (s.index === 1 && (1 - s.progress) * 220 < 1);
+					}), 'protection stops at station C, not waypoint B');
+					await page.evaluate(() => window.setSimulationTimeScale(1));
+				}
+				await page.evaluate(() => { window.pad = null; });
+				await page.locator('#trainLever').waitFor({ state: 'visible' });
+				assert.equal(await page.evaluate(() => window.state.manualControlState.demand), 0);
+				if (career && mode === 'manual') {
+					await page.evaluate(() => {
+						window.state.index = 2;
+						window.state.progress = 0.4;
+					});
+					await page.locator('#missedStopDialog').waitFor();
+					assert.equal(await page.evaluate(() => window.state.manualControlState.isPaused), true);
+					await page.locator('#continueMissedStop').click();
+					assert.equal(await page.evaluate(() => window.state.manualControlState.isPaused), false);
+				}
+				console.log(`${career ? 'Career' : 'Free Drive'} ${mode} passed`);
+			}
+		}
+		assert.deepEqual(errors, []);
+	} finally {
+		await page.close();
+	}
+}
+
 try {
+	await exerciseTrainModes();
 	await exerciseAutopilot();
 	await exercise({ width: 1280, height: 800 });
 	await exercise({ width: 390, height: 844 });

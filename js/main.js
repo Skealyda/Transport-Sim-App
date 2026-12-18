@@ -18,6 +18,8 @@ import { installMixingAudio } from './modules/soundEngine.js';
 import { initAnnouncements, setVoiceAnnouncements, setTtsVoice, previewTtsVoice } from './modules/announcer.js';
 import { initTrainSoundSettings, setTrainSoundProfile, previewTrainHorn } from './modules/trainSound.js';
 import { initRouteStore, syncRoutes, connectRoutesFolder, exportRoutesFile, importRoutesFile } from './modules/routeStore.js';
+import { initRouteDownloads } from './modules/routeDownloads.js';
+import { initOfflineMapsSettings } from './modules/offlineMapsSettings.js';
 import { toggleThemePanel, switchMainTheme, setHtmlTheme, setMapTheme, updateExistingRouteColor } from './modules/themePanel.js';
 import { drawRoute, updateDistance, saveRouteToJson, undoLastPoint, toggleRouteMode, showRouteDialog, closeRouteDialog, loadSelectedRoute, populateMainRouteDropdown, showEditRouteDialog, closeEditRouteDialog, loadRouteForEditing, saveEditedRoute, deleteSelectedRoute, toggleModifyOnMap, setModifyOnMapMode, updateEditingPointField, populateRouteDropdown, getCoordinateDisplay, convertToArrayFormat, createHyperloopStationStyle, showHelpBulb, hideHelpBulb, toggleWaypointInstructions, showWaypointInstructions, hideWaypointInstructions, calculateMaxAchievableSpeed, calculateTotalRemainingDistance } from './modules/routeManager.js';
 import { addMarker, resetMap, showSimulateDialog, closeSimulateDialog, getTransportIcon, initializeTrainCoaches, updateTrainCoaches, findPositionInTrail, updateTrainCouplings, toggleCoachSelection, updateCoachCount, updateTrainColors, refreshTrainCoachColors, appendCoachVisual, removeLastCoachVisual, refreshActiveVehicleStyles } from './modules/vehicle.js';
@@ -313,6 +315,14 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // Merge server + device route copies into one routes.json (non-blocking).
     initRouteStore();
+
+    // Automatic offline map downloads for saved routes (non-blocking; no-ops offline).
+    try {
+        initRouteDownloads();
+        initOfflineMapsSettings();
+    } catch (error) {
+        console.warn('Offline route maps could not start', error?.message || error);
+    }
 
     // 5. Initialize weather controls
     setTimeout(initializeWeatherControls, 100);

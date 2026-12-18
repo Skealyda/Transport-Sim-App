@@ -1,0 +1,157 @@
+#trainStationBoard,
+#missedStopDialog {
+    box-sizing: border-box;
+    color: #f4f8ff;
+    background: #101e30fa;
+    border: 1px solid #45647f;
+    border-radius: 14px;
+    box-shadow: 0 8px 32px #02091466;
+    font: 500 14px/1.35 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+#trainStationBoard {
+    position: fixed;
+    z-index: 3000;
+    left: max(1vw, env(safe-area-inset-left));
+    bottom: max(1vw, env(safe-area-inset-bottom));
+    width: min(48vw, 344px);
+    max-height: calc(55dvh - max(1vw, env(safe-area-inset-bottom)));
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 12px 12px 0;
+    --ts-gap: 8px;
+}
+
+#trainStationBoard :is(.ts-title, .ts-next, .ts-time, .ts-train, .ts-coaches),
+#missedStopDialog .ts-decision {
+    display: flex;
+    align-items: center;
+    gap: var(--ts-gap, 8px);
+}
+
+#trainStationBoard .ts-title {
+    font-size: 18px;
+    color: #ffc767;
+}
+
+#trainStationBoard svg { flex: 0 0 20px; }
+#trainStationBoard :is(.ts-title, .ts-next) strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#trainStationBoard .ts-next { color: #c4d8ee; }
+#trainStationBoard .ts-time {
+    color: #81e8db;
+    justify-content: space-between;
+    padding-top: 4px;
+}
+
+#trainStationBoard .ts-train {
+    gap: 3px;
+    margin: var(--ts-gap) 0;
+    padding-bottom: 4px;
+    border-bottom: 2px solid #517492;
+}
+
+#trainStationBoard .ts-train span {
+    flex: 1;
+    height: 16px;
+    border: 1px solid #89b6cd;
+    border-radius: 4px;
+    background: linear-gradient(to top, #43cdb3 var(--occupied), #273d58 var(--occupied));
+    box-shadow: 0 4px 0 -1px #7393ab;
+}
+
+#trainStationBoard .ts-train span:first-child { border-top-left-radius: 14px; }
+#trainStationBoard .ts-train span:last-child { border-top-right-radius: 14px; }
+#trainStationBoard .ts-numbers {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px 12px;
+    margin-bottom: var(--ts-gap);
+    color: #b6cade;
+}
+#trainStationBoard .ts-numbers span { display: flex; flex-wrap: wrap; justify-content: space-between; }
+#trainStationBoard .ts-numbers span:last-child { grid-column: 1 / -1; }
+#trainStationBoard .ts-numbers b { color: white; }
+
+:is(#trainStationBoard, #missedStopDialog) button {
+    box-sizing: border-box;
+    flex: 1;
+    font: inherit;
+    font-weight: 700;
+    letter-spacing: normal;
+    text-transform: none;
+    margin: 0;
+    min-height: 44px;
+    border-radius: 8px;
+    padding: 4px;
+    border: 1px solid #63839f;
+    color: #fff;
+    background: #284461;
+    cursor: pointer;
+}
+
+:is(#trainStationBoard, #missedStopDialog) button:focus-visible { outline: 3px solid #ffc767; }
+#trainStationBoard button:disabled { opacity: .6; cursor: not-allowed; }
+#trainStationBoard #tsCoachReason { color: #bdd2e9; min-height: 1.5em; font-size: 12px; }
+#trainStationBoard .ts-action {
+    position: sticky;
+    bottom: 0;
+    min-height: 44px;
+    align-content: center;
+    text-align: center;
+    padding: var(--ts-gap) 0;
+    border-top: 1px solid #45647f;
+    background: #101e30;
+    color: #ffc767;
+}
+
+#trainStationBoard #stationDoorsBtn:not([hidden]),
+#missedStopDialog #continueMissedStop {
+    background: #81e8db;
+    color: #0b2335;
+}
+
+#trainStationBoard #stationDoorsBtn { width: 100%; }
+body:not(.train-gamepad-active) #trainStationBoard .ts-action:has(button:not([hidden])) [role=status] {
+    position: absolute;
+    clip-path: inset(50%);
+}
+#trainStationBoard #stationDoorsBtn[hidden],
+body.train-gamepad-active #trainStationBoard #stationDoorsBtn { display: none; }
+
+#missedStopDialog { max-width: min(92vw, 420px); padding: 22px; }
+#missedStopDialog::backdrop { background: #020817b3; }
+#missedStopDialog h2 { color: #ffc767; margin: 0; }
+#missedStopDialog #missedRefund { font-weight: 700; }
+
+@media (orientation: landscape) {
+    body.world3d-cab-view #trainStationBoard { width: min(34vw, 344px); }
+}
+
+@media (max-width: 680px), (max-height: 590px) {
+    #trainStationBoard {
+        border-radius: 10px;
+        padding: 6px 6px 0;
+        font-size: 12px;
+        --ts-gap: 4px;
+    }
+    #trainStationBoard .ts-title { font-size: 14px; }
+    #trainStationBoard .ts-train span { height: 10px; }
+    #trainStationBoard .ts-numbers { gap: 2px 6px; }
+    #trainStationBoard .ts-numbers span { flex-direction: column; }
+    #trainStationBoard .ts-numbers span:last-child { flex-direction: row; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #careerGameOverOverlay, #trainStationBoard *, #missedStopDialog * {
+        animation: none;
+        transition: none;
+    }
+}

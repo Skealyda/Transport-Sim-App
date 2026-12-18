@@ -12,8 +12,9 @@ import { showWorldNotice } from './worldNotices.js';
 import { createCabControls } from './cabControls.js';
 import { createFramePacer } from '../framePacing.js';
 import { createProceduralTrain, disposeProceduralTrain, trainCarOffset } from './trainModel.js';
-import { normalizeRenderDistance, readGraphicsTelemetry, resolveGraphicsQuality } from '../graphicsQuality.js';
-import { BIOMES, foliagePalette, normalizeBiomeChunkKm, normalizeBiomeSetting, resolveBiome, resolveRouteBiome, variedColour } from './biomes.js';
+import { keepStableFeatureAtDensity, normalizeGraphicsOverrides, normalizeRenderDistance, readGraphicsTelemetry, resolveGraphicsQuality } from '../graphicsQuality.js';
+import { BIOMES, foliagePalette, normalizeBiomeChunkKm, normalizeBiomeSetting, resolveBiome, resolveRouteBiome, selectRegionalTheme, variedColour } from './biomes.js';
+import { getRegionalAtlas, loadRegionalAtlas } from './regionalAtlas.js';
 import { createBuildingKits, kitForOsmBuilding, kitTint } from './buildingModels.js';
 import { celestialToScene, lunarDirection, moonIllumination } from './celestial.js';
 import { createMaterialEffects } from './materialEffects.js';
@@ -21,17 +22,25 @@ import { createMountainRange } from './mountains.js';
 import { createGroundCoverModels, generateGroundCover, groundCoverCells } from './groundCover.js';
 import { boundaryVariation, createRockGeometries, fieldBoundaryLayout, keepRockCandidate, rockCluster, slopeAt, STEEP_SLOPE } from './outcrops.js';
 import { createBirds } from './birds.js';
+import { ACTOR_ANIMATION_INTERVAL_MS, ACTOR_ANIMATION_RANGE_METRES, ACTOR_CAPACITY, actorCaps, actorMotion, createActorModels, generateActors } from './actors.js';
 import { createDustEmitter, dustEmissionRate, shouldRaiseDust } from './dust.js';
 import { drawSignFace, spectatorLayout, spectatorSpots, stationBays, stationLightFixtures, waveAngle } from './trackside.js';
 import { CAB_EYE, createHeadlampHaze, createHeadlampPattern, headlampOptics } from './headlamp.js';
 import { createStreamingQueue } from './streaming.js';
 import { createSpeedBlur, highSpeedDetail, configuredMotionBlur } from './motionBlur.js';
 import { offsetPosition } from './pose.js';
+import { getDemSource } from '../terrainElevation.js';
+import { getRouteElevationProfile } from '../routeElevation.js';
 
 const DEG = Math.PI / 180;
 const METRES = 111195;
 const SCENERY_CHUNK_METRES = 320;
 const COAST_AREA_SIZE = 6200;
+
+function featureSeed(feature) {
+	return Number.isFinite(feature.seed) ? feature.seed
+		: (Math.round((feature.lat || 0) * 1e5) * 73856093) ^ (Math.round((feature.lng || 0) * 1e5) * 19349663);
+}
 
 function local(point, origin) {
 	const longitude = ((point.lng - origin.lng + 540) % 360) - 180;
@@ -116,7 +125,8 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			mobile: !!state.isMobileDevice,
 			performanceMode: !!state.performanceModeEnabled,
 			viewportWidth: window.innerWidth,
-			renderDistance: state.world3dEnvironment?.renderDistance
+			renderDistance: state.world3dEnvironment?.renderDistance,
+			graphicsOverrides: state.world3dEnvironment?.graphicsOverrides
 		});
 	}
 	let graphics = currentGraphicsConfig();
@@ -497,6 +507,26 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	scene.add(groundCoverLayer);
 	const birds = createBirds(THREE);
 	scene.add(birds.mesh);
+	// Illustrative livestock and villagers: one shared figure per kind, tinted per instance.
+	const actorModels = createActorModels(THREE);
+	const actorMeshes = Object.fromEntries(Object.entries(actorModels).map(([kind, geometry]) => {
+		const person = kind === 'person' || kind === 'personSkin';
+		const mesh = new THREE.InstancedMesh(geometry, materials.building, person ? ACTOR_CAPACITY.people : ACTOR_CAPACITY.animals);
+		mesh.count = 0;
+		mesh.visible = false;
+		mesh.receiveShadow = true;
+		mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+		mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+		return [kind, mesh];
+	}));
+	const actorLayer = new THREE.Group();
+	actorLayer.add(...Object.values(actorMeshes));
+	scene.add(actorLayer);
+	const actorCellCache = new Map();
+	let actorCacheRevision = -1;
+	let actorLayoutDistance = null;
+	let placedActors = [];
+	let actorAnimationAt = 0;
 	const dust = createDustEmitter(THREE);
 	scene.add(dust.points);
 	function mergedBoxes(parts) {
@@ -569,6 +599,8 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	let renderedSceneryRevision = -1;
 	let terrainRevision = 0;
 	let renderedTerrainRevision = -1;
+	let elevationApplied = { enabled: null, profile: null, demRevision: -1 };
+	let elevationSyncAt = 0;
 	let terrainBuildKey = '';
 	let scenerySettingKey = '';
 	let highSpeed = false;
@@ -600,6 +632,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	let qualityScale = graphics.pixelRatio;
 	let lastPerformanceMode = !!state.performanceModeEnabled;
 	let lastGraphicsQuality = state.graphicsQuality || 'balanced';
+	let lastGraphicsOverrideKey = JSON.stringify(normalizeGraphicsOverrides(state.world3dEnvironment?.graphicsOverrides));
 	let viewRangeSetting = normalizeRenderDistance(state.world3dEnvironment?.renderDistance);
 	const corridorAhead = () => viewRangeSetting === 'auto' ? 1000 : Math.round(graphics.maxViewDistance * 0.74);
 	let lastAdaptiveChangeAt = 0;
@@ -632,6 +665,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	let groundCoverCount = 0;
 	let rockCount = 0;
 	let spectators = [];
+	let spectatorLayoutState = null;
 	let spectatorMeshes = null;
 	let activeCrossings = [];
 	let originTerrain = { x: 0, z: 0 };
@@ -717,6 +751,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	function applyGraphicsQuality(quality = state.graphicsQuality || 'balanced') {
 		graphics = currentGraphicsConfig(quality);
 		state.graphicsQualityConfig = graphics;
+		lastGraphicsOverrideKey = JSON.stringify(normalizeGraphicsOverrides(state.world3dEnvironment?.graphicsOverrides));
 		qualityScale = graphics.pixelRatio;
 		lastAdaptiveChangeAt = performance.now();
 		adaptiveReductions = 0;
@@ -1219,13 +1254,14 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		const wet = new Uint8Array(isOcean ? stride * stride : 0);
 		const paletteCache = new Map();
 		function coloursAt(along) {
-			const id = Number.isFinite(along) ? themeAt(along).biome.id : theme.biome.id;
-			if (!paletteCache.has(id)) {
-				const palette = BIOMES[id].ground;
-				paletteCache.set(id, { grass: new THREE.Color(palette.grass), grassLight: new THREE.Color(palette.grassLight),
+			const current = Number.isFinite(along) ? themeAt(along) : theme;
+			const key = `${current.biome.id}:${current.season}`;
+			if (!paletteCache.has(key)) {
+				const palette = current.biome.ground;
+				paletteCache.set(key, { grass: new THREE.Color(palette.grass), grassLight: new THREE.Color(palette.grassLight),
 					soil: new THREE.Color(palette.soil), rock: new THREE.Color(palette.rock) });
 			}
-			return paletteCache.get(id);
+			return paletteCache.get(key);
 		}
 		const color = new THREE.Color();
 		for (let row = 0; row <= segments; row++) {
@@ -1420,7 +1456,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			const kind = record.categories.includes('building') ? 'building'
 				: record.categories.includes('water') ? 'water'
 					: record.categories.includes('farmland') ? 'farmland' : null;
-			if (!kind) continue;
+			if (!kind || (kind === 'building' && graphics.buildingMode === 'off')) continue;
 			for (const polygon of record.polygons) {
 				const coords = polygon.outer.map(point => local(point, origin));
 				let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -1454,7 +1490,8 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 				if (kind === 'building') {
 					const frame = footprintFrame(coords);
 					const width = Math.max(4, frame.width), depth = Math.max(4, frame.depth);
-					const kit = kitForOsmBuilding({ buildingType: record.buildingType, historic: record.historic, height, footprint: width * depth });
+					const kit = graphics.buildingMode === 'simplified' ? 'simple'
+						: kitForOsmBuilding({ buildingType: record.buildingType, historic: record.historic, height, footprint: width * depth });
 					const anchor = polygon.outer[0];
 					pushKit(kits, kit, {
 						position: new THREE.Vector3(frame.x, terrainOffset - 0.03, frame.z),
@@ -1565,6 +1602,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		for (let index = 0; index < list.length; index++) {
 			if (index % 32 === 0) yield;
 			const tree = list[index];
+			if (!keepStableFeatureAtDensity(featureSeed(tree), graphics.treeDensity)) continue;
 			const kind = geoScenery?.classify(tree).category;
 			if (kind && kind !== 'forest') continue;
 			if (inMappedCoverage(tree) && kind !== 'forest') continue;
@@ -1668,15 +1706,21 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	}
 
 	function* addThemedBuildings(list, kits) {
+		scenery.userData.regionalBuildingCount = 0;
+		if (graphics.buildingMode === 'off') return;
 		for (let index = 0; index < list.length; index++) {
 			if (index % 32 === 0) yield;
 			const building = list[index];
+			// Simplified keeps dwellings as plain masses and drops small stalls and shrines.
+			if (building.detail && graphics.buildingMode === 'simplified') continue;
+			if (!keepStableFeatureAtDensity(featureSeed(building), graphics.buildingDensity)) continue;
 			if (inMappedCoverage(building)) continue;
 			const kind = geoScenery?.classify(building).category;
 			if (kind && kind !== 'urban') continue;
+			if (building.regional) scenery.userData.regionalBuildingCount++;
 			const p = local(building, origin);
 			const y = terrainStyle ? terrainField.heightAtPoint(building) - 0.15 : -0.15;
-			pushKit(kits, building.kit, {
+			pushKit(kits, graphics.buildingMode === 'simplified' ? 'simple' : building.kit, {
 				position: new THREE.Vector3(p.x, y, p.z),
 				// Turn the kit's +z (front door and windows) towards the line.
 				quaternion: yawQuaternion(-building.bearing * DEG - building.side * Math.PI / 2 + (building.turn || 0)),
@@ -1708,18 +1752,58 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		lists.rails.push({ position: position.clone(), quaternion: tilted, scale: new THREE.Vector3(length, variation.height, 1) });
 	}
 
+	// Regional crop hints reuse the field batches: tinted slabs, with paddy bunds and terrace lips in the
+	// furrow batch and clipped tea rows in one shared hedge batch, so crops add no per-field draw calls.
+	const CROP_TINTS = Object.freeze({ paddy: 0xa8e0c0, wheat: 0xf4ecb0, stubble: 0xf2dfb4, millet: 0xead29c, barley: 0xf2eabc, terrace: 0xd4ecaa, tea: 0xa08c70 });
+	function addCropField(field, p, y, q, parts, furrows, teaRows) {
+		const at = (x, dy, z) => new THREE.Vector3(x, dy, z).applyQuaternion(q).add(new THREE.Vector3(p.x, y, p.z));
+		const colour = CROP_TINTS[field.crop] ?? 0xffffff;
+		const halfWidth = field.width / 2, halfDepth = field.depth / 2;
+		if (field.crop === 'terrace') {
+			// Stepped strips follow the local ground; thick slabs show a riser on the downhill side.
+			const strips = 6, step = field.width / strips;
+			for (let strip = 0; strip < strips; strip++) {
+				const x = -halfWidth + (strip + 0.5) * step;
+				const centre = at(x, 0, 0);
+				const top = terrainStyle ? localGround(centre.x, centre.z) + 0.1 : y + 0.01;
+				parts[1].push({ position: new THREE.Vector3(centre.x, top - 1.5, centre.z), quaternion: q, scale: new THREE.Vector3(step - 0.4, 3, field.depth), colour });
+				const lip = at(x + step / 2 - 0.3, 0, 0);
+				furrows.push({ position: new THREE.Vector3(lip.x, top + 0.1, lip.z), quaternion: q, scale: new THREE.Vector3(0.45, 0.25, field.depth) });
+			}
+			return;
+		}
+		parts[field.variant].push({ position: at(0, 0, 0), quaternion: q, scale: new THREE.Vector3(field.width, 0.02, field.depth), colour });
+		if (field.crop === 'paddy') {
+			for (let row = -2; row <= 2; row++) furrows.push({ position: at(row * halfWidth / 2, 0.07, 0), quaternion: q, scale: new THREE.Vector3(0.7, 0.14, field.depth) });
+			for (const z of [-halfDepth, 0, halfDepth]) furrows.push({ position: at(0, 0.07, z), quaternion: q, scale: new THREE.Vector3(field.width, 0.14, 0.7) });
+			return;
+		}
+		if (field.crop === 'tea') {
+			for (let x = -halfWidth + 1.5; x < halfWidth - 1; x += 2.6) {
+				const row = at(x, 0.42, 0);
+				if (terrainStyle) row.y = localGround(row.x, row.z) + 0.42;
+				teaRows.push({ position: row, quaternion: q, scale: new THREE.Vector3(1.25, 0.95, field.depth - 3), colour: 0x3f6f2e });
+			}
+			return;
+		}
+		for (let row = -4; row <= 4; row++) furrows.push({ position: at(row * 9, 0.035, 0), quaternion: q, scale: new THREE.Vector3(0.35, 0.02, field.depth - 1) });
+	}
+
 	function* addFields(list, distance, boundaries) {
-		const parts = [[], []], furrows = [];
+		const parts = [[], []], furrows = [], teaRows = [];
 		for (const field of list) {
 			yield;
 			if (geoScenery?.classify(field).category) continue;
 			const p = local(field, origin);
 			const q = yawQuaternion(-field.bearing * DEG);
 			const y = terrainStyle ? terrainField.heightAtPoint(field) - 0.115 : 0.005;
-			parts[field.variant].push({ position: new THREE.Vector3(p.x, y, p.z), quaternion: q, scale: new THREE.Vector3(field.width, 0.02, field.depth) });
-			for (let row = -4; row <= 4; row++) {
-				const offset = new THREE.Vector3(row * 9, 0.035, 0).applyQuaternion(q);
-				furrows.push({ position: new THREE.Vector3(p.x, y, p.z).add(offset), quaternion: q, scale: new THREE.Vector3(0.35, 0.02, field.depth - 1) });
+			if (field.crop) addCropField(field, p, y, q, parts, furrows, teaRows);
+			else {
+				parts[field.variant].push({ position: new THREE.Vector3(p.x, y, p.z), quaternion: q, scale: new THREE.Vector3(field.width, 0.02, field.depth) });
+				for (let row = -4; row <= 4; row++) {
+					const offset = new THREE.Vector3(row * 9, 0.035, 0).applyQuaternion(q);
+					furrows.push({ position: new THREE.Vector3(p.x, y, p.z).add(offset), quaternion: q, scale: new THREE.Vector3(0.35, 0.02, field.depth - 1) });
+				}
 			}
 			if (!field.boundary || field.along < distance - 200 || field.along > distance + 700) continue;
 			const layout = fieldBoundaryLayout(field.width, field.depth, field.gate, field.boundary === 'stone' ? 4 : 3.5, Math.round(field.along));
@@ -1738,6 +1822,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		addInstances(scenery, unitBox, materials.farmland, parts[0], true);
 		addInstances(scenery, unitBox, materials.cropland, parts[1], true);
 		addInstances(scenery, unitBox, materials.furrow, furrows, true);
+		addInstances(scenery, unitBox, materials.leaf, teaRows, true);
 	}
 
 	// Walls or fences about 9 m either side of the line, broken at crossings, cuttings and stations.
@@ -1924,6 +2009,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	}
 
 	function layoutSpectators(distance, crossings, crews) {
+		spectatorLayoutState = { distance, crossings, crews };
 		spectators = [];
 		let headlampCount = 0;
 		for (const { side, members } of crews) {
@@ -1940,7 +2026,8 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		const spots = spectatorSpots(world.stations, crossings, world.path.length)
 			.filter(spot => Math.abs(spot.along - distance) < 1100);
 		for (const spot of spots) {
-			for (let i = 0; i < spot.count && spectators.length < SPECTATOR_CAPACITY; i++) {
+			const crowdCount = Math.floor(spot.count * graphics.peopleDensity);
+			for (let i = 0; i < crowdCount && spectators.length < SPECTATOR_CAPACITY; i++) {
 				const person = spectatorLayout(spot, i);
 				const along = spot.along + person.along;
 				const pose = world.path.poseAt(along, 2);
@@ -2045,7 +2132,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			}
 			categories = mappedBiomeCells.get(index);
 		}
-		return resolveRouteBiome(world.path, sceneDate, environment?.biome, distance, environment?.biomeChunkKm, categories);
+		return resolveRouteBiome(world.path, sceneDate, environment?.biome, distance, environment?.biomeChunkKm, categories, getRegionalAtlas());
 	}
 
 	function terrainRelief(distance, x, z) {
@@ -2053,10 +2140,15 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		const key = Number.isFinite(distance) ? `route:${Math.floor(distance / 160)}` : `${Math.floor(x / 400)}:${Math.floor(z / 400)}`;
 		if (!terrainReliefCells.has(key)) {
 			if (terrainReliefCells.size >= 512) terrainReliefCells.delete(terrainReliefCells.keys().next().value);
-			const biome = Number.isFinite(distance)
-				? themeAt(Math.floor(distance / 160) * 160 + 80).biome
-				: resolveBiome(terrainField.fromWorld(Math.floor(x / 400) * 400 + 200, Math.floor(z / 400) * 400 + 200), sceneDate).biome;
-			const scales = { city: 0.3, coast: 0.5, savanna: 0.75, desert: 0.65, moor: 0.85, snow: 1.15 };
+			let biome;
+			if (Number.isFinite(distance)) biome = themeAt(Math.floor(distance / 160) * 160 + 80).biome;
+			else {
+				const point = terrainField.fromWorld(Math.floor(x / 400) * 400 + 200, Math.floor(z / 400) * 400 + 200);
+				biome = (selectRegionalTheme(point, sceneDate, getRegionalAtlas()) || resolveBiome(point, sceneDate)).biome;
+			}
+			// Procedural relief only; real elevation replaces it wherever DEM tiles are loaded.
+			const scales = { city: 0.3, coast: 0.5, savanna: 0.75, desert: 0.65, moor: 0.85, snow: 1.15,
+				thar: 0.55, gangetic: 0.25, deccan: 0.8, ghats: 1.25, foothill: 1.3, alpine: 1.2, northeast: 1, coastal: 0.45, delta: 0.15 };
 			terrainReliefCells.set(key, scales[biome.id] ?? 1);
 		}
 		return terrainReliefCells.get(key);
@@ -2064,7 +2156,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 
 	// Tufts and flowers within about 80 m of the train, regenerated per 80 m cell so they never shuffle.
 	function updateGroundCover(distance, underground) {
-		const density = highSpeed ? 0 : graphics.groundCoverDensity || 0;
+		const density = highSpeed || grassPattern === 'off' ? 0 : graphics.groundCoverDensity || 0;
 		const hidden = underground || density <= 0 || !origin;
 		groundCoverLayer.visible = !hidden;
 		if (hidden) {
@@ -2072,16 +2164,19 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			return;
 		}
 		const cells = groundCoverCells(distance, 100);
-		const key = `${cells.join(',')}|${origin.lat}|${origin.lng}|${theme.biome.id}|${density}|${terrainStyle}`;
+		const key = `${cells.join(',')}|${origin.lat}|${origin.lng}|${theme.biome.id}|${density}|${grassPattern}|${terrainStyle}`;
 		if (key === groundCoverKey) return;
 		groundCoverKey = key;
 		const wanted = new Set(cells.map(index => `${index}:${density}`));
 		for (const cached of groundCoverCache.keys()) if (!wanted.has(cached)) groundCoverCache.delete(cached);
-		const counts = { tuft3: 0, tuft5: 0, flower: 0 };
+		const counts = { tuft3: 0, tuft5: 0, flower: 0, reed: 0 };
 		for (const index of cells) {
 			const cacheKey = `${index}:${density}`;
 			if (!groundCoverCache.has(cacheKey)) {
-				groundCoverCache.set(cacheKey, generateGroundCover(world.path, index, themeAt(index * 80 + 40).biome.groundCover, density));
+				const cellTheme = themeAt(index * 80 + 40);
+				const wetland = cellTheme.biome.wetland
+					? { wetland: cellTheme.biome.wetland, cover: cellTheme.cover, nearWater: cellTheme.nearWater } : null;
+				groundCoverCache.set(cacheKey, generateGroundCover(world.path, index, cellTheme.biome.groundCover, density, wetland));
 			}
 			for (const item of groundCoverCache.get(cacheKey)) {
 				if (Math.abs(item.along - distance) > 100 || inCutting(item.along, item.offset) || oceanAt(item)) continue;
@@ -2104,6 +2199,94 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 			groundCoverCount += mesh.count;
 		}
+	}
+
+	const actorTier = () => graphics.performanceCapped ? 'performance' : graphics.quality;
+
+	function keepRegionalAnchor(building) {
+		if (graphics.buildingMode === 'off' || (graphics.buildingMode === 'simplified' && building.detail)) return false;
+		if (!keepStableFeatureAtDensity(featureSeed(building), graphics.buildingDensity)) return false;
+		if (inMappedCoverage(building) || oceanAt(building)) return false;
+		const kind = geoScenery?.classify(building).category;
+		return !kind || kind === 'urban';
+	}
+
+	function poseActor(entry, time) {
+		const { actor, position } = entry;
+		const motion = time === null ? null : actorMotion(actor, time);
+		scratchQuaternion.setFromAxisAngle(yAxis, actor.yaw + (motion?.yaw || 0));
+		if (motion?.pitch) scratchQuaternion.multiply(scratchTurn.setFromAxisAngle(xAxis, motion.pitch));
+		scratchPosition.copy(position);
+		scratchPosition.y += motion?.lift || 0;
+		scratchScale.setScalar(actor.scale);
+		setInstance(actorMeshes[actor.kind], entry.slot, scratchPosition, scratchQuaternion, scratchScale);
+		if (entry.skin >= 0) setInstance(actorMeshes.personSkin, entry.skin, scratchPosition, scratchQuaternion, scratchScale);
+	}
+
+	// Livestock and villagers are laid out when scenery commits or the Animals & birds / People
+	// overrides change, outside scenery streaming. Density 0 skips generation entirely.
+	function layoutActors(distance) {
+		actorLayoutDistance = distance;
+		placedActors = [];
+		if (actorCacheRevision !== renderedSceneryRevision) {
+			actorCellCache.clear();
+			actorCacheRevision = renderedSceneryRevision;
+		}
+		const counts = Object.fromEntries(Object.keys(actorMeshes).map(kind => [kind, 0]));
+		const animalDensity = graphics.birdDensity || 0, peopleDensity = graphics.peopleDensity || 0;
+		if (world && origin && (animalDensity > 0 || peopleDensity > 0)) {
+			const start = Math.max(0, distance - 250);
+			const end = Math.min(world.path.length, distance + Math.min(1000, corridorAhead()));
+			const first = Math.floor(start / 80), last = Math.floor(end / 80);
+			for (const index of actorCellCache.keys()) if (index < first || index > last) actorCellCache.delete(index);
+			const roads = scenery?.userData.mappedRoadPositions || [];
+			const nearRoad = item => {
+				if (item.offset < 22 && activeCrossings.some(crossing => Math.abs(crossing.along - item.along) < 4)) return true;
+				if (!roads.length) return false;
+				const p = local(item, origin);
+				return roads.some(road => Math.hypot(road.x - p.x, road.z - p.z) < 9);
+			};
+			const { animals, people } = generateActors(world.path, start, end, themeAt, {
+				classify: geoScenery ? point => geoScenery.classify(point) : null,
+				isWater: oceanAt, isRoad: nearRoad, isBlocked: item => inCutting(item.along, item.offset),
+				keepAnchor: keepRegionalAnchor,
+				stations: world.stations.filter(station => !world.isTunnelAt(station.distance)),
+				sparse: highSpeed || graphics.sceneDetail < 0.9, cache: actorCellCache,
+				animalDensity, peopleDensity, tier: actorTier(), near: distance
+			});
+			for (const actor of [...animals, ...people]) {
+				const p = local(actor, origin);
+				const y = terrainStyle ? terrainField.heightAtPoint(actor) - 0.1 : -0.1;
+				const entry = { actor, position: new THREE.Vector3(p.x, y, p.z), slot: counts[actor.kind]++,
+					skin: actor.kind === 'person' ? counts.personSkin++ : -1 };
+				placedActors.push(entry);
+				poseActor(entry, null);
+				actorMeshes[actor.kind].setColorAt(entry.slot, scratchColour.setHex(actor.colour));
+				if (entry.skin >= 0) actorMeshes.personSkin.setColorAt(entry.skin, scratchColour.setHex(actor.skin));
+			}
+		}
+		for (const [kind, mesh] of Object.entries(actorMeshes)) {
+			mesh.count = counts[kind];
+			mesh.visible = mesh.count > 0;
+			mesh.instanceMatrix.needsUpdate = true;
+			if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+			if (mesh.count) mesh.computeBoundingSphere();
+		}
+	}
+
+	// Shared idle motion near the train at ≤10 Hz; skipped on Performance or with no actors.
+	function updateActors(timestamp, distance) {
+		if (!placedActors.length || !actorCaps(actorTier()).animate) return;
+		if (timestamp - actorAnimationAt < ACTOR_ANIMATION_INTERVAL_MS) return;
+		actorAnimationAt = timestamp;
+		const time = timestamp / 1000;
+		let moved = false;
+		for (const entry of placedActors) {
+			if (Math.abs(entry.actor.along - distance) > ACTOR_ANIMATION_RANGE_METRES) continue;
+			poseActor(entry, time);
+			moved = true;
+		}
+		if (moved) for (const mesh of actorLayer.children) if (mesh.count) mesh.instanceMatrix.needsUpdate = true;
 	}
 
 	function* rebuildScenery(distance, build) {
@@ -2399,7 +2582,11 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		for (const index of sceneryCellCache.keys()) if (index < first || index > last) sceneryCellCache.delete(index);
 		for (let index = first; index <= last; index++) {
 			if (!sceneryCellCache.has(index)) sceneryCellCache.set(index,
-				generateCorridorSceneryRange(world.path, index * 80, index * 80 + 79.99, sparse, themeAt, highSpeed ? 0.55 : 1));
+				generateCorridorSceneryRange(world.path, index * 80, index * 80 + 79.99, sparse, themeAt,
+					highSpeed ? 0.55 : 1, {
+						trees: graphics.treeDensity > 0,
+						buildings: graphics.buildingMode !== 'off'
+					}));
 			const chunk = sceneryCellCache.get(index);
 			for (const kind of Object.keys(generated)) {
 				generated[kind].push(...chunk[kind].filter(item => !oceanAt(
@@ -2407,7 +2594,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			}
 			yield;
 		}
-		if (mappedCoverage && geoScenery) {
+		if (graphics.treeDensity > 0 && mappedCoverage && geoScenery) {
 			const start = Math.max(mappedCoverage.start, first * 80);
 			const end = Math.min(mappedCoverage.end, (last + 1) * 80);
 			if (start <= end) generated.trees.push(...(yield* generateMappedWoodTrees(
@@ -2514,6 +2701,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		hillInstances.computeBoundingSphere();
 		rebuildGround(build.distance);
 		layoutSpectators(build.distance, activeCrossings, build.maintenance);
+		layoutActors(build.distance);
 		scene.add(scenery);
 		for (let i = passengerAnimations.length - 1; i >= 0; i--) {
 			const animation = passengerAnimations[i];
@@ -2581,6 +2769,46 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		routeSnapshot = { route: state.route, smooth: state.smoothRoute, platformCapacity, railScenery, manual };
 		cell = null;
 		terrainCell = null;
+		syncElevationSources(true);
+	}
+
+	// Real elevation: DEM tiles shape the land and the shared 2D/3D route profile sets the rail
+	// altitude, so the 3D track, the 2D map and the G-meter agree on height and grade.
+	function realElevationEnabled() {
+		return state.world3dEnvironment?.realElevation !== false;
+	}
+
+	function matchingProfile() {
+		const profile = realElevationEnabled() ? getRouteElevationProfile() : null;
+		if (!profile || !world || profile.route !== routeSnapshot?.route) return null;
+		return Math.abs(profile.length - world.path.length) < 1 ? profile : null;
+	}
+
+	function profileShiftNear(before, after) {
+		if (!before || !after) return before !== after;
+		const distance = world.distanceAt(state.index, state.progress);
+		for (let at = Math.max(0, distance - 3000); at <= Math.min(world.path.length, distance + 6000); at += 100) {
+			if (Math.abs(before.altitudeAt(at) - after.altitudeAt(at)) > 0.05) return true;
+		}
+		return false;
+	}
+
+	function syncElevationSources(force = false) {
+		if (!terrainField || !world) return;
+		const enabled = realElevationEnabled();
+		const dem = enabled ? getDemSource() : null;
+		const profile = enabled ? matchingProfile() : null;
+		const demRevision = dem ? dem.revision : -1;
+		const previous = elevationApplied;
+		if (!force && enabled === previous.enabled && profile === previous.profile && demRevision === previous.demRevision) return;
+		terrainField.setDemSource(dem);
+		terrainField.setRailProfile(profile);
+		elevationApplied = { enabled, profile, demRevision };
+		if (force || enabled !== previous.enabled || demRevision !== previous.demRevision || profileShiftNear(previous.profile, profile)) {
+			groundCoverKey = '';
+			terrainRevision++;
+			sceneryRevision++;
+		}
 	}
 
 	function updateCoast(nextCell) {
@@ -2679,6 +2907,37 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		postInfo = null;
 	}
 
+	function applyGraphicsOverrides() {
+		const key = JSON.stringify(normalizeGraphicsOverrides(state.world3dEnvironment?.graphicsOverrides));
+		if (key === lastGraphicsOverrideKey) return;
+		const previous = graphics;
+		graphics = currentGraphicsConfig(lastGraphicsQuality);
+		lastGraphicsOverrideKey = key;
+		state.graphicsQualityConfig = graphics;
+		qualityScale = graphics.pixelRatio;
+		renderer.setPixelRatio(highSpeed ? Math.min(qualityScale, 0.85) : qualityScale);
+		renderer.shadowMap.enabled = graphics.shadows;
+		sun.castShadow = graphics.shadows;
+		grassTexture.anisotropy = Math.min(graphics.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
+		satelliteTexture && (satelliteTexture.anisotropy = grassTexture.anisotropy);
+		if (!graphics.postProcessing) releasePostProcessing();
+		else postProcessing?.setPixelRatio(qualityScale);
+		groundCoverKey = '';
+		if (previous.treeDensity !== graphics.treeDensity ||
+			previous.buildingMode !== graphics.buildingMode ||
+			previous.buildingDensity !== graphics.buildingDensity) {
+			sceneryCellCache.clear();
+			cell = null;
+			sceneryRevision++;
+		}
+		if (previous.peopleDensity !== graphics.peopleDensity && spectatorLayoutState) {
+			layoutSpectators(spectatorLayoutState.distance, spectatorLayoutState.crossings, spectatorLayoutState.crews);
+		}
+		if ((previous.peopleDensity !== graphics.peopleDensity || previous.birdDensity !== graphics.birdDensity)
+			&& actorLayoutDistance !== null) layoutActors(actorLayoutDistance);
+		resize();
+	}
+
 	const sunScreen = new THREE.Vector3();
 	function projectedSun(direction) {
 		camera.getWorldDirection(scratchPosition);
@@ -2706,6 +2965,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 				applyGraphicsQuality(lastGraphicsQuality);
 				resize();
 			}
+			applyGraphicsOverrides();
 			updateRoute();
 			const deltaSeconds = lastTimestamp ? Math.max(0, Math.min(0.1, (timestamp - lastTimestamp) / 1000)) : 0;
 			const speedKmh = Math.max(0, Number(state.manualControlState?.isManualMode
@@ -2738,6 +2998,10 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			if (nextDetail !== terrainDetail) {
 				terrainDetail = nextDetail;
 				terrainRevision++;
+			}
+			if (timestamp - elevationSyncAt > 500) {
+				elevationSyncAt = timestamp;
+				syncElevationSources();
 			}
 			const nextGrass = normalizeGrassPattern(environment.grassPattern);
 			if (nextGrass !== grassPattern) {
@@ -2920,6 +3184,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			else if (snowMode === 'light') snowDepth = 0.35;
 			else if (snowMode === 'deep') snowDepth = 1;
 			else if (theme.biome.id === 'snow') snowDepth = 0.8;
+			else if (theme.biome.snowCover > 0) snowDepth = theme.biome.snowCover;
 			else if (isSnow) snowDepth = Math.min(1, snowDepth + deltaSeconds * 0.02);
 			else snowDepth = Math.max(0, snowDepth - deltaSeconds * 0.08);
 			groundSnow.material.opacity = Math.min(0.82, snowDepth * 0.85);
@@ -3053,8 +3318,13 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			const offshore = oceanAt(pose);
 			mountains.mesh.visible = !offshore;
 			updateGroundCover(distance, underground);
-			birds.update(effectsTime, camera.position, 0,
-				!underground && daylight > 0.05 && !/rain|drizzle|shower|thunder|storm|snow/i.test(weatherKey || ''));
+			const birdsVisible = graphics.birdDensity > 0 && !underground && daylight > 0.05 &&
+				!/rain|drizzle|shower|thunder|storm|snow/i.test(weatherKey || '');
+			if (birdsVisible) birds.update(effectsTime, camera.position, 0, true, graphics.birdDensity);
+			else {
+				birds.mesh.visible = false;
+				birds.mesh.count = 0;
+			}
 			const dusty = shouldRaiseDust(speedKmh, weatherKey, wetness, underground || offshore || snowDepth > 0.3 || theme.biome.id === 'snow');
 			const dustSources = [];
 			if (dusty) {
@@ -3069,6 +3339,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			dust.update(deltaSeconds, dustSources, dusty ? dustEmissionRate(speedKmh) * 0.6 : 0, theme.biome.dust, 0.25 + daylight * 0.75, pixelScale);
 			updateWetness(deltaSeconds, timestamp, underground);
 			updateSpectators(effectsTime, distance);
+			updateActors(timestamp, distance);
 			updatePassengerAnimations(timestamp, distance);
 			ensurePostProcessing();
 			renderer.info.reset();
@@ -3184,6 +3455,20 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	effects.patchScene(scene);
 	resize();
 	raf = requestAnimationFrame(render);
+	// The offline atlas loads once per session; automatic landscapes switch to regional themes
+	// as soon as it is decoded.
+	if (!getRegionalAtlas()) {
+		loadRegionalAtlas().then(atlas => {
+			if (!atlas || disposed) return;
+			mappedBiomeCells.clear();
+			terrainReliefCells.clear();
+			sceneryCellCache.clear();
+			groundCoverCache.clear();
+			groundCoverKey = '';
+			sceneryRevision++;
+			terrainRevision++;
+		});
+	}
 	return {
 		setMode(value) { mode = value; pointer = null; },
 		getGeographyWindow() {
@@ -3310,6 +3595,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			postDrawCalls: postInfo?.postCalls || 0,
 			postProcessing: !!postProcessing,
 			sunRays: !!postProcessing?.sunRaysEnabled,
+			shadows: renderer.shadowMap.enabled,
 			biome: theme.biome.id,
 			biomeChunkKm: normalizeBiomeChunkKm(state.world3dEnvironment?.biomeChunkKm),
 			highSpeedDetail: highSpeed,
@@ -3319,7 +3605,10 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			roads: scenery?.userData.roadCount || 0,
 			mappedRoads: scenery?.userData.mappedRoadCount || 0,
 			mappedWaterways: scenery?.userData.mappedWaterwayCount || 0,
-			mappedElevation: elevationGrids.size > 0,
+			mappedElevation: elevationGrids.size > 0 || (!!elevationApplied.enabled && getDemSource().size > 0),
+			demTiles: elevationApplied.enabled ? getDemSource().size : 0,
+			railProfile: !!terrainField?.hasRailProfile,
+			railAltitude: world && terrainField ? terrainField.railHeightAt(world.distanceAt(state.index, state.progress)) : 0,
 			mappedCoverageStart: mappedCoverage?.start ?? null,
 			streaming: streaming.stats(),
 			sceneryCachedCells: sceneryCellCache.size,
@@ -3327,6 +3616,11 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			textures: renderer.info.memory.textures,
 			season: theme.season,
 			groundCover: groundCoverCount,
+			birdCount: birds.mesh.count,
+			animals: Object.entries(actorMeshes).reduce((count, [kind, mesh]) => count + (kind.startsWith('person') ? 0 : mesh.count), 0),
+			villagers: actorMeshes.person.count,
+			reeds: groundCoverLayer.visible ? groundCoverMeshes.reed.count : 0,
+			regionalBuildings: scenery?.userData.regionalBuildingCount || 0,
 			rocks: rockCount,
 			trees: scenery?.userData.treeCount || 0,
 			signs: scenery?.userData.signCount || 0,
@@ -3408,6 +3702,8 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			dust.dispose();
 			Object.values(groundCoverMeshes).forEach(mesh => mesh.dispose());
 			Object.values(groundCoverModels).forEach(geometry => geometry.dispose());
+			Object.values(actorMeshes).forEach(mesh => mesh.dispose());
+			Object.values(actorModels).forEach(geometry => geometry.dispose());
 			spectatorMeshes.group.children.forEach(mesh => mesh.dispose());
 			spectatorArmGeometry.dispose();
 			sharedSceneryGeometries.forEach(geometry => geometry.dispose());

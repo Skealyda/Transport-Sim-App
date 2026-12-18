@@ -12,10 +12,15 @@
     "test:manual": "node scripts/manual-controls-regression.mjs",
     "test:3d": "node scripts/three-d-regression.mjs",
     "check:imports": "node scripts/check-imports.mjs",
+    "build:atlas": "node scripts/build-regional-atlas.mjs",
     "perf": "node scripts/perf-probe.mjs"
   },
   "devDependencies": {
+    "adm-zip": "^0.6.1",
+    "geotiff": "^3.1.0-beta.0",
     "playwright-core": "^1.65.1",
+    "pngjs": "^7.0.0",
+    "shapefile": "^0.6.6",
     "vite": "^6.4.6",
     "vite-plugin-pwa": "^1.1.0",
     "vitest": "^4.1.12"

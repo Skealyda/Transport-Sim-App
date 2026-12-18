@@ -67,6 +67,33 @@ describe('landscape themes', () => {
 		expect(seasonFor(january, 5)).toBe('summer');
 	});
 
+	it('uses the regional atlas for Automatic inside its coverage only', () => {
+		const zoneFor = lat => lat > 30 ? 'alpine' : 'ghats';
+		const atlas = {
+			inside: lat => lat >= 5 && lat <= 38,
+			sample: (lat, lng) => ({ zone: zoneFor(lat), cover: lng > 80 ? 'built' : 'tree', elevationBand: 2, settlement: lng > 80 ? 3 : 0, nearWater: false, coastal: false }),
+			zoneWeights: lat => [{ zone: zoneFor(lat), weight: 1 }]
+		};
+		const path = createRoutePath([{ lat: 12, lng: 75 }, { lat: 32, lng: 77 }, { lat: 50, lng: 77 }]);
+		const ghats = resolveRouteBiome(path, july, 'auto', 0, 25, [], atlas);
+		expect(ghats).toMatchObject({ source: 'atlas', zone: 'ghats', season: 'wet' });
+		expect(ghats.biome.id).toBe('ghats');
+		const alpineWinter = resolveRouteBiome(createRoutePath([{ lat: 32, lng: 77 }, { lat: 33, lng: 77 }]), january, 'auto', 0, 25, [], atlas);
+		expect(alpineWinter.biome.id).toBe('alpine');
+		expect(alpineWinter.biome.snowCover).toBeGreaterThan(0);
+		expect(resolveRouteBiome(path, july, 'auto', path.length, 25, [], atlas).source).toBeUndefined();
+		expect(resolveRouteBiome(path, july, 'desert', 0, 25, [], atlas).biome.id).toBe('desert');
+		expect(resolveRouteBiome(path, july, 'auto', 0, 25, ['urban'], atlas).biome.id).toBe('city');
+		const built = createRoutePath([{ lat: 19, lng: 85 }, { lat: 19.1, lng: 85 }]);
+		expect(resolveRouteBiome(built, july, 'auto', 0, 25, [], atlas).biome.id).toBe('city');
+		expect(normalizeBiomeSetting('deccan')).toBe('deccan');
+		expect(resolveBiome({ lat: 50, lng: 0 }, july, 'delta').biome.id).toBe('delta');
+		const punjab = { ...atlas, sample: () => ({ zone: 'thar', cover: 'crop', settlement: 1 }), zoneWeights: () => [{ zone: 'thar', weight: 1 }] };
+		expect(resolveRouteBiome(path, july, 'auto', 0, 25, [], punjab).biome.id).toBe('gangetic');
+		const thar = { ...punjab, sample: () => ({ zone: 'thar', cover: 'bare', settlement: 0 }) };
+		expect(resolveRouteBiome(path, july, 'auto', 0, 25, [], thar).biome.id).toBe('thar');
+	});
+
 	it('defines complete palettes and valid tree mixes for every theme', () => {
 		for (const id of BIOME_IDS) {
 			const biome = BIOMES[id];

@@ -41,7 +41,7 @@ export default defineConfig({
 				]
 			},
 			workbox: {
-				globPatterns: ['**/*.{js,css,html,json,svg,png,mp3,woff2}', '**/ocean-mask-*.bin'],
+				globPatterns: ['**/*.{js,css,html,json,svg,png,mp3,woff2}', '**/ocean-mask-*.bin', '**/regional-atlas-*.bin'],
 				navigateFallback: 'index.html',
 				cleanupOutdatedCaches: true,
 				maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,

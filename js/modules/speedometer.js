@@ -147,7 +147,8 @@ export function updateSpeedometer(speed = state.manualControlState.isManualMode
 		renderedLimit = '';
 	}
 
-	const limitSetting = state.manualControlState.isManualMode ? state.manualControlState.userDefinedMaxSpeed
+	const limitSetting = state.manualControlState.isManualMode && state.semiAutoMode ? state.manualControlState.targetSpeed
+		: state.manualControlState.isManualMode ? state.manualControlState.userDefinedMaxSpeed
 		: Number(document.getElementById('maxSpeedInput')?.value);
 	const limit = convertSpeed(limitSetting > 0 ? limitSetting : 0, imperial);
 	const limitKey = limit > 0 && limit < scale ? `${dialKey}:${limit.toFixed(1)}` : `${dialKey}:none`;

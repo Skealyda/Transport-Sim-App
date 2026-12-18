@@ -2336,6 +2336,49 @@ button:disabled {
     font-size: 14px;
 }
 
+#joystickSettingsSection .instrument-setting {
+    grid-template-columns: minmax(0, 1fr);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+#joystickSettingsSection :is(button, select, input[type="range"], label:has(input)) {
+    min-height: 44px;
+    min-width: 0;
+    cursor: pointer;
+}
+#joystickSettingsSection input { accent-color: #10b981; }
+#joystickSettingsSection button {
+    padding: 6px 10px;
+    background: #1e324b;
+    border: 1px solid #446285;
+    font-size: 13px;
+    transform: none;
+}
+#joystickSettingsSection button:is(:hover, [aria-pressed="true"]) { border-color: #67e8f9; }
+#joystickSettingsSection button:disabled { opacity: .65; cursor: default; }
+#joystickSettingsSection .gamepad-options,
+#trainGamepadBindings > div,
+#joystickSettingsSection label:has(input) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+#joystickSettingsSection .gamepad-options,
+#trainGamepadBindings > div { justify-content: space-between; }
+#trainGamepadBindings { display: grid; gap: 6px; }
+#trainGamepadBindings button { flex: 1; }
+#trainGamepadPreview {
+    padding: 10px;
+    border-radius: 6px;
+    background: #0b1627;
+    color: #67e8f9;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+#joystickSettingsSection #trainGamepadWarning { color: #fcd34d; }
+#trainGamepadWarning:empty, #trainGamepadHaptics:empty { display: none; }
+
 .settings-purpose-layout { display: grid; gap: 10px; }
 .settings-purpose-section { border: 1px solid rgba(148,163,184,.17); border-radius: 10px; background: rgba(9,16,30,.58); overflow: hidden; }
 .settings-purpose-section > summary { padding: 12px 14px; color: #f1f5f9; background: rgba(30,41,59,.5); cursor: pointer; font-size: 13px; font-weight: 700; list-style: none; }
@@ -2594,8 +2637,18 @@ button:disabled {
  }
 
  .mode-toggle input[type="radio"] {
-     display: none;
+     position: absolute;
+     opacity: 0;
+     pointer-events: none;
  }
+
+ .mode-toggle input:focus-visible + label { outline: 2px solid #7dd3fc; }
+ #simulateDialog #trainJourney[hidden],
+ #trainJourney[hidden] + #drivingChoice #trainChoiceHint,
+ #trainJourney:not([hidden]) + #drivingChoice :is(label[for="careerMode"], .toggle-icon) { display: none; }
+ #trainJourney:not([hidden]) + #drivingChoice .mode-toggle { grid-template-columns: repeat(3, 1fr); }
+ #trainJourney:not([hidden]) + #drivingChoice .toggle-option { padding: 12px 2px; }
+ #trainChoiceHint { font-size: 13px; line-height: 1.4; margin-top: 8px; color: #bae6fd; }
 
  .toggle-option {
      display: flex;
@@ -6081,7 +6134,7 @@ body.cockpit {
     background: none;
 }
 .map-credits .ol-attribution ul { color: inherit; font: inherit; text-shadow: none; }
-.map-credits .ol-attribution ul, #world3dImageryAttribution, #world3dOsmAttribution {
+.map-credits .ol-attribution ul, #world3dImageryAttribution, #world3dOsmAttribution, #world3dElevationAttribution, #world3dAtlasAttribution {
     padding: 1px 4px; background: rgba(8, 15, 25, .92);
 }
 .map-credits a { pointer-events: auto; }
@@ -6094,7 +6147,7 @@ body.cockpit {
 #world3dMiniMapAttribution:not([hidden]):has(.esri-branding) ~ #world3dAttribution .esri-branding,
 #world3dMiniMapAttribution:not([hidden]):has(.esri-imagery-sources) ~ #world3dAttribution #world3dImageryAttribution { display: none; }
 @media (max-width: 768px), (max-height: 480px) {
-    .esri-source-names { display: none; }
+    .esri-source-names, .map-credits .credit-detail { display: none; }
     .esri-source-details { display: inline-block; }
     .esri-source-details summary {
         padding: 4px; cursor: pointer; pointer-events: auto;
@@ -6178,15 +6231,16 @@ body.cockpit {
 .cockpit .dial-lcd { fill: #0f1e14; stroke: #ffffff1f; stroke-width: 1; }
 .cockpit .dial-odometer { fill: #7dff9a; text-anchor: middle; font: 600 11px Consolas, 'Courier New', monospace; font-variant-numeric: tabular-nums; }
 .cockpit .dial-brand { fill: #5f7389; text-anchor: middle; font: 600 7px 'Segoe UI', sans-serif; letter-spacing: 0.24em; }
-/* G-meter: friction circle on the left, value / phase / comfort bar on the right. */
+/* G-meter: friction circle on the left, value / phase / comfort bar / terrain on the right. */
 .cockpit .gforce-panel {
-    top: auto; bottom: 116px; right: 16px; width: 188px; height: 76px;
+    top: auto; bottom: 116px; right: 16px; width: 188px; height: 88px;
     display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px !important;
     --g-accent: #3ef0a1;
 }
 .cockpit:has(.speed-panel:not([data-speedometer-mode="digital"])) .gforce-panel { bottom: 196px; }
 .cockpit .gforce-panel[data-g-phase="braking"] { --g-accent: #ff9b5e; }
 .cockpit .gforce-panel[data-g-phase="curve"] { --g-accent: #65d9f3; }
+.cockpit .gforce-panel:is([data-g-phase="climb"], [data-g-phase="descent"]) { --g-accent: #c9a2ff; }
 .cockpit .gforce-panel[data-g-level="caution"], .cockpit .gforce-panel[data-g-over-limit="true"] { --g-accent: #ffc443; }
 .cockpit .gforce-panel[data-g-level="warning"] { --g-accent: #ff7a3d; }
 .cockpit .gforce-panel[data-g-level="extreme"] { --g-accent: #ff3b3b; }
@@ -6207,6 +6261,8 @@ body.cockpit {
 .cockpit .gmeter-unit { font: 600 12px/1 'Segoe UI', sans-serif; color: var(--cockpit-muted); }
 .cockpit .gmeter-phase { font: 700 9px/1.2 'Segoe UI', sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: var(--g-accent); transition: color 0.3s; }
 .cockpit .gmeter-comfort { position: relative; height: 4px; border-radius: 2px; background: #ffffff14; overflow: hidden; margin-top: 2px; }
+.cockpit .gmeter-terrain { display: flex; justify-content: space-between; gap: 4px; font: 600 9px/1.2 'Segoe UI', sans-serif; color: var(--cockpit-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cockpit .gmeter-terrain[data-known="false"] { opacity: 0.55; }
 .cockpit .gforce-panel .gforce-fill {
     position: absolute; inset: 0 auto 0 0; height: 100% !important; width: 0; border-radius: 2px;
     background: var(--g-accent) !important; box-shadow: none !important; animation: none !important;
@@ -6318,9 +6374,10 @@ body.cockpit {
 @container (max-width: 900px) {
     .cockpit .speed-panel { width: 156px; }
     .cockpit #hudContainer .speed-panel:is([data-speedometer-mode="analog"], [data-speedometer-mode="combined"]) { width: 148px !important; height: 148px !important; }
-    .cockpit .gforce-panel { width: 156px; height: 66px; gap: 8px; }
+    .cockpit .gforce-panel { width: 156px; height: 78px; gap: 8px; }
     .cockpit .gmeter { width: 50px; height: 50px; }
     .cockpit .gforce-panel .gforce-value { font-size: 19px !important; }
+    .cockpit .gmeter-terrain { font-size: 8px; gap: 3px; }
     .cockpit:has(.speed-panel:not([data-speedometer-mode="digital"])) .gforce-panel { bottom: 172px; }
     .cockpit .weather-panel { width: 168px; }
     .cockpit .weather-row { font-size: 10px; gap: 6px; }
@@ -6358,7 +6415,7 @@ body.cockpit {
     .cockpit .speed-panel:not([data-speedometer-mode="digital"]) .instrument-label { display: none; }
     .cockpit .gforce-panel { right: 8px; top: auto; bottom: 118px; width: 92px; height: 32px; gap: 5px; padding: 3px 6px 3px 3px !important; }
     .cockpit .gmeter { width: 26px; height: 26px; }
-    .cockpit .gmeter-tag, .cockpit .gmeter-ring.faint, .cockpit .gmeter-comfort, .cockpit .gforce-panel .gforce-label { display: none; }
+    .cockpit .gmeter-tag, .cockpit .gmeter-ring.faint, .cockpit .gmeter-comfort, .cockpit .gmeter-terrain, .cockpit .gforce-panel .gforce-label { display: none; }
     .cockpit .gmeter-readout { gap: 0; }
     .cockpit .gforce-panel .gforce-value { font-size: 13px !important; }
     .cockpit .gmeter-unit { font-size: 9px; }
@@ -6839,7 +6896,7 @@ body.world3d-cab-automatic .world3d-cab-stat-screen { grid-row: auto; }
 .world3d-cab-dashboard :is(button, input):focus-visible { outline: 2px solid #b4ffff; outline-offset: 2px; }
 .world3d-cab-dashboard :disabled { opacity: .45; cursor: not-allowed; }
 .world3d-cab-gps { display: grid; min-width: 0; border-radius: 5px; overflow: hidden; border: 1px solid #42616b; }
-.world3d-cab-minimap-frame { position: relative; min-width: 0; aspect-ratio: 1.85; background: #13242c; }
+.world3d-cab-minimap-frame { position: relative; width: 100%; min-width: 0; aspect-ratio: 1.85; background: #13242c; }
 .world3d-cab-minimap { width: 100%; height: 100%; background: repeating-linear-gradient(0deg, transparent, transparent 23px, #253b44 24px), repeating-linear-gradient(90deg, transparent, transparent 23px, #253b44 24px); }
 .world3d-cab-guidance { display: grid; gap: 1px; padding: 3px 5px; min-width: 0; background: #0a1b24; }
 .world3d-minimap-zoom { position: absolute; right: 3px; top: 3px; display: grid; gap: 2px; }
@@ -7124,4 +7181,153 @@ body:is(.world3d-cab-view, .world3d-passenger-view).world3d-ui-active .world3d-m
     .world3d-mobile-utilities button { min-height: 32px; }
     .world3d-mobile-readout > div:first-child { font-size: 26px; }
     .world3d-mobile-drive p { display: none; }
+}
+
+/* One driver desk for the map, fullscreen and every train camera. */
+body.train-driver #manualControlPanel,
+#trainDashboard[hidden], #trainDashboard [hidden],
+body:is(.train-gamepad-active, .world3d-controls-hidden) #trainDashboard .train-driving { display: none !important; }
+#trainDashboard {
+    position: absolute; z-index: 1100; right: max(1vw, env(safe-area-inset-right)); bottom: max(1vw, env(safe-area-inset-bottom));
+    display: grid; grid-template-columns: minmax(0, 1fr) 78px; gap: 8px;
+    width: min(47vw, 292px); max-height: calc(100% - 24px); padding: 10px;
+    box-sizing: border-box; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain;
+    color: #f4f8ff; background: #101e30f7; border: 1px solid #45647f; border-radius: 14px;
+    box-shadow: 0 8px 32px #02091466; font: 600 14px/1.25 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums; user-select: none;
+}
+@media (min-width: 1080px) {
+    #map:not(.is-3d) #trainDashboard { right: 220px; }
+}
+body.train-driver .fullscreen-exit-btn { bottom: auto !important; top: 12px; }
+#trainDashboard .train-session, #trainDashboard .train-actions {
+    grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px;
+}
+#trainDashboard .train-session { grid-template-columns: 1fr 1fr 44px; }
+#trainDashboard button {
+    min-width: 44px; min-height: 44px; margin: 0; padding: 3px; cursor: pointer; touch-action: manipulation;
+    border: 1px solid #537494; border-radius: 8px; background: #243d56; color: #fff;
+    font: inherit; text-shadow: none; box-shadow: none; transform: none;
+}
+#trainDashboard button[aria-pressed="true"] { background: #115550; border-color: #58d6c9; }
+#trainDashboard button:active { background: #42627c; }
+#trainDashboard :focus-visible { outline: 3px solid #ffcf71; outline-offset: 1px; }
+#trainDashboard :is(button:disabled, [aria-disabled="true"]) { cursor: not-allowed; opacity: .55; }
+#trainDashboard #trainCompact { font-size: 20px; }
+#trainDashboard .train-instruments {
+    display: grid; align-content: center; gap: 4px; min-width: 0; padding: 8px;
+    background: #081422; border-radius: 9px; color: #b8d2e8;
+}
+#trainDashboard .train-instruments > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#trainDashboard :is(#trainMode, #trainEffort) { color: #81e8db; }
+#trainDashboard #trainSpeed { color: #fff; font-size: 34px; line-height: 1.1; letter-spacing: -.04em; }
+#trainDashboard .train-cap, #trainDashboard #trainAssistance { color: #ffcf71; }
+#trainDashboard #trainNextStop { color: #fff; }
+#trainDashboard #trainNextStop::before { content: '→ '; color: #81e8db; }
+#trainDashboard #trainAssistance { min-height: 1.25em; white-space: normal; }
+#trainDashboard #trainLever {
+    position: relative; display: flex; flex-direction: column; justify-content: space-between;
+    align-items: center; min-height: 185px; padding: 4px 0;
+    border-radius: 9px; border: 1px solid #537494; color: #86f4d5;
+    background: linear-gradient(#155750, #15323a 46%, #283443 46% 54%, #462827 54%, #843c32);
+    cursor: ns-resize; touch-action: none; -webkit-touch-callout: none;
+}
+#trainDashboard #trainLever::before {
+    content: ''; position: absolute; inset: 20px calc(50% - 3px); border-radius: 4px; background: #06121e;
+}
+#trainDashboard #trainLever > :last-child { color: #ffdbbb; }
+#trainDashboard .train-detent {
+    position: absolute; top: 50%; transform: translateY(-50%); width: 100%; text-align: center;
+    background: #c9daeb; color: #102030; font-size: 11px; font-weight: 800;
+}
+#trainDashboard #trainGrip {
+    position: absolute; inset: calc(38px + var(--train-position, .5) * (100% - 76px)) 4px auto;
+    transform: translateY(-50%); padding: 7px 0; text-align: center;
+    background: #f1f7fc; color: #091726; border-radius: 6px; border-bottom: 4px solid #849fb6;
+    box-shadow: 0 2px 6px #0007; pointer-events: none;
+}
+#trainDashboard #trainCruise:has(+ [hidden]) { grid-column: 1 / -1; }
+#trainDashboard #trainEmergency {
+    grid-column: 1 / -1; margin-top: 4px; background: #922832; border-color: #ff9292; font-weight: 750;
+}
+#trainDashboard .train-key-hint { grid-column: 1 / -1; font-size: 12px; text-align: center; color: #bad0e4; }
+#trainDashboard kbd { font: inherit; font-size: .85em; padding: 0 3px; border: 1px solid #ffffff80; border-radius: 3px; }
+#trainDashboard.is-compact { width: min(47vw, 206px); grid-template-columns: minmax(0, 1fr) 60px; font-size: 12px; padding: 5px; gap: 4px; }
+#trainDashboard.is-compact :is(kbd, .train-key-hint) { display: none; }
+#trainDashboard.is-compact #trainLever { min-height: 145px; }
+#trainDashboard.is-compact .train-instruments { padding: 4px; gap: 2px; }
+#trainDashboard.is-compact #trainSpeed { font-size: 26px; }
+body:is(.train-gamepad-active, .world3d-controls-hidden) #trainDashboard .train-instruments { grid-column: 1 / -1; }
+
+/* Cab equipment stays available when the driver uses a gamepad or hides the lever. */
+#world3dMobileDrive .world3d-cab-driver { grid-template-columns: minmax(0, 1fr); }
+#world3dMobileDrive .world3d-cab-stat-screen { grid-row: auto; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+#world3dMobileDrive .world3d-cab-utilities { grid-template-columns: 1fr 1fr; }
+#world3dMobileDrive .world3d-cab-utilities button { min-height: 44px; }
+#world3dMobileDrive .world3d-cab-navigation:has([data-cab-display][hidden]) { display: none; }
+body.train-driver #world3dMobileDrive, body:has(#trainStationBoard) #world3dMobileDrive {
+    grid-template-columns: minmax(0, 175px) minmax(0, 196px);
+    left: 50%; right: auto; width: min(375px, 28vw); transform: translateX(-50%); gap: 4px;
+}
+body.train-driver #world3dMobileDrive .world3d-cab-minimap-frame { aspect-ratio: 2.35; min-height: 58px; }
+body.world3d-cab-automatic #world3dMobileDrive .world3d-cab-minimap-frame { aspect-ratio: 1; }
+body.train-driver #world3dMobileDrive .world3d-cab-readout strong { font-size: 26px; }
+body.train-driver #world3dControls:has(.world3d-headlamp[open]) { z-index: 1200; }
+@media (max-width: 768px), (max-height: 560px) {
+    #trainDashboard, #trainDashboard.is-compact {
+        grid-template-columns: minmax(0, 1fr) 58px; padding: 4px; gap: 4px; font-size: 12px;
+        border-radius: 10px; max-height: calc(100% - 64px - env(safe-area-inset-top));
+    }
+    #trainDashboard :is(.train-session, .train-actions) { gap: 3px; }
+    #trainDashboard :is(kbd, .train-key-hint) { display: none; }
+    #trainDashboard .train-instruments { gap: 2px; padding: 4px; }
+    #trainDashboard #trainSpeed { font-size: 25px; }
+    #trainDashboard #trainLever { min-height: 150px; }
+    #trainDashboard #trainEmergency { margin-top: 2px; }
+}
+@media (max-width: 360px) {
+    #trainDashboard, #trainDashboard.is-compact { font-size: 11px; grid-template-columns: minmax(0, 1fr) 50px; }
+}
+@media (orientation: landscape) {
+    body.train-driver #map.is-3d #trainDashboard { max-width: 34vw; }
+    body.train-driver:not(:has(#trainStationBoard)) #world3dMobileDrive {
+        left: 1vw; width: min(375px, 47vw); transform: none;
+    }
+    body.world3d-cab-automatic:has(#trainStationBoard) #world3dMobileDrive { left: auto; right: 1vw; transform: none; }
+}
+@media (orientation: landscape) and (max-width: 960px) {
+    #world3dMobileDrive .world3d-cab-pod { padding: 2px; gap: 2px; }
+    #world3dMobileDrive .world3d-cab-title { display: none; }
+    #world3dMobileDrive .world3d-cab-utilities button { padding: 0; font-size: 10px; }
+    #world3dMobileDrive .world3d-cab-stats { font-size: 9px; }
+}
+@media (orientation: portrait) {
+    body.train-driver #world3dMobileDrive, body:has(#trainStationBoard) #world3dMobileDrive {
+        width: min(47vw, 310px); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        left: 1vw; bottom: max(28px, env(safe-area-inset-bottom)); transform: none;
+    }
+    body:has(#trainStationBoard) #world3dMobileDrive { bottom: 56dvh; }
+    #world3dMobileDrive .world3d-cab-pod { padding: 2px; gap: 2px; }
+    #world3dMobileDrive .world3d-cab-utilities button { padding: 0; font-size: 10px; }
+    #world3dMobileDrive .world3d-cab-title { display: none; }
+    #world3dMobileDrive .world3d-cab-stat-screen { grid-template-columns: minmax(0, 1fr); padding: 2px; gap: 2px; }
+    #world3dMobileDrive .world3d-cab-readout { flex-direction: row; }
+    #world3dMobileDrive .world3d-cab-readout strong { font-size: 20px; }
+    body.train-driver #world3dMobileDrive .world3d-cab-minimap-frame { min-height: 90px; aspect-ratio: auto; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+    #trainDashboard, #trainDashboard.is-compact {
+        width: min(47vw, 292px); font-size: 11px; grid-template-columns: minmax(0, 1fr) 54px;
+        gap: 3px; padding: 3px; bottom: max(4px, env(safe-area-inset-bottom));
+    }
+    #trainDashboard .train-instruments { grid-template-columns: 1fr 1fr; align-items: baseline; gap: 1px; }
+    #trainDashboard #trainSpeed { font-size: 19px; }
+    #trainDashboard #trainMode, #trainDashboard #trainCompact { display: none; }
+    #trainDashboard .train-session { grid-template-columns: 1fr 1fr; }
+    #trainDashboard #trainAssistance, #trainDashboard #trainEffort { grid-column: 1 / -1; }
+    #trainDashboard #trainLever { grid-column: 2; grid-row: 1 / 4; }
+    #trainDashboard .train-session, #trainDashboard .train-actions { grid-column: 1; }
+    body:is(.train-gamepad-active, .world3d-controls-hidden) #trainDashboard .train-session { grid-column: 1 / -1; }
+    body.train-driver #world3dControls { right: 36vw; top: calc(50px + env(safe-area-inset-top)); }
+    body.train-driver .world3d-quick-environment { max-width: 100%; box-sizing: border-box; }
 }

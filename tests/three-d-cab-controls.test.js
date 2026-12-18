@@ -96,7 +96,23 @@ describe('3D locomotive cab controls', () => {
 		state.currentDisplaySpeed = 0;
 		state.manualControlState.currentSpeed = 86;
 		state.manualControlState.autopilotActive = true;
-		expect(buildCabTelemetry(state)).toMatchObject({ speed: 0, mode: 'SEMI-AUTO' });
+		expect(buildCabTelemetry(state)).toMatchObject({ speed: 0, mode: 'AUTO' });
+	});
+
+	it('shows the effective limit, active protection and applied effort in Semi-Auto at rest', () => {
+		const state = testState();
+		state.semiAutoMode = true;
+		state.careerMode = true;
+		state.currentDisplaySpeed = 90;
+		state.timeCalculations = { timeToNextStop: 420 };
+		Object.assign(state.manualControlState, {
+			currentSpeed: 0, targetSpeed: 0, demand: 100, acceleration: 0, brakeLevel: 75, assistance: 'Station braking'
+		});
+		expect(buildCabTelemetry(state)).toMatchObject({
+			speed: 0, limit: 0, mode: 'SEMI-AUTO', power: 0, brake: 75, assistance: 'Station braking', eta: '--'
+		});
+		state.manualControlState.isPaused = true;
+		expect(buildCabTelemetry(state).mode).toBe('PAUSED');
 	});
 
 	it('keeps a stopped manual train at zero and ignores stale automatic ETA and smooth distances', () => {
@@ -110,7 +126,7 @@ describe('3D locomotive cab controls', () => {
 		expect(buildCabTelemetry(state)).toMatchObject({ eta: '30m 0s', speed: 45 });
 		state.index = 2;
 		state.progress = 1;
-		expect(buildCabTelemetry(state)).toMatchObject({ distanceKm: 0, eta: '--' });
+		expect(buildCabTelemetry(state)).toMatchObject({ distanceKm: 0, eta: '--', nextStop: 'End of line' });
 	});
 
 	it('centres straight routes inside the navigation screen instead of behind its bottom bezel', () => {
@@ -146,12 +162,12 @@ describe('3D locomotive cab controls', () => {
 		}
 	});
 
-	it('keeps raycast actions and drag/wheel contracts while animating bounded cab resources', () => {
+	it('routes raycast actions and a spring-return lever through the train actions', () => {
 		const surfaces = canvasDocument();
 		const camera = new THREE.PerspectiveCamera(57, 1.6, 0.1, 100);
 		const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 500 }) };
 		const state = testState();
-		const actions = Object.fromEntries(['limit', 'power', 'brake', 'doors', 'horn', 'emergency', 'autopilot', 'wipers']
+		const actions = Object.fromEntries(['drive', 'toggleCruise', 'doors', 'horn', 'emergency', 'autopilot', 'wipers']
 			.map(name => [name, vi.fn()]));
 		const cab = createCabControls(THREE, camera, canvas, state, actions);
 		cab.resize(camera.aspect);
@@ -182,7 +198,7 @@ describe('3D locomotive cab controls', () => {
 			return cab.getControlScreenPosition(action);
 		}
 
-		for (const action of ['doors', 'horn', 'emergency', 'autopilot']) {
+		for (const action of ['doors', 'horn', 'emergency', 'autopilot', 'toggleCruise']) {
 			expect(cab.pointerDown(point(action))).toBe(true);
 			expect(actions[action]).toHaveBeenCalledOnce();
 		}
@@ -195,8 +211,6 @@ describe('3D locomotive cab controls', () => {
 		expect(cab.toggleDisplays(true)).toBe(true);
 
 		const wiper = camera.getObjectByName('locomotive-cab-desk').getObjectByName('cab-wiper');
-		const powerController = camera.getObjectByName('locomotive-cab-desk').getObjectByName('power-controller');
-		expect(powerController.scale.x).toBeCloseTo(0.58);
 		cab.update(1000, true);
 		const initialAngle = wiper.rotation.z;
 		cab.update(1500, true);
@@ -204,21 +218,19 @@ describe('3D locomotive cab controls', () => {
 		expect(cab.toggleWipers()).toBe(false);
 		expect(actions.wipers).toHaveBeenLastCalledWith(false);
 
-		const limit = point('limit');
-		expect(cab.wheel({ ...limit, deltaY: -1 })).toBe(true);
-		expect(actions.limit).toHaveBeenCalledWith(105);
-		expect(cab.pointerDown(limit)).toBe(true);
-		cab.pointerMove({ ...limit, clientY: limit.clientY - 80 });
-		expect(actions.limit).toHaveBeenLastCalledWith(120);
-		cab.pointerUp();
-		for (const action of ['power', 'brake']) {
-			const start = point(action);
-			state.manualControlState[action === 'power' ? 'acceleration' : 'brakeLevel'] = 0;
+		const start = point('drive');
+		expect(point('limit')).toBeNull();
+		expect(cab.wheel({ ...start, deltaY: -1 })).toBe(false);
+		for (const [offset, effort] of [[-40, 50], [40, -50], [125, -100]]) {
 			expect(cab.pointerDown(start)).toBe(true);
-			cab.pointerMove({ ...start, clientY: start.clientY - 80 });
-			expect(actions[action]).toHaveBeenLastCalledWith(50);
+			cab.pointerMove({ ...start, clientY: start.clientY + offset });
+			expect(actions.drive).toHaveBeenLastCalledWith(effort);
 			cab.pointerUp();
+			expect(actions.drive).toHaveBeenLastCalledWith(0);
 		}
+		state.careerMode = true;
+		expect(cab.pointerDown(point('autopilot'))).toBe(false);
+		expect(actions.autopilot).toHaveBeenCalledOnce();
 
 		const resources = cab.getResourceCounts();
 		for (let index = 0; index < 20; index++) {
@@ -228,7 +240,7 @@ describe('3D locomotive cab controls', () => {
 		expect(cab.getResourceCounts()).toEqual(resources);
 		expect(resources.geometries).toBeLessThan(30);
 		expect(resources.materials).toBeLessThan(30);
-		expect(resources.interactive).toBe(11);
+		expect(resources.interactive).toBe(9);
 
 		cab.dispose();
 		expect(camera.children).toHaveLength(0);
@@ -351,25 +363,25 @@ describe('3D locomotive cab controls', () => {
 		cab.dispose();
 	});
 
-	it('projects flush slider targets with canvas offsets and leaves projection free of control side effects', () => {
+	it('projects the demand lever independently of applied traction without control side effects', () => {
 		canvasDocument();
 		const camera = new THREE.PerspectiveCamera(57, 1.6, 0.1, 100);
 		const canvas = { getBoundingClientRect: () => ({ left: 37, top: 61, width: 800, height: 500 }) };
-		const actions = { power: vi.fn() };
+		const actions = { drive: vi.fn() };
 		const state = testState();
 		const cab = createCabControls(THREE, camera, canvas, state, actions);
 		cab.resize(camera.aspect);
 		cab.update(0, true);
-		const initial = cab.getControlScreenPosition('power');
+		const initial = cab.getControlScreenPosition('drive');
 		expect(cab.getControlScreenPosition('unknown')).toBeNull();
-		expect(actions.power).not.toHaveBeenCalled();
-		state.manualControlState.acceleration = 100;
+		expect(actions.drive).not.toHaveBeenCalled();
+		state.manualControlState.demand = 100;
 		cab.update(100, true);
-		const next = cab.getControlScreenPosition('power');
+		const next = cab.getControlScreenPosition('drive');
 		expect(next.clientX).toBeCloseTo(initial.clientX);
 		expect(next.clientY).toBeLessThan(initial.clientY);
 		expect(cab.pointerDown(next)).toBe(true);
-		const slider = camera.getObjectByName('power-controller');
+		const slider = camera.getObjectByName('drive-controller');
 		expect(slider.rotation.z).toBe(0);
 		expect(slider.children[0].geometry.type).toBe('BoxGeometry');
 		cab.dispose();

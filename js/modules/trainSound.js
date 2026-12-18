@@ -1625,8 +1625,10 @@ export function soundHorn(kind = 'depart') {
 /** Close doors, then sound the departure horn. Resolves when the train may move. */
 export async function prepareTrainDeparture() {
 	if (!active) return;
+	const token = journeyToken;
 	setStationAmbience(false);
 	await playDoorSequence(false);
+	if (!active || token !== journeyToken) return;
 	const hornSec = soundHorn('depart');
 	await new Promise(resolve => setTimeout(resolve, Math.min(hornSec, 0.8) * 1000));
 }
@@ -1634,11 +1636,12 @@ export async function prepareTrainDeparture() {
 // Arrival: air-brake release, then doors, then the platform fades in.
 export function trainArrived() {
 	if (!active || !ensureGraph()) return;
+	const token = journeyToken;
 	updateTrainAudio(0, 0.05);
 	playBrakeRelease();
 	silenceRolling(0.1);
 	setTimeout(() => {
-		if (!active) return;
+		if (!active || token !== journeyToken) return;
 		playDoorSequence(true);
 		setStationAmbience(true);
 	}, 1300);

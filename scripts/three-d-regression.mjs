@@ -24,6 +24,12 @@ async function exercise(viewport) {
 	const errors = [];
 	const requests = [];
 	page.on('pageerror', error => errors.push(error.message));
+	page.on('console', message => {
+		if (message.type() === 'error' && message.text().includes('manual animation loop')) {
+			errors.push(message.text());
+			console.error(message.text());
+		}
+	});
 	page.on('dialog', async dialog => { errors.push(dialog.message()); await dialog.dismiss(); });
 	page.on('request', request => requests.push(request.url()));
 	await page.route('**/api/interpreter', route => route.fulfill({ json: { elements: [] } }));
@@ -104,7 +110,7 @@ async function exercise(viewport) {
 		await page.waitForFunction(() => !window.state.world3D.getStats().terrainStyle);
 		assert.ok(await page.locator('#world3dContainer canvas').isVisible());
 		assert.ok(await page.locator('#hudContainer').isVisible());
-		assert.ok(await page.locator('#manualControlPanel').isVisible());
+		assert.ok(await page.locator('#trainDashboard').isVisible());
 		assert.match(await page.locator('#world3dStatus').textContent(), /route geography|satellite ground|mapped features/i);
 		assert.match(await page.locator('#world3dStatus').getAttribute('title'), /loads automatically|features are used/i);
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().stationCount), 3);
@@ -202,32 +208,30 @@ async function exercise(viewport) {
 			assert.ok(await page.locator('#world3dMobileDrive').isVisible(), 'front-facing dashboard controls are available by default');
 			assert.ok(!(await page.locator('#world3dMobileHud').isVisible()), 'windshield stays clear of floating HUDs');
 			await page.locator('#world3dMobileAssist').click();
-			assert.ok(!(await page.locator('#world3dCabPower').isVisible()), 'Drive can hide only the controls');
+			assert.ok(!(await page.locator('#trainLever').isVisible()), 'Drive can hide only the controls');
 			await page.locator('#world3dMobileAssist').click();
-			assert.ok(await page.locator('#world3dCabPower').isVisible(), 'Drive restores the 2D controls');
+			assert.ok(await page.locator('#trainLever').isVisible(), 'Drive restores the 2D controls');
 			assert.ok(!(await page.locator('#manualControlPanel').isVisible()), 'mobile assist does not also open the desktop driving dock');
 			await page.locator('#world3dMobileHudToggle').click();
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), false);
 			await page.locator('#world3dMobileHudToggle').click();
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), true);
-			await page.locator('#world3dMobileLimitUp').click();
-			assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 10);
-			await page.locator('[data-drive-mode="power"]').click();
-			assert.equal(await page.evaluate(() => window.state.manualControlState.acceleration), 55);
-			await page.locator('[data-drive-mode="brake"]').click();
-			assert.equal(await page.evaluate(() => window.state.manualControlState.brakeLevel), 100);
+			await page.keyboard.down('w');
+			await page.waitForFunction(() => window.state.manualControlState.currentSpeed > 0);
+			await page.keyboard.up('w');
+			await page.keyboard.down('s');
 			await page.waitForFunction(() => window.state.manualControlState.currentSpeed === 0);
-			await page.locator('[data-drive-mode="coast"]').click();
-			assert.equal(await page.evaluate(() => window.state.manualControlState.brakeLevel), 0);
+			await page.keyboard.up('s');
+			assert.equal(await page.evaluate(() => window.state.manualControlState.demand), 0);
 			await page.locator('#world3dMobileWiper').click();
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().wipers), true);
 			await page.locator('#world3dMobileWiper').click();
-			await page.locator('#world3dMobileDoors').click();
+			await page.locator('#trainDoors').click();
 			assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), true);
-			await page.locator('#world3dMobileDoors').click();
-			await page.locator('#world3dMobileAutopilot').click();
+			await page.locator('#trainDoors').click();
+			await page.locator('#trainAutopilot').click();
 			assert.equal(await page.evaluate(() => window.state.manualControlState.autopilotActive), true);
-			await page.locator('#world3dMobileAutopilot').click();
+			await page.locator('#trainAutopilot').click();
 			const initialFov = await page.evaluate(() => window.state.world3D.getStats().cameraFov);
 			await page.locator('#world3dMobileZoomIn').click();
 			assert.ok(await page.evaluate(value => window.state.world3D.getStats().cameraFov < value, initialFov));
@@ -238,10 +242,10 @@ async function exercise(viewport) {
 				assert.ok(point, `physical ${action} control is visible`);
 				return { x: point.clientX, y: point.clientY };
 			};
-			const limit = await deskPoint('limit');
-			await page.mouse.move(limit.x, limit.y);
-			await page.mouse.wheel(0, -100);
-			assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 5, 'physical speed roller responds');
+			const cruise = await deskPoint('toggleCruise');
+			await page.mouse.click(cruise.x, cruise.y);
+			assert.equal(await page.evaluate(() => window.state.manualControlState.cruiseEnabled), false);
+			await page.mouse.click(cruise.x, cruise.y);
 			const wiper = await deskPoint('wiper');
 			await page.mouse.click(wiper.x, wiper.y);
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().wipers), true, 'physical wiper button responds');
@@ -268,20 +272,18 @@ async function exercise(viewport) {
 			await page.locator('#world3dScreens').click();
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), true);
 			await page.locator('#world3dAssist').click();
-			assert.ok(!(await page.locator('#world3dCabPower').isVisible()), 'Controls can hide the dashboard controls');
+			assert.ok(!(await page.locator('#trainLever').isVisible()), 'Controls can hide the dashboard controls');
 			await page.locator('#world3dAssist').click();
-			assert.ok(await page.locator('#world3dCabPower').isVisible(), 'front-facing cab controls are available');
-			await page.locator('#world3dMobileLimit').fill('40');
-			assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 40);
-			await page.locator('#world3dCabBrake').fill('25');
-			assert.equal(await page.evaluate(() => window.state.manualControlState.brakeLevel), 25);
-			await page.locator('#world3dCabBrake').fill('0');
+			assert.ok(await page.locator('#trainLever').isVisible(), 'front-facing cab controls are available');
+			await page.keyboard.down('s');
+			assert.equal(await page.evaluate(() => window.state.manualControlState.demand), -100);
+			await page.keyboard.up('s');
 			await page.locator('#world3dMobileWiper').click();
 			assert.equal(await page.evaluate(() => window.state.world3D.getStats().wipers), true);
 			assert.equal(await page.locator('#world3dMobileWiper').getAttribute('aria-pressed'), 'true');
-			await page.locator('#world3dMobileDoors').click();
+			await page.locator('#trainDoors').click();
 			assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), true);
-			await page.locator('#world3dMobileDoors').click();
+			await page.locator('#trainDoors').click();
 			assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), false);
 			await revealCameraControls(page);
 			await page.waitForFunction(() => document.body.classList.contains('world3d-ui-active'));
@@ -385,11 +387,12 @@ async function exercise(viewport) {
 		assert.ok(await page.locator('#world3dAttribution').isVisible());
 		await page.waitForFunction(() => /^\d+$/.test(document.getElementById('renderFps').textContent));
 		assert.match(await page.locator('#renderFps').evaluate(el => el.parentElement.title), /3D frames/);
-		await page.locator('.speed-btn').last().click();
-		await page.locator('#accelerationSlider').fill('20');
+		await page.locator('#trainLever').focus();
+		await page.keyboard.down('w');
 		const initial = await page.evaluate(() => window.state.world3D.getStats().distance);
 		try {
 			await page.waitForFunction(start => window.state.world3D.getStats().distance > start + 1, initial, { timeout: 30000 });
+			await page.keyboard.up('w');
 		} catch (error) {
 			console.error('Movement diagnostic:', await page.evaluate(() => ({
 				control: window.state.manualControlState, index: window.state.index,
@@ -422,12 +425,12 @@ async function exercise(viewport) {
 			index: window.state.index, progress: window.state.progress, speed: window.state.manualControlState.currentSpeed,
 			power: window.state.manualControlState.acceleration, brake: window.state.manualControlState.brakeLevel
 		})), paused3D, 'returning to 2D preserves simulation position and every driving control');
-		await page.locator('#resumeBtn').click();
+		await page.locator('#trainPause').click();
 		await page.waitForFunction(progress => window.state.progress > progress, paused3D.progress);
 		await page.locator('#toggle3DBtn').click();
 		await page.waitForFunction(() => window.state.is3DMode && window.state.world3D?.getStats().frames > 1);
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cameraMode), 'cab');
-		await page.locator(viewport.width <= 768 ? '#world3dMobileBack' : '#world3dBack').click();
+		await page.locator('#world3dExitPersistent').click();
 		if (viewport.width > 768) {
 			await page.evaluate(() => {
 				window.stopSimulation();
@@ -437,7 +440,8 @@ async function exercise(viewport) {
 				}));
 				state.smoothRoute = [];
 				state.currentRouteType = 'rail';
-				state.semiAutoMode = true;
+				state.semiAutoMode = false;
+				state.stationDelayTime = 6;
 				state.isLooping = false;
 				window.animateMovement(state.route, 'train', 120, 2);
 			});
@@ -455,14 +459,13 @@ async function exercise(viewport) {
 			const automatic = await automaticSample.jsonValue();
 			assert.ok(Math.abs(automatic.cab.speed - automatic.speed) < 3, 'automatic cab reads automatic speed, not idle manual state');
 			assert.equal(automatic.cab.limit, 120);
-			assert.equal(automatic.cab.mode, 'SEMI-AUTO');
+			assert.equal(automatic.cab.mode, 'AUTO');
 			await revealCameraControls(page);
 			await clickCamera(page, '#world3dChase');
 			await page.evaluate(() => { window.state.progress = 1; });
-			await page.locator('#semiAutoCloseDoorsBtn').waitFor({ state: 'visible', timeout: 10000 });
+			await page.waitForFunction(() => window.state.manualControlState.doorsOpen, null, { timeout: 10000 });
 			assert.equal(await page.evaluate(() => window.state.currentDisplaySpeed), 0, 'automatic instruments stop during station dwell');
 			assert.equal(await page.evaluate(() => window.state.manualControlState.doorsOpen), true);
-			await page.locator('#semiAutoCloseDoorsBtn').click();
 			await page.waitForFunction(() => window.state.index === 1, null, { timeout: 15000 });
 			await page.locator(viewport.width <= 768 ? '#world3dMobileBack' : '#world3dBack').click();
 		}
@@ -504,9 +507,10 @@ async function exerciseCabDashboard(viewport) {
 		});
 		if (viewport.width <= 768 || viewport.height <= 500) {
 			const map = await page.locator('#map').boundingBox();
-			const drive = await page.locator('#manualControlPanel').boundingBox();
-			assert.ok(drive.y >= map.y + map.height - 1, 'mobile 2D drive controls have their own space below the map HUD');
-			await page.locator('#targetSpeedInput').click({ trial: true });
+			const drive = await page.locator('#trainDashboard').boundingBox();
+			assert.ok(drive.x >= map.x + map.width / 2 && drive.y + drive.height <= viewport.height + 1,
+				'mobile controls fit beside the central map marker');
+			await page.locator('#trainPause').click({ trial: true });
 		}
 		await page.evaluate(() => window.toggle3DMode());
 		await page.waitForFunction(() => window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
@@ -523,7 +527,7 @@ async function exerciseCabDashboard(viewport) {
 			const toolbar = await page.locator('#toolbarBar').boundingBox();
 			const controls = await page.locator('#world3dControls').boundingBox();
 			assert.ok(controls.y >= toolbar.y + toolbar.height, '3D controls clear the mobile toolbar');
-			for (const id of ['world3dMobileLimitDown', 'world3dMobileLimit', 'world3dMobileLimitUp', 'world3dCabPower', 'world3dCabBrake']) {
+			for (const id of ['trainPause', 'trainStop']) {
 				await page.locator(`#${id}`).click({ trial: true });
 			}
 		}
@@ -553,15 +557,12 @@ async function exerciseCabDashboard(viewport) {
 			map: document.getElementById('map').getBoundingClientRect().toJSON()
 		}));
 		console.log('Dashboard layout:', JSON.stringify({ viewport, map, pods }));
-		assert.ok(pods[1].left - pods[0].right >= map.width * 0.19, 'the central track view stays clear');
+		const desk = await page.locator('#trainDashboard').boundingBox();
+		assert.ok(pods.every(pod => pod.right <= desk.x + 1), 'instruments do not overlap the driver lever');
 		assert.ok(pods.every(pod => pod.top >= map.y + map.height * 0.6 && pod.bottom <= map.y + map.height),
 			'front-facing pods stay at the bottom sides');
-		await page.locator('#world3dMobileLimit').fill('40');
-		assert.equal(await page.evaluate(() => window.state.manualControlState.targetSpeed), 40);
-		await page.locator('#world3dCabPower').fill('30');
-		assert.equal(await page.evaluate(() => window.state.manualControlState.acceleration), 30);
-		await page.locator('#world3dCabBrake').fill('50');
-		assert.equal(await page.evaluate(() => window.state.manualControlState.brakeLevel), 50);
+		await page.keyboard.press('w');
+		assert.equal(await page.evaluate(() => window.state.manualControlState.demand), 0, 'pause blocks traction');
 		await page.locator('#world3dCabScreens').click();
 		assert.equal(await page.evaluate(() => window.state.world3D.getStats().cabDisplays), false);
 		await page.locator('#world3dMiniMapAttribution').waitFor({ state: 'hidden' });
@@ -619,14 +620,13 @@ async function exerciseCabDashboard(viewport) {
 		}
 		await page.evaluate(position => { Object.assign(window.state, position); }, originalRoute);
 		await page.evaluate(() => {
-			window.state.manualControlState.isManualMode = false;
-			window.state.manualControlState.currentSpeed = 0;
+			window.stopSimulation();
 			window.state.currentDisplaySpeed = 75;
 		});
 		await page.waitForFunction(() => document.body.classList.contains('world3d-cab-automatic') &&
 			document.getElementById('world3dMobileSpeed').textContent === '75');
-		assert.ok(!(await page.locator('[data-cab-action="power"]').isVisible()), 'automatic trips show no driving controls');
-		assert.ok(!(await page.locator('#world3dMobileDoors').isVisible()));
+		assert.ok(!(await page.locator('#trainLever').isVisible()), 'automatic trips show no driving controls');
+		assert.ok(!(await page.locator('#trainDoors').isVisible()));
 		assert.ok(!(await page.locator('#world3dMobileAssist').isVisible()));
 		assert.ok(await page.locator('#world3dCabAutoStats').isVisible());
 		assert.ok(await page.locator('#world3dCabNext').isVisible());

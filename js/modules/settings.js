@@ -8,7 +8,7 @@ import state from './state.js';
 import { setSpeedometerMode, updateSpeedometer } from './speedometer.js';
 import { updateSegmentSpeedSign } from './segmentSpeedSign.js';
 import { refreshActiveVehicleStyles } from './vehicle.js';
-import { defaultGraphicsQuality, normalizeGraphicsQuality, normalizeRenderDistance, resolveGraphicsQuality } from './graphicsQuality.js';
+import { defaultGraphicsQuality, normalizeGraphicsOverrides, normalizeGraphicsQuality, normalizeRenderDistance, resolveGraphicsQuality } from './graphicsQuality.js';
 import { normalizeBiomeSetting, normalizeBiomeChunkKm } from './three-d/biomes.js';
 import { normalizeGrassPattern, normalizeTerrainDetail } from './three-d/terrain.js';
 import { normalizeMotionBlur } from './three-d/motionBlur.js';
@@ -158,6 +158,21 @@ function updateGraphicsQualityUI() {
 	if (select) select.value = state.graphicsQuality;
 }
 
+function updateAdvancedGraphicsUI() {
+	const overrides = normalizeGraphicsOverrides(state.world3dEnvironment?.graphicsOverrides);
+	document.querySelectorAll('[data-world3d-graphics-override]').forEach(control => {
+		const key = control.dataset.world3dGraphicsOverride;
+		control.value = overrides[key] || 'preset';
+	});
+	const status = document.getElementById('world3dAdvancedGraphicsStatus');
+	if (status) {
+		const capped = resolveCurrentGraphicsQuality().cappedOverrides;
+		status.textContent = capped.length
+			? `Limited by the active tier or Performance Mode: ${capped.join(', ')}.`
+			: 'Use preset leaves the selected Graphics Quality unchanged; explicit options only lower or hide detail.';
+	}
+}
+
 function persist3DEnvironment() {
 	try { localStorage.setItem(WORLD3D_ENVIRONMENT_KEY, JSON.stringify(state.world3dEnvironment)); }
 	catch (error) { console.warn('Unable to save 3D environment settings on this device.', error); }
@@ -227,6 +242,26 @@ function update3DEnvironmentUI() {
 	if (miniMapZoom) miniMapZoom.value = String(miniMap.miniMapZoom);
 	const zoomValue = document.getElementById('world3dMiniMapZoomValue');
 	if (zoomValue) zoomValue.textContent = String(miniMap.miniMapZoom);
+	updateAdvancedGraphicsUI();
+}
+
+function set3DGraphicsOverride(key, value) {
+	const current = normalizeGraphicsOverrides(state.world3dEnvironment.graphicsOverrides);
+	if (value === 'preset') delete current[key];
+	else current[key] = value;
+	state.world3dEnvironment.graphicsOverrides = normalizeGraphicsOverrides(current);
+	persist3DEnvironment();
+	state.graphicsQualityConfig = resolveCurrentGraphicsQuality();
+	updateAdvancedGraphicsUI();
+	document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
+}
+
+function reset3DGraphicsOverrides() {
+	state.world3dEnvironment.graphicsOverrides = {};
+	persist3DEnvironment();
+	state.graphicsQualityConfig = resolveCurrentGraphicsQuality();
+	updateAdvancedGraphicsUI();
+	document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
 }
 
 export function set3DMiniMapLayer(value) {
@@ -311,10 +346,13 @@ function load3DEnvironmentFromStorage() {
 				weather: WORLD3D_WEATHER_OPTIONS.includes(saved.weather) ? saved.weather : 'live',
 				biome: normalizeBiomeSetting(saved.biome),
 				biomeChunkKm: normalizeBiomeChunkKm(saved.biomeChunkKm),
-				realElevation: saved.realElevation === true,
+				// Version 2 made real elevation (AWS Terrain Tiles) the default once; later choices persist.
+				realElevation: saved.elevationDefaultsVersion >= 2 ? saved.realElevation === true : true,
+				elevationDefaultsVersion: 2,
 				grassPattern: normalizeGrassPattern(saved.grassPattern),
 				terrainDetail: normalizeTerrainDetail(saved.terrainDetail),
 				motionBlur: normalizeMotionBlur(saved.motionBlur),
+				graphicsOverrides: normalizeGraphicsOverrides(saved.graphicsOverrides),
 				snowCover: ['auto', 'off', 'light', 'deep'].includes(saved.snowCover) ? saved.snowCover : 'auto',
 				renderDistance: normalizeRenderDistance(saved.renderDistance),
 				railScenery: normalizeRailScenery(saved.railScenery),
@@ -326,9 +364,10 @@ function load3DEnvironmentFromStorage() {
 		}
 	} catch (error) {
 		console.warn('Unable to load 3D environment settings; restoring defaults.', error);
-		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, realElevation: false, grassPattern: 'natural', terrainDetail: 'auto', motionBlur: 'normal', snowCover: 'auto', renderDistance: 'auto', railScenery: normalizeRailScenery(), ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
+		state.world3dEnvironment = { timeMode: 'live', customTime: '12:00', weather: 'live', biome: 'auto', biomeChunkKm: 25, realElevation: true, elevationDefaultsVersion: 2, grassPattern: 'natural', terrainDetail: 'auto', motionBlur: 'normal', graphicsOverrides: {}, snowCover: 'auto', renderDistance: 'auto', railScenery: normalizeRailScenery(), ...normalizeCabAppearance(), ...normalizeCabMiniMapSettings(), hudVisible: true };
 	}
 	update3DEnvironmentUI();
+	state.graphicsQualityConfig = resolveCurrentGraphicsQuality();
 }
 
 function setCoachType(value) {
@@ -346,6 +385,7 @@ function resolveCurrentGraphicsQuality(quality = state.graphicsQuality) {
 		mobile: !!state.isMobileDevice,
 		performanceMode: state.performanceModeEnabled,
 		renderDistance: state.world3dEnvironment?.renderDistance,
+		graphicsOverrides: state.world3dEnvironment?.graphicsOverrides,
 		viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1280
 	});
 }
@@ -359,6 +399,7 @@ function set3DGraphicsQuality(value) {
 	try { localStorage.setItem('graphicsQuality', quality); } catch {}
 	state.graphicsQualityConfig = resolveCurrentGraphicsQuality(quality);
 	updateGraphicsQualityUI();
+	updateAdvancedGraphicsUI();
 	state.world3D?.setGraphicsQuality?.(quality);
 }
 
@@ -777,6 +818,7 @@ function setPerformanceMode(enabled) {
 	const toggle = document.getElementById('performanceModeToggle');
 	if (toggle) toggle.checked = state.performanceModeEnabled;
 	state.graphicsQualityConfig = resolveCurrentGraphicsQuality();
+	updateAdvancedGraphicsUI();
 	state.world3D?.setGraphicsQuality?.(state.graphicsQuality);
 }
 
@@ -834,15 +876,18 @@ function groupSettingsByPurpose() {
 		const text = (element.textContent || '').toLowerCase();
 		const id = element.id || '';
 		if (id === 'careerSettingsSection') return 'Career';
-		if (element.querySelector('#graphicsQualitySelect, #world3dTimeMode, #world3dTime, #world3dWeatherSetting, #world3dBiomeSetting, #world3dBiomeChunkKm, #world3dSnowCover, #world3dHudVisibleSetting, #world3dWindshieldColor, #world3dWindshieldTransparency, [data-world3d-rail-scenery]')) return '3D World';
+		if (element.querySelector('#graphicsQualitySelect, #advancedGraphicsSettings, #world3dTimeMode, #world3dTime, #world3dWeatherSetting, #world3dBiomeSetting, #world3dBiomeChunkKm, #world3dSnowCover, #world3dHudVisibleSetting, #world3dWindshieldColor, #world3dWindshieldTransparency, [data-world3d-rail-scenery]')) return '3D World';
 		if (element.querySelector('#voiceAnnouncementsToggle, #ttsVoiceSelect, #trainSoundProfileSelect')) return 'Audio & Announcements';
-		if (element.querySelector('#googleMapsApiKeySetting, #weatherProxyUrlSetting, #routeStorageStatus')) return 'Routes & Integrations';
+		if (element.querySelector('#googleMapsApiKeySetting, #weatherProxyUrlSetting, #routeStorageStatus, #offlineMapsStatus')) return 'Routes & Integrations';
 		if (element.querySelector('#vehicleSizeSlider, #coachTypeSelect, #stationSizeSlider, #defaultMaxSpeed, #defaultAccelGForce, #defaultDecelGForce, #speedometerModeSelect')) return 'Driving & Simulation';
 		if (element.querySelector('#powerSavingModeToggle, #manualAppUpdateBtn, #performanceModeToggle, #targetFPSSelect')) return 'Power & Updates';
 		if (/career settings/.test(text)) return 'Career';
 		return 'Display & Map';
 	};
-	for (const element of content) groups.get(classify(element)).push(element);
+	const joystick = document.getElementById('joystickSettingsSection');
+	for (const element of content) {
+		if (element !== joystick) groups.get(classify(element)).push(element);
+	}
 	const layout = document.createElement('div');
 	layout.className = 'settings-purpose-layout';
 	for (const name of order) {
@@ -856,6 +901,7 @@ function groupSettingsByPurpose() {
 		section.append(summary);
 		items.forEach(item => section.append(item));
 		layout.append(section);
+		if (name === 'Driving & Simulation' && joystick) layout.append(joystick);
 	}
 	header.insertAdjacentElement('afterend', layout);
 	footer.forEach(element => dialog.append(element));
@@ -905,6 +951,10 @@ document.addEventListener('DOMContentLoaded', () => {
 		persist3DEnvironment();
 		update3DEnvironmentUI();
 	}));
+	document.querySelectorAll('[data-world3d-graphics-override]').forEach(select => select.addEventListener('change', () => {
+		set3DGraphicsOverride(select.dataset.world3dGraphicsOverride, select.value);
+	}));
+	document.getElementById('world3dResetAdvancedGraphics')?.addEventListener('click', reset3DGraphicsOverrides);
 	groupSettingsByPurpose();
 	const dialog = document.getElementById('settingsDialog');
 	if (dialog) {
@@ -926,4 +976,4 @@ document.addEventListener('DOMContentLoaded', () => {
 	updateStationSizeUI();
 });
 
-export { loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches,  toggleCareerSettingsSection, refreshCareerSettingsVisibility, setPerformanceMode, set3DGraphicsQuality, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentBiome, set3DEnvironmentBiomeChunkKm, set3DEnvironmentSnowCover, set3DEnvironmentHud, setPowerSavingMode };
+export { loadSettingsFromStorage, showSettingsDialog, closeSettingsDialog, saveApiConnectionSettings, clearApiConnectionSettings, updateVehicleSize, resetVehicleSize, updateStationSize, setUnitSystem, updateUnitUI, setDefaultMaxSpeed, setDefaultAccelGForce, setDefaultDecelGForce, setMapContainerWidth, setMapContainerHeight, setCareerCurrency, clearCareerHighScores, setCareerFareRate, setCareerBaseCost, setCareerCoachCost, setCareerPassengerTraffic, setCareerAutoDoors, setCareerAutoCoaches, setCareerAutoStartCoaches, toggleCareerSettingsSection, refreshCareerSettingsVisibility, setPerformanceMode, set3DGraphicsQuality, set3DGraphicsOverride, reset3DGraphicsOverrides, setCoachType, set3DEnvironmentTimeMode, set3DEnvironmentTime, set3DEnvironmentWeather, set3DEnvironmentBiome, set3DEnvironmentBiomeChunkKm, set3DEnvironmentSnowCover, set3DEnvironmentHud, setPowerSavingMode };

@@ -8,17 +8,17 @@ import { updateSpeedometer } from './speedometer.js';
 import { setSegmentSpeedProfile, updateSegmentSpeedSign } from './segmentSpeedSign.js';
 import { calculateDistance, calculateRotationAngle, playAudio } from './utils.js';
 import { beginJourney, announceDeparture, announceApproach, announcePassing, announceArrival, announceCruise } from './announcer.js';
-import { startTrainAudio, updateTrainAudio, trainArrived, prepareTrainDeparture, soundHorn, setStationAmbience } from './trainSound.js';
+import { startTrainAudio, stopTrainAudio, updateTrainAudio, trainArrived, prepareTrainDeparture, playDoorSequence, soundHorn, setStationAmbience } from './trainSound.js';
 import { updateRouteInfo, updateStats, updateLocationDisplay, getNextStopName, startFlightMonitor, setDepartureTime, initTimeChart, recordArrival, recordDeparture, liveUpdateTimeChart, updateRoadHUD } from './hud.js';
-import { placeVehicleAtStart, updateVehicleRotation, updateTrainCoaches, realignTrainCoachesInstant, appendCoachVisual, removeLastCoachVisual } from './vehicle.js';
+import { placeVehicleAtStart, updateVehicleRotation, updateTrainCoaches, realignTrainCoachesInstant } from './vehicle.js';
 import { updateExistingRouteColor } from './themePanel.js';
 import { updateDynamicBraking, calculateStoppingDistance, calculateTargetSpeedForStop, calculateSafeSpeedEnhanced, calculateGForces, calculateWaypointAndStopTimes, updateGForceDisplay } from './gforce.js';
 import { resetEnergyLedger, shouldCoast, coastingDecelKmhPerS, recordEnergyTick, updateEfficiencyHUD } from './intelligentControl.js';
 import { calculateMaxAchievableSpeed } from './routeManager.js';
 import { getUpcomingCurvature, getRoadCurvePhysics } from './curveEngine.js';
 import { DRIVING_STYLES } from './constants.js';
-import { isCareerActive, updateCareerFrame, handleStationArrival, handleStationDeparture, isGameOver, getCareerState, formatMoney, getTotalPassengerCount, getSmoothnessPercent, updateEconomyHUD, showGameOverOverlay, setAtStop, clearAtStop, getPassengersForCoach, flushBoardingQueue, getCareerAutomation, isBoardingInProgress, autoAddCoachesForDemand, autoTrimCoaches, CAREER } from './careerMode.js';
-import { processPassengerArrival } from './passengerTraffic.js';
+import { isCareerActive, updateCareerFrame, handleStationArrival, handleStationDeparture, isGameOver, updateEconomyHUD, showGameOverOverlay, setAtStop, clearAtStop, getPassengersForCoach, getCareerAutomation, isBoardingInProgress, saveHighScore, isRouteLooping, CAREER } from './careerMode.js';
+import { arriveTrainStation, boardTrainStation, departTrainStation, resetTrainStation } from './trainStation.js';
 
 let activeAutoRun = null;
 export function stopAutomaticSimulation() {
@@ -91,10 +91,14 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 	let initialDepartureTimer = null;
 	let backgroundPump = null;
 	stopAutomaticSimulation();
+	if (mode === 'train') resetTrainStation();
 	const runController = {
 		stop() {
+			if (!active) return;
 			active = false;
+			if (activeAutoRun === runController) activeAutoRun = null;
 			stationSkip = null;
+			if (mode === 'train') resetTrainStation();
 			if (initialDepartureTimer) clearTimeout(initialDepartureTimer);
 			if (stationTimer) clearTimeout(stationTimer);
 			if (backgroundPump) clearInterval(backgroundPump);
@@ -103,7 +107,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 			removeTracking?.();
 		},
 		skipDwell() {
-			if (!stationSkip) return false;
+			if (!stationSkip || isBoardingInProgress() || state.manualControlState.isPaused) return false;
 			const skip = stationSkip;
 			stationSkip = null;
 			skip();
@@ -141,6 +145,51 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 	let fractionalTotalDistanceCovered = 0;
 	let isTrackingEnabled = false;
 
+	// Origin, station, loop return and terminus use the same boarding and door interlock.
+	function serviceTrain(index, dwellMs, terminal, onReady) {
+		const control = state.manualControlState;
+		control.doorsOpen = true;
+		control.serviceComplete = false;
+		// The arrival chime starts 1.3 s after stopping. Even a short scheduled
+		// dwell needs an interruptible open-door phase before the closing sound.
+		const minimumOpenMs = 1500;
+		let remaining = Math.max(minimumOpenMs, dwellMs);
+		const closingMs = Math.min(4200, remaining - minimumOpenMs);
+		control.dwellRemaining = remaining / 1000;
+		arriveTrainStation(index, true);
+		boardTrainStation(index);
+		let last = performance.now();
+		let closing = false;
+		let audioDone = false;
+		const tick = () => {
+			if (!active) return;
+			const now = performance.now();
+			if (!control.isPaused) remaining = Math.max(0, remaining - (now - last));
+			last = now;
+			control.dwellRemaining = remaining / 1000;
+			if (!control.isPaused && !closing && remaining <= closingMs && !isBoardingInProgress()) {
+				stationSkip = null;
+				control.doorsOpen = false;
+				closing = true;
+				resume?.onDoors();
+				const sound = terminal ? playDoorSequence(false) : prepareTrainDeparture();
+				sound.then(() => { audioDone = true; });
+			}
+			if (!control.isPaused && audioDone && remaining === 0) {
+				control.serviceComplete = true;
+				departTrainStation(index);
+				if (isGameOver()) {
+					runController.stop();
+					stopTrainAudio();
+				} else onReady();
+				return;
+			}
+			stationTimer = setTimeout(tick, 100);
+		};
+		stationSkip = () => { remaining = 0; };
+		tick();
+	}
+
 	if (currentSpeed < 80) {
 		state.comfortableAcceleration = 30
 	}
@@ -174,14 +223,11 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 		drawRoute();
 	}
 
-	// Career mode: board passengers at the first station
-	if (!resume && isCareerActive()) {
+	if (!resume && mode !== 'train' && isCareerActive()) {
 		setAtStop(0);
-		window.initialCareerArrivalInfo = handleStationArrival(0);
+		handleStationArrival(0);
 		updateEconomyHUD();
 		if (window.updateCoachBtnState) window.updateCoachBtnState();
-	} else if (!resume && mode === 'train') {
-		processPassengerArrival(0);
 	}
 
 	// Initialize flight monitor and time chart
@@ -192,9 +238,8 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 		setSegmentSpeedProfile(journeyProfile?.segmentPeakSpeeds);
 	}
 
-	if (state.route[0].placeName === state.route[state.route.length - 1].placeName) {
-		state.isLooping = true;
-	}
+	state.isLooping = mode === 'train' ? isRouteLooping()
+		: state.route[0].placeName === state.route[state.route.length - 1].placeName;
 	if (!resume) {
 		beginJourney({ mode, topSpeed });
 		resetEnergyLedger(mode, coachCount);
@@ -223,29 +268,29 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 		view.setZoom(Math.max(currentZoom, targetZoom - 1));
 		view.animate({ zoom: targetZoom, duration: 800 });
 		autoZoomed = true;
-		initialDepartureTimer = setTimeout(() => {
-			if (!active) return;
-			const departureReady = mode === 'train' ? prepareTrainDeparture() : (StopAmbience.pause(), Promise.resolve());
-			realignTrainCoachesInstant(state.currentBearing || calculateRotationAngle(state.route[0].latlng, state.route[1].latlng));
-			// Doors close and the horn sounds during the start sequence, then the train moves.
-			const startDelay = new Promise(resolve => setTimeout(resolve, 4200));
-			Promise.all([departureReady, startDelay]).then(() => {
-				const waitForBoarding = () => {
-					if (!active) return;
-					if (isCareerActive() && isBoardingInProgress()) {
-						stationTimer = setTimeout(waitForBoarding, 100);
-						return;
-					}
-					if (isCareerActive()) {
-						clearAtStop();
-						if (window.updateCoachBtnState) window.updateCoachBtnState();
-					}
-					state.manualControlState.doorsOpen = false;
-					moveToNextPoint();
-				};
-				waitForBoarding();
+		if (mode === 'train') {
+			serviceTrain(0, 11000, false, () => {
+				realignTrainCoachesInstant(state.currentBearing || calculateRotationAngle(state.route[0].latlng, state.route[1].latlng));
+				moveToNextPoint();
 			});
-		}, 6800); // First-station dwell before departure (11 s total, unchanged)
+		} else initialDepartureTimer = setTimeout(() => {
+			if (!active) return;
+			StopAmbience.pause();
+			const waitForBoarding = () => {
+				if (!active) return;
+				if (isCareerActive() && isBoardingInProgress()) {
+					stationTimer = setTimeout(waitForBoarding, 100);
+					return;
+				}
+				if (isCareerActive()) {
+					clearAtStop();
+					window.updateCoachBtnState?.();
+				}
+				state.manualControlState.doorsOpen = false;
+				moveToNextPoint();
+			};
+			stationTimer = setTimeout(waitForBoarding, 4200);
+		}, 6800);
 
 		// Listen to map view rotation to instantly update vehicle icons
 		if (!view.hasListener('change:rotation')) {
@@ -639,7 +684,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 				console.log("⏸️ Animation paused, skipping frame");
 				return;
 			}
-			if (resume && state.manualControlState.isPaused) {
+			if (mode === 'train' && state.manualControlState.isPaused) {
 				frameReady.reset();
 				window.lastAutoFrameTime = Date.now();
 				state.animationInterval = requestAnimationFrame(animateFrame);
@@ -666,11 +711,6 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 			const timeScale = Math.max(1, Math.min(10, Number(state.simulationTimeScale) || 1));
 			const effectiveTickInterval = Math.max(0, deltaTime) * timeScale;
 
-			let deltaDistance = currentSpeed * (effectiveTickInterval / 3600000);
-			state.totalDistanceCovered += deltaDistance;
-
-			// Career updates are applied after physics so we can detect powered vs coasting movement.
-
 			// Use smooth arc length for progress denominator — the vehicle follows the curved
 			// smoothRoute, which is longer than the straight segment. Using arc distance
 			// ensures progress reaches 1.0 exactly when the end of the path is reached,
@@ -679,7 +719,10 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 				? state.segmentSmoothDistances[state.index]
 				: calculateDistance(pointA, pointB);
 
-			const deltaProgress = deltaDistance / segmentDistance;
+			let deltaDistance = currentSpeed * (effectiveTickInterval / 3600000);
+			if (mode === 'train') deltaDistance = Math.min(deltaDistance, Math.max(0, segmentDistance * (1 - state.progress)));
+			state.totalDistanceCovered += deltaDistance;
+			const deltaProgress = segmentDistance > 0 ? deltaDistance / segmentDistance : 1;
 			state.progress += deltaProgress;
 
 			// Clamp progress to 1.0 — the stop/waypoint handler will fire on the next condition check
@@ -909,7 +952,6 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 				}
 				resume.onSpeed(currentSpeed, handoverAcceleration);
 			}
-			const isPoweredMotion = currentSpeed > (speedBeforeControl + 0.001);
 			recordEnergyTick(speedBeforeControl, currentSpeed, deltaDistance, ecoCoasting);
 			if (timestamp - lastEfficiencyHudAt > 500) {
 				lastEfficiencyHudAt = timestamp;
@@ -918,11 +960,22 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 
 			// Career mode: deduct operating costs only when traction is powering movement.
 			if (isCareerActive() && deltaDistance > 0) {
-				updateCareerFrame(deltaDistance, state.currentGForce, isPoweredMotion);
+				const isPoweredMotion = mode === 'train'
+					? !ecoCoasting && !state.brakingState.brakingLatch && currentSpeed >= speedBeforeControl
+					: currentSpeed > (speedBeforeControl + 0.001);
+				// Score acceleration over simulation time, not the previous HUD sample in wall time.
+				const appliedG = mode === 'train'
+					? Math.abs(currentSpeed - speedBeforeControl) / (3.6 * 9.81 * effectiveTickInterval / 1000)
+					: state.currentGForce;
+				updateCareerFrame(deltaDistance, appliedG, isPoweredMotion);
 				updateEconomyHUD();
 				if (isGameOver()) {
-					// Game over — show overlay, stop acceleration
 					showGameOverOverlay();
+					if (mode === 'train') {
+						runController.stop();
+						stopTrainAudio();
+						return;
+					}
 				}
 			}
 
@@ -940,7 +993,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 				if ((state.index + 1) < state.route.length) {
 					const currentDestination = state.route[state.index + 1];
 					const destinationType = currentDestination.type || 'stop';
-					const terminalWaypoint = resume && state.index + 1 === state.route.length - 1 && !state.isLooping
+					const terminalWaypoint = mode === 'train' && state.index + 1 === state.route.length - 1 && !state.isLooping
 						&& (destinationType === 'waypoint' || destinationType === 'dummy');
 
 					if ((destinationType === 'waypoint' || destinationType === 'dummy') && !terminalWaypoint) {
@@ -1036,44 +1089,23 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 						// Record arrival in time chart
 						recordArrival(state.index + 1);
 
-						// Career mode: handle passenger boarding/alighting
-						// At loop endpoint, treat as stop 0 so passengers destined for the
-						// start station alight correctly and new loop-iteration passengers board.
-						let careerArrivalInfo = null;
-						let autoCoachesAdded = 0;
-						if (isCareerActive()) {
-							const careerStopIndex = isLoopReturn ? 0 : state.index + 1;
-							setAtStop(careerStopIndex);
-							if (mode === 'train') {
-								autoCoachesAdded = autoAddCoachesForDemand(careerStopIndex);
-								for (let k = 0; k < autoCoachesAdded; k++) appendCoachVisual();
-							}
-							careerArrivalInfo = handleStationArrival(careerStopIndex);
+						const stationIndex = isLoopReturn ? 0 : state.index + 1;
+						if (mode !== 'train' && isCareerActive()) {
+							setAtStop(stationIndex);
+							handleStationArrival(stationIndex);
 							updateEconomyHUD();
-							if (window.updateCoachBtnState) window.updateCoachBtnState();
-						} else if (mode === 'train') {
-							processPassengerArrival(isLoopReturn ? 0 : state.index + 1);
+							window.updateCoachBtnState?.();
 						}
 
 						function departStation() {
 							if (!active) return;
-							if (resume && state.manualControlState.isPaused) {
-								stationTimer = setTimeout(departStation, 100);
-								return;
-							}
-							// Career mode: flush any pending boarding before departure
-							if (isCareerActive()) {
-								// Never dispatch while passengers are still alighting or boarding.
+							if (mode !== 'train' && isCareerActive()) {
 								if (isBoardingInProgress()) {
 									stationTimer = setTimeout(departStation, 100);
 									return;
 								}
-								if (mode === 'train') {
-									const trimmed = autoTrimCoaches();
-									for (let k = 0; k < trimmed; k++) removeLastCoachVisual();
-								}
 								clearAtStop();
-								handleStationDeparture(state.index + 1);
+								handleStationDeparture(stationIndex);
 								updateEconomyHUD();
 								if (window.updateCoachBtnState) window.updateCoachBtnState();
 							}
@@ -1084,9 +1116,6 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 							updateSegmentSpeedSign(state.index < state.route.length - 1 ? state.index : (state.isLooping ? 0 : state.index));
 							currentSpeed = 0;
 							state.manualControlState.doorsOpen = false;
-							if (resume) {
-								resume.onDoors();
-							}
 							animationPaused = false;
 							state.brakingState.isAdvancedBraking = false;
 							state.brakingState.isEmergencyBraking = false;
@@ -1100,9 +1129,25 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 						state.index++;
 						updateRouteInfo();
 						state.index--;
-						if (state.semiAutoMode) {
+						if (mode === 'train') {
+							const terminal = state.index + 1 === state.route.length - 1 && !state.isLooping;
+							const complete = () => {
+								state.index = state.route.length - 1;
+								state.progress = 0;
+								state.manualControlState.doorsOpen = false;
+								if (isCareerActive()) saveHighScore();
+								runController.stop();
+								stopTrainAudio();
+								updateStats(0, 0, 0, 0, state.totalDistanceCovered, '-');
+								const status = document.getElementById('statusText');
+								if (status) status.textContent = 'Completed';
+								resume?.onComplete();
+							};
+							if (terminalWaypoint) complete();
+							else serviceTrain(stationIndex, state.stationDelayTime * 1000, terminal, terminal ? complete : departStation);
+						} else if (state.semiAutoMode) {
 							// === SEMI-AUTO MODE ===
-							if (!isCarMode && mode !== 'train') {
+							if (!isCarMode) {
 								playAudio("DoorAction");
 							}
 							if (!isCarMode) state.manualControlState.doorsOpen = true;
@@ -1153,28 +1198,6 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 									</div>
 								`;
 							} else {
-								// Train "Close Doors & Depart" overlay
-								// Build career info section if applicable
-								let careerInfoHtml = '';
-								let careerCoachControlsHtml = '';
-								if (isCareerActive() && careerArrivalInfo) {
-									const cs = getCareerState();
-									careerInfoHtml = `
-										<div class="sa-career-info">
-											<span id="saCareerAlighted" class="sa-career-stat">⬇️ 0 alighted</span>
-											<span id="saCareerBoarded" class="sa-career-stat">⬆️ 0 boarded</span>
-											<span id="saCareerOnBoard" class="sa-career-stat">🧑‍🤝‍🧑 ${getTotalPassengerCount()} on board</span>
-											<span id="saCareerBalance" class="sa-career-stat">💰 ${formatMoney(cs.balance)}</span>
-											${autoCoachesAdded ? `<span class="sa-career-stat">🚃 +${autoCoachesAdded} coach${autoCoachesAdded > 1 ? 'es' : ''} (auto)</span>` : ''}
-										</div>
-									`;
-									careerCoachControlsHtml = `
-										<div class="sa-coach-controls">
-											<button id="stationAddCoachBtn" class="sa-coach-btn">+ Add Coach</button>
-											<button id="stationRemoveCoachBtn" class="sa-coach-btn sa-coach-btn--danger">− Remove Coach</button>
-										</div>
-									`;
-								}
 								overlay.innerHTML = `
 									<div class="sa-header">
 										<div class="sa-station-row">
@@ -1194,8 +1217,6 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 										</span>
 										<span class="sa-odometer">${(state.totalDistanceCovered || 0).toFixed(1)} km</span>
 									</div>
-									${careerInfoHtml}
-									${careerCoachControlsHtml}
 									<div class="sa-footer">
 										<button id="semiAutoCloseDoorsBtn" class="sa-depart-btn">
 											🚪 Close Doors &amp; Depart
@@ -1247,11 +1268,6 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 								clearInterval(autoDoorInterval);
 								overlay.classList.remove('sa-visible');
 								setTimeout(() => { overlay.style.display = 'none'; }, 400);
-								if (mode === 'train') {
-									state.manualControlState.doorsOpen = false;
-									prepareTrainDeparture().then(departStation);
-									return;
-								}
 								if (!isCarMode) {
 									playAudio("DoorAction");
 									state.manualControlState.doorsOpen = false;
@@ -1260,38 +1276,7 @@ function animateMovement(route, mode, topSpeed, coachCount = 3, resume = null) {
 							};
 							stationSkip = () => document.getElementById('semiAutoCloseDoorsBtn')?.click();
 						} else {
-							// Full auto: timed departure (same delay for car and train). Trains close
-							// doors and sound the horn inside the dwell so the timetable is unchanged.
-							const isFinalStop = state.index + 1 >= state.route.length - 1 && !state.isLooping;
-							const dwellMs = state.stationDelayTime * 1000;
-							if (resume && isFinalStop) {
-								active = false;
-								removeTracking?.();
-								resume.onComplete();
-								return;
-							}
-							if (mode === 'train' && !isFinalStop) {
-								const prepareDeparture = () => {
-									if (!active) return;
-									if (resume && state.manualControlState.isPaused) {
-										stationTimer = setTimeout(prepareDeparture, 100);
-										return;
-									}
-									const ready = prepareTrainDeparture();
-									const rest = new Promise(resolve => setTimeout(resolve, Math.min(4200, dwellMs)));
-									Promise.all([ready, rest]).then(departStation);
-								};
-								stationTimer = setTimeout(prepareDeparture, Math.max(0, dwellMs - 4200));
-								stationSkip = () => {
-									if (stationTimer) clearTimeout(stationTimer);
-									prepareDeparture();
-								};
-							} else {
-								setTimeout(() => {
-									if (!active) return;
-									departStation();
-								}, dwellMs);
-							}
+							stationTimer = setTimeout(departStation, state.stationDelayTime * 1000);
 						}
 						return;
 					}

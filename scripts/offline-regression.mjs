@@ -14,13 +14,23 @@ try {
 	page.on('console', message => {
 		if (message.type() === 'error' && /THREE|WebGL|shader/i.test(message.text())) errors.push(message.text());
 	});
-	await page.addInitScript(() => localStorage.setItem('voiceAnnouncements', 'false'));
+	await page.addInitScript(() => {
+		localStorage.setItem('voiceAnnouncements', 'false');
+		window.pad = { id: 'Offline pad', index: 0, buttons: Array(12).fill(0), axes: [0, 0] };
+		Object.defineProperty(navigator, 'getGamepads', { value: () => [window.pad] });
+	});
 	await page.goto(baseURL, { waitUntil: 'load' });
 	await page.evaluate(() => navigator.serviceWorker.ready);
 	await page.reload({ waitUntil: 'load' });
 	await page.waitForFunction(() => !!navigator.serviceWorker.controller);
 	const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('transportSimulatorWebApp_routes_v1')));
 	assert.ok(Object.keys(saved.routes).length > 0, 'bundled routes seed the device');
+	await page.evaluate(() => window.showSettingsDialog());
+	await page.locator('#joystickSettingsSection summary').click();
+	const cruiseBinding = page.locator('[data-gamepad-bind="cruise"]');
+	await cruiseBinding.click();
+	await page.evaluate(() => { window.pad.buttons[5] = 1; });
+	await page.waitForFunction(() => document.querySelector('[data-gamepad-bind="cruise"]').textContent.includes('Button 5'));
 	await context.setOffline(true);
 	await page.reload({ waitUntil: 'load' });
 	await page.waitForFunction(() => typeof window.toggle3DMode === 'function');
@@ -41,6 +51,13 @@ try {
 	await page.locator('label[for="manualMode"]').click();
 	await page.locator('#transportMode').selectOption('train');
 	await page.locator('#simulateDialog .btn-primary-compact').click();
+	await page.waitForFunction(() => document.body.classList.contains('train-gamepad-active'));
+	await page.evaluate(() => { window.pad.buttons[5] = 1; });
+	await page.waitForFunction(() => !window.state.manualControlState.cruiseEnabled);
+	await page.evaluate(() => { window.pad = null; });
+	await page.locator('#trainLever').waitFor({ state: 'visible' });
+	await page.locator('#trainCruise').click();
+	console.log('Offline controller remap, cruise toggle and disconnect fallback passed');
 	await page.waitForFunction(() => window.state.movingFeature?.getStyle()?.getImage()?.getImageState() === 2);
 	const trainIcon = await page.evaluate(() => {
 		const image = window.state.movingFeature.getStyle().getImage();
@@ -50,11 +67,10 @@ try {
 	await page.locator('#toggle3DBtn').click();
 	await page.waitForFunction(() => window.state.world3D?.getStats().frames > 3, null, { timeout: 60000 });
 	assert.equal(await page.evaluate(() => window.state.world3D.getStats().cameraMode), 'cab');
-	await page.evaluate(() => {
-		window.setTargetSpeedDirect(40);
-		window.updateAccelerationFromSlider(30);
-	});
+	await page.keyboard.down('w');
 	await page.waitForFunction(() => window.state.world3D.getStats().cabTelemetry.speed > 1, null, { timeout: 30000 });
+	await page.keyboard.up('w');
+	assert.ok(await page.evaluate(() => window.state.manualControlState.cruiseSpeed > 0));
 	await page.waitForFunction(() => window.getCabMiniMapStats()?.visible);
 	assert.ok(await page.locator('#world3dCabMiniMap .ol-viewport').isVisible(), 'offline minimap remains visible');
 	assert.equal(await page.evaluate(() => window.getCabMiniMapStats().arrowRotation), 0, 'offline minimap keeps the vehicle facing up');

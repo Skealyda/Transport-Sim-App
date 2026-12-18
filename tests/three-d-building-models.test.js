@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { BUILDING_KITS, createBuildingKits, kitForOsmBuilding, kitTint } from '../js/modules/three-d/buildingModels.js';
+import { BUILDING_KITS, createBuildingKits, kitForOsmBuilding, kitTint, REGIONAL_BUILDING_KITS } from '../js/modules/three-d/buildingModels.js';
 
 describe('low-poly building kits', () => {
 	it('builds unit-sized, vertex-coloured kits that sit on the ground', () => {
@@ -45,5 +45,26 @@ describe('low-poly building kits', () => {
 		expect(kitForOsmBuilding({ buildingType: 'apartments', height: 30 })).toBe('block');
 		expect(kitForOsmBuilding({ buildingType: 'commercial', height: 120 })).toBe('skyscraper');
 		expect(kitTint('house', 4)).toBe(kitTint('house', 4));
+	});
+
+	it('builds distinct regional kits with tinted palette variants instead of separate meshes', () => {
+		const kits = createBuildingKits(THREE);
+		for (const kit of REGIONAL_BUILDING_KITS) {
+			expect(BUILDING_KITS).toContain(kit);
+			expect(kits[kit].attributes.position.count).toBeGreaterThan(60);
+			expect(new Set(Array.from({ length: 40 }, (_, seed) => kitTint(kit, seed))).size).toBeGreaterThan(2);
+		}
+		const top = geometry => { geometry.computeBoundingBox(); return geometry.boundingBox.max.y; };
+		const highestDark = geometry => {
+			let height = 0;
+			for (let i = 0; i < geometry.attributes.position.count; i++) {
+				if (geometry.attributes.color.getX(i) < 0.02) height = Math.max(height, geometry.attributes.position.getY(i));
+			}
+			return height;
+		};
+		expect(highestDark(kits.flatRoofTankHouse)).toBeGreaterThan(0.9);
+		expect(highestDark(kits.flatRoofHouse)).toBeLessThan(0.7);
+		expect(top(kits.hut)).toBeGreaterThan(0.95);
+		Object.values(kits).forEach(geometry => geometry.dispose());
 	});
 });

@@ -5,10 +5,13 @@ import { buildCabTelemetry } from './three-d/cabControls.js';
 import { normalizeCabAppearance } from './three-d/cabAppearance.js';
 import { createCabMiniMap } from './three-d/cabMiniMap.js';
 import { showWorldNotice, clearWorldNotices } from './three-d/worldNotices.js';
-import { setTargetSpeedDirect, updateAccelerationFromSlider, updateBrakeFromSlider, toggleDoors, emergencyBrake, soundManualHorn, toggleManualAutopilot } from './manualControls.js';
+import { releaseTrainInput, trainCabActions } from './trainDashboard.js';
 import { fetchSatelliteMosaic, fetchWorldScenery } from './net/worldScenery.js';
 import { elevationGridFor, fetchElevationGrid } from './net/elevation.js';
 import { esriAttributions } from './mapAttribution.js';
+import { getDemSource } from './terrainElevation.js';
+import { getRouteDownloadManager } from './routeDownloads.js';
+import { getRegionalAtlas, loadRegionalAtlas } from './three-d/regionalAtlas.js';
 
 let view = null;
 let loading = false;
@@ -32,19 +35,6 @@ function isMobileCabLayout() {
 	return !!state.isMobileDevice || matchMedia('(max-width: 768px)').matches;
 }
 
-function setMobileDriveMode(next) {
-	if (state.manualControlState?.autopilotActive) toggleManualAutopilot();
-	const power = next === 'power' ? 55 : 0;
-	const brake = next === 'brake' ? 100 : 0;
-	updateAccelerationFromSlider(power);
-	updateBrakeFromSlider(brake);
-	document.querySelectorAll('[data-drive-mode]').forEach(button => {
-		const active = button.dataset.driveMode === next;
-		button.classList.toggle('is-active', active);
-		button.setAttribute('aria-pressed', String(active));
-	});
-}
-
 function updateCabAppearance() {
 	const appearance = normalizeCabAppearance(state.world3dEnvironment);
 	const container = document.getElementById('world3dContainer');
@@ -58,68 +48,36 @@ function updateCabDashboard() {
 	const control = state.manualControlState || {};
 	const manual = !!control.isManualMode;
 	document.body.classList.toggle('world3d-cab-automatic', !manual);
+	document.body.classList.toggle('world3d-cab-manual', manual);
 	const dock = document.getElementById('world3dMobileDrive');
 	const hudVisible = view?.getStats().cabDisplays !== false;
-	const controlsVisible = manual && !document.body.classList.contains('world3d-controls-hidden');
+	const canShowControls = manual && !document.body.classList.contains('train-gamepad-active');
+	const controlsVisible = canShowControls && !document.body.classList.contains('world3d-controls-hidden');
 	document.getElementById('world3dMobileHud').hidden = true;
 	document.getElementById('world3dMobileHudToggle')?.setAttribute('aria-pressed', String(hudVisible));
 	dock.hidden = false;
 	dock.querySelectorAll('[data-cab-display]').forEach(element => { element.hidden = !hudVisible; });
-	dock.querySelectorAll('[data-cab-control]').forEach(element => { element.hidden = !controlsVisible; });
 	for (const id of ['world3dAssist', 'world3dMobileAssist']) {
-		document.getElementById(id).hidden = !manual;
+		document.getElementById(id).hidden = !canShowControls;
 		document.getElementById(id).setAttribute('aria-pressed', String(controlsVisible));
 	}
 	const telemetry = buildCabTelemetry(state);
-	const speed = document.getElementById('world3dMobileSpeed');
-	const limit = document.getElementById('world3dMobileLimit');
-	const hint = document.getElementById('world3dMobileHint');
-	if (speed) speed.textContent = String(Math.round(telemetry.speed));
-	if (limit) {
-		limit.max = String(Number(control.userDefinedMaxSpeed) || Number(control.maxSpeed) || 120);
-		if (document.activeElement !== limit) limit.value = String(Math.round(telemetry.limit));
-	}
-	dock.querySelectorAll('button, input').forEach(element => {
-		element.disabled = !element.closest('[data-cab-display]') && element.id !== 'world3dCabScreens' && !manual;
-	});
-	if (hint) {
-		hint.hidden = !manual;
-		hint.textContent = control.autopilotActive ? 'Autopilot engaged' : telemetry.weather;
-	}
-	document.getElementById('world3dCabAutoStats').hidden = manual || !hudVisible;
+	document.getElementById('world3dMobileSpeed').textContent = String(Math.round(telemetry.speed));
+	document.getElementById('world3dCabAutoStats').hidden = !hudVisible;
 	document.getElementById('world3dCabAutoLimit').textContent = String(Math.round(telemetry.limit));
 	document.getElementById('world3dCabMode').textContent = telemetry.mode;
-	document.getElementById('world3dCabStats').textContent = `G ${telemetry.gForce.toFixed(2)} · Grade ${telemetry.gradePercent.toFixed(1)}%`;
+	const altitude = Number.isFinite(state.currentAltitude) ? ` · ${Math.round(state.currentAltitude)} m` : '';
+	document.getElementById('world3dCabStats').textContent = `G ${telemetry.gForce.toFixed(2)} · Grade ${telemetry.gradePercent.toFixed(1)}%${altitude}`;
 	dock.style.setProperty('--cab-gauge', `${50 + Math.max(-1, Math.min(1, telemetry.gForce)) * 46}%`);
 	document.getElementById('world3dCabDoors').textContent = `Doors ${telemetry.doors.toLowerCase()}`;
 	document.getElementById('world3dCabNext').textContent = telemetry.nextStop;
 	document.getElementById('world3dCabEta').textContent = `${telemetry.distance} · ETA ${telemetry.eta}`;
 	document.getElementById('world3dCabSchedule').textContent = telemetry.schedule;
-	for (const [id, value] of [['Power', control.acceleration], ['Brake', control.brakeLevel]]) {
-		const input = document.getElementById(`world3dCab${id}`);
-		if (document.activeElement !== input) input.value = String(manual ? Number(value) || 0 : 0);
-		const live = id === 'Power' ? telemetry.power : telemetry.brake;
-		document.getElementById(`world3dCab${id}Value`).textContent = live === null ? 'AUTO' : `${Math.round(live)}%`;
-	}
-	const driveMode = telemetry.brake > 0 ? 'brake' : telemetry.power > 0 ? 'power' : 'coast';
-	dock.querySelectorAll('[data-drive-mode]').forEach(button => {
-		const active = manual && !control.autopilotActive && button.dataset.driveMode === driveMode;
-		button.classList.toggle('is-active', active);
-		button.setAttribute('aria-pressed', String(active));
-	});
 	if (hudVisible && !miniMap) miniMap = createCabMiniMap(document.getElementById('world3dCabMiniMap'), state);
 	miniMap?.setVisible(hudVisible);
 	if (hudVisible) miniMap?.update();
-	document.getElementById('world3dMobileDoors')?.setAttribute('aria-pressed', String(!!control.doorsOpen));
-	document.getElementById('world3dMobileAutopilot')?.setAttribute('aria-pressed', String(!!control.autopilotActive));
 	document.getElementById('world3dMobileWiper').setAttribute('aria-pressed', String(view?.getStats().wipers));
 	document.getElementById('world3dCabScreens').setAttribute('aria-pressed', String(hudVisible));
-}
-
-function nudgeMobileLimit(delta) {
-	const current = Number(state.manualControlState?.targetSpeed) || 0;
-	setTargetSpeedDirect(Math.max(0, current + delta));
-	updateCabDashboard();
 }
 
 function revealCabChrome() {
@@ -134,29 +92,101 @@ function revealCabChrome() {
 function showSceneryStatus() {
 	const status = document.getElementById('world3dStatus');
 	const terrainMode = !!view?.getStats().terrainStyle;
+	const realElevation = elevationActive && (view?.getStats().demTiles || 0) > 0;
+	const center = view?.getGeographyWindow?.()?.center;
+	const regional = !!center && !!getRegionalAtlas()?.inside(center.lat, center.lng) &&
+		(state.world3dEnvironment?.biome ?? 'auto') === 'auto';
+	const features = scenerySource === 'downloaded' ? 'downloaded map features' : 'mapped features';
+	const fallback = regional ? 'regional atlas landscape' : 'illustrative scenery active';
 	showWorldNotice('world3dStatus', terrainMode
-		? `${elevationActive ? 'Mapped elevation' : 'Procedural terrain'}${geoScenery ? ' · mapped features nearby' : ''}`
+		? `${elevationActive ? realElevation ? 'Real elevation' : 'Mapped elevation' : 'Procedural terrain'}${geoScenery ? ` · ${features} nearby` : regional ? ` · ${fallback}` : ''}`
 		: geoScenery || satelliteScenery
-		? `${satelliteScenery ? 'Satellite ground' : ''}${geoScenery ? `${satelliteScenery ? ' · ' : ''}mapped features along route` : ' · mapped structures unavailable'}`
-		: 'Loading route geography · illustrative scenery active');
+		? `${satelliteScenery ? 'Satellite ground' : ''}${geoScenery ? `${satelliteScenery ? ' · ' : ''}${features} along route` : ' · mapped structures unavailable'}`
+		: `Loading route geography · ${fallback}`);
 	status.title = terrainMode
-		? 'Mapped elevation, when enabled and available, shapes the terrain and track grades. Otherwise land relief is procedural. Select Terrain again for flat imagery.'
+		? 'Real elevation (Terrain Tiles, or Open-Meteo where tiles are missing) shapes the land, track grades and G-force when enabled. Otherwise relief is procedural. Select Terrain again for flat imagery.'
 		: geoScenery || satelliteScenery
-		? 'Route imagery and OpenStreetMap-derived features are used where available; uncovered areas are procedural.'
+		? 'Route imagery and OpenStreetMap-derived features are used where available, including map tiles downloaded for saved routes; uncovered areas use the regional atlas or procedural scenery.'
 		: 'Route geography loads automatically when available. Use Scenery to replace it with a local OSM-derived GeoJSON extract.';
 	const hasImagery = satelliteScenery && (!terrainMode || scenerySource === 'satellite');
 	const hasOsm = !!view || scenerySource === 'osm' || scenerySource === 'local';
-	document.getElementById('world3dAttribution').hidden = !hasOsm && !hasImagery && !elevationActive;
+	document.getElementById('world3dAttribution').hidden = !hasOsm && !hasImagery && !elevationActive && !regional;
 	document.getElementById('world3dOsmAttribution').hidden = !hasOsm;
 	document.getElementById('world3dImageryAttribution').hidden = !hasImagery;
 	document.getElementById('world3dElevationAttribution').hidden = !elevationActive;
+	document.getElementById('world3dAtlasAttribution').hidden = !regional;
+}
+
+// A coarse grid covering the 5 km terrain square around the window and the route ahead.
+function demWindowPoints(window) {
+	const route = [...(window.points || []), window.center, window.elevationAhead].filter(point =>
+		Number.isFinite(point?.lat) && Number.isFinite(point?.lng));
+	if (!route.length) return [];
+	let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+	for (const point of route) {
+		minLat = Math.min(minLat, point.lat); maxLat = Math.max(maxLat, point.lat);
+		minLng = Math.min(minLng, point.lng); maxLng = Math.max(maxLng, point.lng);
+	}
+	const metresPerDegree = 111195;
+	const eastScale = metresPerDegree * Math.max(0.05, Math.cos((minLat + maxLat) / 2 * Math.PI / 180));
+	const margin = 3000, step = 2000;
+	minLat -= margin / metresPerDegree; maxLat += margin / metresPerDegree;
+	minLng -= margin / eastScale; maxLng += margin / eastScale;
+	const rows = Math.max(1, Math.ceil((maxLat - minLat) * metresPerDegree / step));
+	const columns = Math.max(1, Math.ceil((maxLng - minLng) * eastScale / step));
+	const points = [];
+	for (let row = 0; row <= rows; row++) {
+		for (let column = 0; column <= columns; column++) {
+			points.push({ lat: minLat + (maxLat - minLat) * row / rows, lng: minLng + (maxLng - minLng) * column / columns });
+		}
+	}
+	return points;
+}
+
+// Bounds around a geography window, padded to the 350 m corridor stored for saved routes.
+function windowBounds(window) {
+	const points = (window.points || []).filter(point => Number.isFinite(point?.lat) && Number.isFinite(point?.lng));
+	if (!points.length) return null;
+	let south = Infinity, north = -Infinity, west = Infinity, east = -Infinity;
+	for (const point of points) {
+		south = Math.min(south, point.lat); north = Math.max(north, point.lat);
+		west = Math.min(west, point.lng); east = Math.max(east, point.lng);
+	}
+	const latPad = 350 / 111195;
+	const lngPad = latPad / Math.max(0.05, Math.cos((south + north) / 2 * Math.PI / 180));
+	return { south: south - latPad, north: north + latPad, west: west - lngPad, east: east + lngPad };
+}
+
+async function downloadedScenery(window) {
+	const manager = getRouteDownloadManager();
+	const bounds = windowBounds(window);
+	if (!manager || !bounds) return null;
+	const result = await manager.getMappedScenery(bounds);
+	return result?.coverage !== 'none' && result.collection?.features?.length ? result : null;
 }
 
 function startGeographyStreaming(request, route) {
 	let sceneryKey = null, sceneryAttempt = '', sceneryAttemptAt = 0, sceneryPending = false;
 	const elevationKeys = new Set();
 	let elevationAttempt = '', elevationAttemptAt = 0, elevationPending = false;
+	let demKey = '', demAttemptKey = '', demAttemptAt = 0, demPending = false;
 	const valid = () => request === sceneryRequest && view !== null && state.is3DMode && state.route === route;
+	// Terrain Tiles first: returns true while the first attempt for this window is in flight so
+	// the coarser Open-Meteo grid is only requested when the DEM is unavailable.
+	const requestDemWindow = (window, now) => {
+		if (demPending) return true;
+		const key = String(window.chunk);
+		if (demKey === key) return false;
+		if (demAttemptKey === key && now - demAttemptAt < 30000) return false;
+		demAttemptKey = key;
+		demAttemptAt = now;
+		demPending = true;
+		getDemSource().ensureAlong(demWindowPoints(window), { concurrency: 4 })
+			.then(result => { if (result.requested && result.loaded === result.requested) demKey = key; })
+			.catch(error => console.warn('Terrain tiles unavailable:', error?.message || error))
+			.finally(() => { demPending = false; });
+		return true;
+	};
 	const update = () => {
 		if (request === sceneryRequest && view && state.is3DMode && state.route !== route) {
 			clearInterval(geographyTimer);
@@ -175,25 +205,38 @@ function startGeographyStreaming(request, route) {
 		const window = view.getGeographyWindow();
 		if (!window) return;
 		const now = Date.now();
+		getRouteDownloadManager()?.setFocus(window.center);
 		const key = String(window.chunk);
 		if (scenerySource !== 'local' && !sceneryPending && sceneryKey !== key &&
 			(sceneryAttempt !== key || now - sceneryAttemptAt >= 30000)) {
 			sceneryAttempt = key;
 			sceneryAttemptAt = now;
 			sceneryPending = true;
-			fetchWorldScenery(window.points).then(collection => {
+			const apply = (collection, source) => {
 				if (!valid() || scenerySource === 'local' || !collection ||
-					Math.abs(view.getGeographyWindow().chunk - window.chunk) > 1) return;
+					Math.abs(view.getGeographyWindow().chunk - window.chunk) > 1) return false;
 				geoScenery = createGeoScenery(collection);
-				scenerySource = 'osm';
+				scenerySource = source;
 				sceneryKey = key;
 				view.setGeoScenery(geoScenery, { start: window.start, end: window.end });
 				showSceneryStatus();
-			}).catch(error => console.warn('Automatic geographic scenery unavailable:', error.message))
+				return true;
+			};
+			// Live OSM features first; map tiles downloaded for saved routes when offline or unavailable.
+			const fallback = () => downloadedScenery(window).then(result => {
+				if (result) apply(result.collection, 'downloaded');
+			});
+			fetchWorldScenery(window.points).then(collection => {
+				if (!collection) return fallback();
+				apply(collection, 'osm');
+			}).catch(error => {
+				console.warn('Automatic geographic scenery unavailable:', error.message);
+				return fallback();
+			}).catch(error => console.warn('Downloaded map features unavailable:', error?.message || error))
 				.finally(() => { sceneryPending = false; });
 		}
 		if (!state.world3dEnvironment?.realElevation) {
-			if (elevationKeys.size) {
+			if (elevationKeys.size || elevationActive) {
 				view.setElevationGrid(null);
 				elevationActive = false;
 				elevationKeys.clear();
@@ -201,11 +244,12 @@ function startGeographyStreaming(request, route) {
 			}
 			return;
 		}
+		const demBusy = requestDemWindow(window, now);
 		if (elevationActive !== window.hasElevation) {
 			elevationActive = window.hasElevation;
 			showSceneryStatus();
 		}
-		if (elevationPending) return;
+		if (elevationPending || demBusy) return;
 		const candidates = [
 			{ point: window.center, distance: window.distance, covered: window.hasElevation },
 			{ point: window.elevationAhead, distance: window.aheadDistance, covered: window.hasAheadElevation }
@@ -264,7 +308,8 @@ function setMode(next) {
 		document.getElementById(`world3d${name[0].toUpperCase()}${name.slice(1)}`)?.setAttribute('aria-pressed', String(name === next));
 	}
 	document.getElementById('world3dMobileCameraSelect').value = next;
-	document.getElementById('world3dAssist').hidden = next !== 'cab' || !state.manualControlState.isManualMode;
+	document.getElementById('world3dMobileAssist').hidden = next !== 'cab';
+	document.getElementById('world3dAssist').hidden = next !== 'cab';
 	const screens = document.getElementById('world3dScreens');
 	screens.hidden = next !== 'cab';
 	if (next === 'cab' && view.getStats) screens.setAttribute('aria-pressed', String(view.getStats().cabDisplays));
@@ -356,15 +401,15 @@ export async function toggle3DMode() {
 			loadOceanMask().catch(error => {
 				console.warn('Offline ocean geography unavailable:', error.message);
 				return null;
-			})
+			}),
+			loadRegionalAtlas()
 		]);
 		container.style.display = 'block';
 		view = createWorldView(THREE, container, state, error => {
 			console.error('3D world failed:', error);
 			exit3D();
 			alert(`3D world stopped: ${error.message}`);
-		}, { limit: setTargetSpeedDirect, power: updateAccelerationFromSlider, brake: updateBrakeFromSlider,
-			doors: toggleDoors, emergency: emergencyBrake, horn: soundManualHorn, autopilot: toggleManualAutopilot,
+		}, { ...trainCabActions,
 			wipers: enabled => document.getElementById('compactWiper').setAttribute('aria-pressed', String(enabled)) }, isOcean);
 		document.getElementById('compactWiper').setAttribute('aria-pressed', 'false');
 		state.world3D = view;
@@ -422,7 +467,7 @@ export function initWorld3DControls() {
 	document.getElementById('world3dMiniMapZoomOut').onclick = () => window.set3DMiniMapZoom((miniMap?.getStats().zoom ?? 15) - 1);
 	document.getElementById('world3dMobileBack').onclick = toggle3DMode;
 	const toggleControls = () => {
-		document.body.classList.toggle('world3d-controls-hidden');
+		if (document.body.classList.toggle('world3d-controls-hidden')) releaseTrainInput();
 		updateCabDashboard();
 	};
 	document.getElementById('world3dMobileAssist').onclick = toggleControls;
@@ -438,37 +483,12 @@ export function initWorld3DControls() {
 	document.getElementById('world3dScreens').onclick = toggleDisplays;
 	document.getElementById('world3dCabScreens').onclick = toggleDisplays;
 	document.getElementById('world3dMobileHudToggle').onclick = toggleDisplays;
-	for (const [id, update] of [['Power', updateAccelerationFromSlider], ['Brake', updateBrakeFromSlider]]) {
-		document.getElementById(`world3dCab${id}`).oninput = event => {
-			if (state.manualControlState?.autopilotActive) toggleManualAutopilot();
-			update(Number(event.target.value));
-			updateCabDashboard();
-		};
-	}
 	document.getElementById('compactWiper').onclick = () => view?.toggleWipers();
-	document.getElementById('compactAutopilot').onclick = toggleManualAutopilot;
-	document.querySelectorAll('[data-drive-mode]').forEach(button => {
-		button.addEventListener('click', () => setMobileDriveMode(button.dataset.driveMode));
-	});
-	document.getElementById('world3dMobileLimitDown').onclick = () => nudgeMobileLimit(-10);
-	document.getElementById('world3dMobileLimitUp').onclick = () => nudgeMobileLimit(10);
-	document.getElementById('world3dMobileLimit').oninput = event => {
-		setTargetSpeedDirect(Number(event.target.value));
-		updateCabDashboard();
-	};
-	document.getElementById('world3dMobileLimitUp').addEventListener('wheel', event => {
-		event.preventDefault();
-		event.stopPropagation();
-		nudgeMobileLimit(event.deltaY < 0 ? 5 : -5);
-	}, { passive: false });
-	document.getElementById('world3dMobileDoors').onclick = toggleDoors;
-	document.getElementById('world3dMobileHorn').onclick = soundManualHorn;
+	document.getElementById('compactAutopilot').onclick = trainCabActions.autopilot;
 	document.getElementById('world3dMobileWiper').onclick = () => {
 		const enabled = view?.toggleWipers();
 		document.getElementById('world3dMobileWiper').setAttribute('aria-pressed', String(!!enabled));
 	};
-	document.getElementById('world3dMobileAutopilot').onclick = toggleManualAutopilot;
-	document.getElementById('world3dMobileEmergency').onclick = emergencyBrake;
 	const fileInput = document.getElementById('world3dDataFile');
 	document.getElementById('world3dData').onclick = () => fileInput.click();
 	fileInput.addEventListener('change', async () => {

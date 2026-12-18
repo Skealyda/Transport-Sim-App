@@ -59,13 +59,111 @@ export function illustrativeSpeedLimit(path, along) {
 	return SPEED_STEPS.reduce((limit, step) => kmh >= step ? step : limit, SPEED_STEPS[0]);
 }
 
-function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
+// Cumulative kit choices per regional `housing` style.
+const REGIONAL_HOUSING = Object.freeze({
+	hut: [['hut', 0.7], ['flatRoofHouse', 0.9], ['flatRoofTankHouse', 1]],
+	flatRoof: [['flatRoofHouse', 0.5], ['flatRoofTankHouse', 0.8], ['hut', 1]],
+	tileRoof: [['tileRoofHouse', 0.8], ['flatRoofHouse', 0.92], ['flatRoofTankHouse', 1]],
+	alpine: [['alpineHouse', 1]],
+	stilt: [['stiltHouse', 0.75], ['hut', 1]]
+});
+
+// Illustrative [height, width along track, depth across track] ranges in metres, not surveyed sizes.
+const REGIONAL_SIZES = Object.freeze({
+	hut: [[4, 5], [5, 6.5], null],
+	flatRoofHouse: [[4.5, 7.5], [7, 10], [7, 9]],
+	flatRoofTankHouse: [[5, 8], [7, 10], [7, 9]],
+	tileRoofHouse: [[5, 6.5], [8, 10], [7, 9]],
+	stiltHouse: [[6, 7.5], [7, 9], [6, 8]],
+	alpineHouse: [[5.5, 7], [7, 9], [6.5, 8]],
+	stall: [[2.8, 3.4], [3, 4.5], [2.5, 3.2]],
+	shrine: [[4, 7], [3.5, 5], null]
+});
+
+const SETTLEMENT_COLUMNS = [8, 24, 40, 56, 72];
+const SETTLEMENT_ROWS = [33, 51, 69];
+const STALL_POSITIONS = [48, 32, 55, 25, 62, 18];
+const DRY_CROPS = new Set(['millet', 'barley', 'stubble']);
+
+function regionalBuilding(path, cell, slot, kit, along, side, offset, extra = {}) {
+	const [height, width, depth] = REGIONAL_SIZES[kit];
+	const across = between(width, random(cell, slot + 1));
+	return {
+		...placed(path, along, side, offset), along, side, offset, kit, variant: 0, regional: true,
+		height: between(height, random(cell, slot + 2)), width: across, depth: depth ? between(depth, random(cell, slot + 3)) : across,
+		turn: kit === 'stall' ? 0 : (random(cell, slot + 4) - 0.5) * 0.3, seed: (cell * 1009 + slot) | 0, ...extra
+	};
+}
+
+// Deterministic illustrative dwelling cluster for regional (South Asian) themes, or null.
+// Settlement level comes from atlas context when present (0 none, 1 village, 2+ town), otherwise
+// a chance-based village. Dwellings keep ≥25 m and stalls ≥12 m from the line.
+export function regionalSettlement(path, cell, theme, sparse = false) {
+	const biome = theme?.biome;
+	const mix = REGIONAL_HOUSING[biome?.housing];
+	const cellStart = cell * CELL_METRES;
+	if (!mix || cell < 0 || cellStart + 40 > path.length) return null;
+	if (theme.cover === 'water' || theme.cover === 'snow') return null;
+	const level = Number.isFinite(theme.settlement)
+		? Math.max(0, Math.min(2, Math.round(theme.settlement)))
+		: (random(cell, 1300) < 0.22 ? 1 : 0);
+	const wet = theme.cover === 'wetland' || theme.cover === 'mangrove';
+	const chance = [0.3, 0.4, 0.75][level] * (wet && biome.housing !== 'stilt' ? 0.4 : 1);
+	if (random(cell, 1301) >= chance) return null;
+	const side = random(cell, 1302) < 0.5 ? -1 : 1;
+	let count = level === 0 ? 1 : level === 1 ? 3 + Math.floor(random(cell, 1303) * 4) : 5 + Math.floor(random(cell, 1303) * 4);
+	if (sparse && count > 2) count = Math.ceil(count * 0.6);
+	const centre = level === 0 ? random(cell, 1304) * 4 : 1 + random(cell, 1304) * 2;
+	const slots = SETTLEMENT_ROWS.flatMap((offset, row) => SETTLEMENT_COLUMNS.map((along, column) => ({
+		along, offset, order: Math.abs(column - centre) + row * (level === 0 ? 3 : 0.9) + random(cell, 1310 + row * 5 + column) * 0.8
+	}))).sort((a, b) => a.order - b.order);
+	const buildings = [];
+	const inside = along => along >= 0 && along <= path.length;
+	const shrine = level >= 1 && random(cell, 1305) < 0.25;
+	slots.slice(0, count + (shrine ? 1 : 0)).forEach((slot, index) => {
+		const along = cellStart + slot.along + (random(cell, 1330 + index) - 0.5) * 2;
+		if (!inside(along)) return;
+		const pick = random(cell, 1320 + index);
+		const kit = shrine && index === count ? 'shrine' : mix.find(([, limit]) => pick < limit)[0];
+		const offset = slot.offset + (random(cell, 1340 + index) - 0.5) * 3;
+		buildings.push(regionalBuilding(path, cell, 1400 + index * 8, kit, along, side, offset, kit === 'shrine' ? { detail: true } : {}));
+	});
+	const stallChance = level === 0 ? 0 : Math.min(1, (biome.stalls || 0) * (level >= 2 ? 6 : 3));
+	if (random(cell, 1350) < stallChance) {
+		const stalls = level >= 2 ? 3 + Math.floor(random(cell, 1351) * 3) : 1 + Math.floor(random(cell, 1351) * 2);
+		for (let index = 0; index < stalls; index++) {
+			const along = cellStart + STALL_POSITIONS[index];
+			if (!inside(along)) continue;
+			buildings.push(regionalBuilding(path, cell, 1500 + index * 8, 'stall', along, side, 14 + random(cell, 1360 + index) * 3, { detail: true }));
+		}
+	}
+	if (!buildings.length) return null;
+	return {
+		side, level, buildings,
+		blocks(itemSide, along, offset, margin = 4) {
+			return itemSide === side && buildings.some(building => Math.abs(along - building.along) < building.width / 2 + margin
+				&& Math.abs(offset - building.offset) < building.depth / 2 + margin);
+		}
+	};
+}
+
+function regionalCrop(biome, season) {
+	if (biome.crops !== 'paddy' || season === 'wet') return biome.crops;
+	return season === 'cool' ? 'wheat' : 'stubble';
+}
+
+function themedCell(path, cell, sparse, theme, mix, output, density = 1, layers = {}) {
 	const { trees, buildings, fields, rocks, crossings, signs, roads } = output;
 	const biome = theme.biome;
 	const cellStart = cell * CELL_METRES;
 	const inside = along => along >= 0 && along <= path.length;
+	const includeTrees = layers.trees !== false;
+	const includeBuildings = layers.buildings !== false;
+	// Regional clusters clear their own footprint whether or not buildings are drawn, so toggling
+	// Buildings never reshuffles trees or rocks.
+	const settlement = biome.housing ? regionalSettlement(path, cell, theme, sparse) : null;
 	const forestDensity = Math.min(1, (0.38 + random(cell, 90) * 0.62) * biome.treeDensity);
-	const treeCount = Math.round((sparse ? 16 : 32) * Math.min(4, biome.treeDensity) * density);
+	const treeCount = includeTrees ? Math.round((sparse ? 16 : 32) * Math.min(4, biome.treeDensity) * density) : 0;
 	for (let slot = 0; slot < treeCount; slot++) {
 		if (random(cell, slot * 4 + 5) > forestDensity) continue;
 		const along = cellStart + 8 + random(cell, slot * 4) * 64;
@@ -73,6 +171,7 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 		const species = pickSpecies(mix, random(cell, slot * 4 + 3));
 		const kind = TREE_SPECIES[species];
 		const offset = 14 + random(cell, slot * 4 + 1) * (biome.id === 'jungle' ? 100 : 165);
+		if (settlement?.blocks(slot % 2 ? 1 : -1, along, offset)) continue;
 		trees.push({
 			...placed(path, along, slot % 2 ? 1 : -1, offset), along, offset, species,
 			height: between(kind.height, random(cell, slot * 4 + 2)), width: between(kind.width, random(cell, slot * 4 + 6)),
@@ -80,14 +179,14 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 		});
 	}
 	// Dense plantations of tall pines read as rows of bare columns.
-	if (biome.plantations && random(cell, 120) < biome.plantations) {
+	if (includeTrees && biome.plantations && random(cell, 120) < biome.plantations) {
 		const side = random(cell, 121) < 0.5 ? -1 : 1;
 		const near = 16 + random(cell, 122) * 18;
 		const rows = sparse ? 3 : 5;
 		for (let row = 0; row < rows; row++) {
 			for (let column = 0; column < 13; column++) {
 				const along = cellStart + 6 + column * 5.5 + (row % 2) * 2.7 + (random(cell, 200 + row * 16 + column) - 0.5) * 1.6;
-				if (!inside(along)) continue;
+				if (!inside(along) || settlement?.blocks(side, along, near + row * 6.5)) continue;
 				const slot = 300 + row * 16 + column;
 				trees.push({
 					...placed(path, along, side, near + row * 6.5 + random(cell, slot) * 1.5), along, offset: near + row * 6.5,
@@ -98,7 +197,7 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 		}
 	}
 	// Bamboo grows as tight walls 8–25 m from the line instead of scattered clumps.
-	if (biome.bambooBands && random(cell, 150) < biome.bambooBands) {
+	if (includeTrees && biome.bambooBands && random(cell, 150) < biome.bambooBands) {
 		const sides = random(cell, 151) < 0.35 ? [-1, 1] : [random(cell, 152) < 0.5 ? -1 : 1];
 		for (const side of sides) {
 			const rowOffsets = sparse ? [10.5, 15.5] : [9, 13.5, 19, 23.5];
@@ -108,6 +207,7 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 					const along = cellStart + 2 + column * 5.6 + (row % 2) * 2.8 + (random(cell, slot) - 0.5) * 1.8;
 					if (!inside(along)) continue;
 					const offset = Math.max(8, Math.min(25, rowOffset + (random(cell, slot + 40) - 0.5) * 2));
+					if (settlement?.blocks(side, along, offset, 2.5)) continue;
 					trees.push({
 						...placed(path, along, side, offset), along, offset, species: SPECIES.bamboo,
 						height: between(TREE_SPECIES[SPECIES.bamboo].height, random(cell, slot + 80)),
@@ -124,7 +224,7 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 		if (biome.id === 'city') {
 			for (const citySide of [-1, 1]) {
 				roads?.push({ ...placed(path, along, citySide, 32), along, width: 12, length: CELL_METRES + 0.15 });
-				for (let row = 0; row < (sparse ? 2 : 4); row++) {
+				for (let row = 0; includeBuildings && row < (sparse ? 2 : 4); row++) {
 					for (let column = 0; column < (density < 0.75 ? 1 : 2); column++) {
 						const slot = 900 + row * 20 + column + (citySide > 0 ? 100 : 0);
 						const at = cellStart + 20 + column * 40;
@@ -139,7 +239,9 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 				}
 				if (cell % 3 === 0) roads?.push({ ...placed(path, along, citySide, 138), along, width: 10, length: 200, turn: Math.PI / 2 });
 			}
-		} else if (random(cell, 160) < biome.farms) {
+		} else if (biome.housing) {
+			if (includeBuildings && settlement) buildings.push(...settlement.buildings);
+		} else if (includeBuildings && random(cell, 160) < biome.farms) {
 			const offset = 95 + random(cell, 161) * 45;
 			const yard = [
 				{ kit: 'house', shift: 0, out: 0, height: 6.5, width: 9, depth: 7.5 },
@@ -150,7 +252,7 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 				const at = Math.max(0, Math.min(path.length, along + part.shift - 16));
 				buildings.push({ ...placed(path, at, side, offset + part.out), along: at, side, kit: part.kit, height: part.height, width: part.width, depth: part.depth, variant: 0, farmyard: cell });
 			}
-		} else if (biome.id !== 'jungle') {
+		} else if (includeBuildings && biome.id !== 'jungle') {
 			const kit = random(cell, 163) < 0.6 ? 'house' : 'block';
 			buildings.push({
 				...placed(path, along, side, 110), along, side, kit, variant: Math.abs(cell % 3),
@@ -158,7 +260,7 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 				width: 7 + random(cell, 91) * 5, depth: 6 + random(cell, 92) * 6
 			});
 		}
-		if (random(cell, 170) < biome.castles) {
+		if (includeBuildings && random(cell, 170) < biome.castles) {
 			const castleSide = -side;
 			const offset = 230 + random(cell, 171) * 90;
 			const castle = [
@@ -175,11 +277,17 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 		}
 		for (const fieldSide of [-1, 1]) {
 			if (biome.id === 'city' || biome.id === 'jungle') continue;
+			if (biome.crops && (biome.snowCover > 0.3 || ['water', 'snow', 'mangrove', 'built'].includes(theme.cover))) continue;
 			const boundary = biome.boundary === 'mixed' ? (random(cell, fieldSide + 97) < 0.5 ? 'stone' : 'fence') : biome.boundary;
-			fields.push({
+			const field = {
 				...placed(path, along, fieldSide, 260 + random(cell, fieldSide + 95) * 40), along, variant: Math.abs((cell + fieldSide) % 2),
 				width: 90, depth: 65, boundary: boundary === 'none' ? null : boundary, gate: Math.floor(random(cell, fieldSide + 99) * 4)
-			});
+			};
+			if (biome.crops) {
+				field.crop = regionalCrop(biome, theme.season);
+				field.variant = DRY_CROPS.has(field.crop) && random(cell, fieldSide + 1370) < 0.75 ? 0 : 1;
+			}
+			fields.push(field);
 		}
 		if (random(cell, 180) < 0.07) crossings.push({ along, bearing: path.poseAt(along, 1).bearing, seed: cell });
 	}
@@ -189,7 +297,9 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 		const rockAlong = cellStart + random(cell, 700 + slot) * CELL_METRES;
 		if (!inside(rockAlong)) continue;
 		const offset = 18 + random(cell, 720 + slot) * 150;
-		rocks.push({ ...placed(path, rockAlong, random(cell, 740 + slot) < 0.5 ? -1 : 1, offset), along: rockAlong, offset, size: 0.8 + random(cell, 760 + slot) * 2.6, seed: (cell * 53 + slot) | 0 });
+		const rockSide = random(cell, 740 + slot) < 0.5 ? -1 : 1;
+		if (settlement?.blocks(rockSide, rockAlong, offset, 2)) continue;
+		rocks.push({ ...placed(path, rockAlong, rockSide, offset), along: rockAlong, offset, size: 0.8 + random(cell, 760 + slot) * 2.6, seed: (cell * 53 + slot) | 0 });
 	}
 
 	const kilometre = Math.ceil(cellStart / 1000) * 1000;
@@ -210,11 +320,11 @@ function themedCell(path, cell, sparse, theme, mix, output, density = 1) {
 }
 
 // Decorative scenery, not a land-cover or building dataset. `theme` comes from biomes.resolveBiome().
-export function generateCorridorSceneryRange(path, start, end, sparse, theme, density = 1) {
+export function generateCorridorSceneryRange(path, start, end, sparse, theme, density = 1, layers = {}) {
 	const output = { trees: [], buildings: [], fields: [], rocks: [], crossings: [], signs: [], roads: [] };
 	for (let cell = Math.floor(Math.max(0, start) / CELL_METRES); cell <= Math.floor(Math.min(path.length, end) / CELL_METRES); cell++) {
 		const current = typeof theme === 'function' ? theme(cell * CELL_METRES + 40) : theme;
-		themedCell(path, cell, sparse, current, treeMixFor(current.biome, current.season), output, density);
+		themedCell(path, cell, sparse, current, treeMixFor(current.biome, current.season), output, density, layers);
 	}
 	return output;
 }

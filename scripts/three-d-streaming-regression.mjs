@@ -24,14 +24,30 @@ try {
 			const blur = document.getElementById('world3dMotionBlur');
 			blur.value = 'low';
 			blur.dispatchEvent(new Event('change'));
+			for (const [id, value] of [['world3dGraphicsTrees', 'off'], ['world3dGraphicsRenderScale', '75']]) {
+				const control = document.getElementById(id);
+				control.value = value;
+				control.dispatchEvent(new Event('change'));
+			}
+			window.set3DGraphicsQuality('high');
+			window.set3DGraphicsQuality('balanced');
 		});
 		await page.reload({ waitUntil: 'load' });
 		assert.deepEqual(await page.evaluate(() => ({
 			biome: window.state.world3dEnvironment.biome,
 			spacing: window.state.world3dEnvironment.biomeChunkKm,
 			snow: window.state.world3dEnvironment.snowCover,
-			blur: window.state.world3dEnvironment.motionBlur
-		})), { biome: 'random', spacing: 7, snow: 'deep', blur: 'low' }, 'new environment settings survive reload');
+			blur: window.state.world3dEnvironment.motionBlur,
+			graphicsOverrides: window.state.world3dEnvironment.graphicsOverrides
+		})), {
+			biome: 'random', spacing: 7, snow: 'deep', blur: 'low',
+			graphicsOverrides: { trees: 'off', renderScale: '75' }
+		}, 'new environment and graphics settings survive reload');
+		await page.evaluate(() => document.getElementById('world3dResetAdvancedGraphics').click());
+		assert.deepEqual(await page.evaluate(() => ({
+			biome: window.state.world3dEnvironment.biome,
+			graphicsOverrides: window.state.world3dEnvironment.graphicsOverrides
+		})), { biome: 'random', graphicsOverrides: {} }, 'resetting advanced graphics preserves Landscape');
 		await page.evaluate(async () => {
 			const state = window.state;
 			state.route = [0, 0.6, 1.2].map((offset, index) => ({
@@ -58,6 +74,74 @@ try {
 		const city = await page.evaluate(() => window.state.world3D.getStats());
 		assert.ok(city.roads > 20);
 		assert.ok(city.triangles < 500000, `city triangle budget: ${city.triangles}`);
+		if (viewport.width === 1280) {
+			await page.evaluate(() => {
+				for (const [id, value] of [['world3dGraphicsTrees', 'reduced'], ['world3dGraphicsBuildings', 'simplified']]) {
+					const control = document.getElementById(id);
+					control.value = value;
+					control.dispatchEvent(new Event('change'));
+				}
+			});
+			await page.waitForFunction(baseline => {
+				const stats = window.state.world3D.getStats();
+				return stats.streaming.pending === 0 && stats.trees > 0 && stats.trees < baseline.trees
+					&& stats.buildings > 0 && stats.buildings < baseline.buildings;
+			}, city, { timeout: 60000 });
+			const simplified = await page.evaluate(() => window.state.world3D.getStats());
+			assert.equal(simplified.roads, city.roads, 'simplified buildings preserve mapped and route context');
+			await page.evaluate(() => {
+				for (const id of ['world3dGraphicsTrees', 'world3dGraphicsBuildings']) {
+					const control = document.getElementById(id);
+					control.value = 'full';
+					control.dispatchEvent(new Event('change'));
+				}
+			});
+			await page.waitForFunction(reduced => {
+				const stats = window.state.world3D.getStats();
+				return stats.streaming.pending === 0 && stats.trees > reduced.trees && stats.buildings > reduced.buildings;
+			}, simplified, { timeout: 60000 });
+			assert.match(await page.locator('#world3dAdvancedGraphicsStatus').textContent(), /Limited by the active tier or Performance Mode/);
+		}
+		await page.evaluate(() => {
+			for (const [id, value] of [
+				['world3dGraphicsTrees', 'off'], ['world3dGraphicsGroundCover', 'off'],
+				['world3dGraphicsBuildings', 'off'], ['world3dGraphicsBirds', 'off'],
+				['world3dGraphicsPeople', 'off'], ['world3dGraphicsRenderScale', '50']
+			]) {
+				const control = document.getElementById(id);
+				control.value = value;
+				control.dispatchEvent(new Event('change'));
+			}
+		});
+		await page.waitForFunction(() => {
+			const stats = window.state.world3D.getStats();
+			return stats.streaming.pending === 0 && stats.trees === 0 && stats.buildings === 0
+				&& stats.groundCover === 0 && stats.birdCount === 0 && stats.pixelRatio <= 0.5;
+		}, null, { timeout: 60000 });
+		const reducedScene = await page.evaluate(() => window.state.world3D.getStats());
+		assert.equal(reducedScene.stationCount, city.stationCount, 'building visibility leaves stations in place');
+		assert.equal(reducedScene.roads, city.roads, 'building visibility leaves route context in place');
+		const completedBeforePeopleChange = reducedScene.streaming.completed;
+		await page.evaluate(() => {
+			const people = document.getElementById('world3dGraphicsPeople');
+			people.value = 'full';
+			people.dispatchEvent(new Event('change'));
+		});
+		await page.waitForTimeout(500);
+		assert.equal((await page.evaluate(() => window.state.world3D.getStats())).streaming.completed,
+			completedBeforePeopleChange, 'crowd density changes do not stream or reload the route');
+		await page.evaluate(() => {
+			for (const id of [
+				'world3dGraphicsTrees', 'world3dGraphicsGroundCover', 'world3dGraphicsBuildings',
+				'world3dGraphicsBirds', 'world3dGraphicsPeople', 'world3dGraphicsRenderScale'
+			]) {
+				const control = document.getElementById(id);
+				control.value = 'preset';
+				control.dispatchEvent(new Event('change'));
+			}
+		});
+		await page.waitForFunction(() => window.state.world3D.getStats().buildings > 80
+			&& window.state.world3D.getStats().streaming.pending === 0, null, { timeout: 60000 });
 		await page.evaluate(() => window.set3DEnvironmentSnowCover('deep'));
 		await page.waitForFunction(() => window.state.world3D.getStats().snowDepth === 1);
 		await page.evaluate(() => window.set3DEnvironmentSnowCover('off'));
@@ -141,14 +225,124 @@ try {
 			});
 			await page.waitForFunction(() => window.state.world3D.getStats().motionBlur === 0);
 			// Validate the no-extra-target motion shader on the existing grading pass.
-			await page.evaluate(() => { window.state.graphicsQuality = 'balanced'; window.state.world3dEnvironment.motionBlur = 'normal'; });
-			await page.waitForFunction(() => window.state.world3D.getStats().postProcessing, null, { timeout: 60000 });
+			await page.evaluate(() => {
+				window.state.currentDisplaySpeed = 0;
+				window.setPerformanceMode(false);
+				window.set3DGraphicsQuality('balanced');
+				window.state.world3dEnvironment.motionBlur = 'normal';
+			});
+			await page.waitForFunction(() => {
+				const stats = window.state.world3D.getStats();
+				return !stats.highSpeedDetail && stats.postProcessing && stats.shadows;
+			}, null, { timeout: 60000 });
+			await page.evaluate(() => {
+				for (const id of ['world3dGraphicsShadows', 'world3dGraphicsPostProcessing', 'world3dGraphicsReflections']) {
+					const control = document.getElementById(id);
+					control.value = 'off';
+					control.dispatchEvent(new Event('change'));
+				}
+			});
+			await page.waitForFunction(() => {
+				const stats = window.state.world3D.getStats();
+				return !stats.postProcessing && !stats.shadows && !stats.reflections;
+			}, null, { timeout: 30000 });
+			await page.evaluate(() => {
+				for (const id of ['world3dGraphicsShadows', 'world3dGraphicsPostProcessing', 'world3dGraphicsReflections']) {
+					const control = document.getElementById(id);
+					control.value = 'preset';
+					control.dispatchEvent(new Event('change'));
+				}
+			});
+			try {
+				await page.waitForFunction(() => window.state.world3D.getStats().postProcessing
+					&& window.state.world3D.getStats().shadows, null, { timeout: 60000 });
+			} catch (error) {
+				console.error('Advanced effects did not restore:', JSON.stringify(await page.evaluate(() => ({
+					stats: window.state.world3D.getStats(),
+					quality: window.state.graphicsQuality,
+					performanceMode: window.state.performanceModeEnabled,
+					overrides: window.state.world3dEnvironment.graphicsOverrides,
+					config: window.state.graphicsQualityConfig
+				}))));
+				throw error;
+			}
 			await page.waitForTimeout(1000);
 		}
 		assert.deepEqual(errors, [], 'no uncaught gameplay or shader errors');
 		console.log(JSON.stringify({ viewport, jungleTrees: jungle.trees, jungleTriangles: jungle.triangles,
 			cityBuildings: city.buildings, cityTriangles: city.triangles, speedTriangles: moving.triangles,
 			streamSliceMs: moving.streaming.maxSliceMs, frameP95Ms: moving.p95, completed: moving.streaming.completed }));
+		await page.close();
+	}
+	if (!process.argv.includes('--geography')) {
+		// Regional assets on an Indian route: livestock and villagers follow their overrides and tier caps
+		// without restreaming, and Building Off keeps required structures.
+		const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+		const errors = [];
+		page.on('pageerror', error => errors.push(error.message));
+		page.on('console', message => {
+			if (message.type() === 'error' && /THREE|WebGL|shader/i.test(message.text())) errors.push(message.text());
+		});
+		await page.route('**/*', route => new URL(route.request().url()).origin === new URL(baseURL).origin
+			? route.continue() : route.abort());
+		await page.addInitScript(() => localStorage.setItem('voiceAnnouncements', 'false'));
+		await page.goto(baseURL, { waitUntil: 'load' });
+		await page.evaluate(async () => {
+			const state = window.state;
+			state.route = [0, 0.3, 0.6].map((offset, index) => ({
+				latlng: { lat: 25.3, lng: 82.9 + offset }, placeName: 'ABC'[index], type: index === 1 ? 'waypoint' : 'stop'
+			}));
+			state.currentRouteType = 'rail';
+			// The surface station B; terminal stations here are underground.
+			state.index = 1;
+			state.progress = 0;
+			state.graphicsQuality = 'high';
+			state.world3dEnvironment = { ...state.world3dEnvironment, biome: 'gangetic', snowCover: 'off', motionBlur: 'off',
+				timeMode: 'custom', customTime: '12:00', weather: 'clear', graphicsOverrides: {} };
+			await window.toggle3DMode();
+		});
+		const settled = () => page.waitForFunction(() => window.state.world3D?.getStats().streaming.completed >= 2
+			&& window.state.world3D.getStats().streaming.pending === 0, null, { timeout: 60000 });
+		const stats = () => page.evaluate(() => window.state.world3D.getStats());
+		const override = (id, value) => page.evaluate(([id, value]) => {
+			const control = document.getElementById(id);
+			control.value = value;
+			control.dispatchEvent(new Event('change'));
+		}, [id, value]);
+		await settled();
+		const regional = await stats();
+		assert.equal(regional.biome, 'gangetic');
+		assert.ok(regional.regionalBuildings > 0, `regional dwellings appear: ${regional.regionalBuildings}`);
+		assert.ok(regional.animals > 0 && regional.animals <= 64, `high-tier livestock within cap: ${regional.animals}`);
+		assert.ok(regional.villagers > 0 && regional.villagers <= 48, `high-tier villagers within cap: ${regional.villagers}`);
+		await override('world3dGraphicsBirds', 'off');
+		await page.waitForFunction(() => window.state.world3D.getStats().animals === 0);
+		await override('world3dGraphicsPeople', 'off');
+		await page.waitForFunction(() => window.state.world3D.getStats().villagers === 0);
+		const hidden = await stats();
+		assert.equal(hidden.birdCount, 0, 'Animals & birds Off also hides birds');
+		assert.equal(hidden.streaming.completed, regional.streaming.completed, 'animal and people overrides do not restream');
+		await override('world3dGraphicsBirds', 'reduced');
+		await override('world3dGraphicsPeople', 'reduced');
+		await page.waitForFunction(full => {
+			const stats = window.state.world3D.getStats();
+			return stats.animals + stats.villagers > 0 && stats.animals <= full.animals && stats.villagers <= full.villagers;
+		}, regional);
+		await override('world3dGraphicsBuildings', 'off');
+		await page.waitForFunction(() => window.state.world3D.getStats().buildings === 0
+			&& window.state.world3D.getStats().streaming.pending === 0, null, { timeout: 60000 });
+		const unbuilt = await stats();
+		assert.equal(unbuilt.regionalBuildings, 0, 'Building Off removes regional dwellings');
+		assert.equal(unbuilt.stationCount, regional.stationCount, 'Building Off keeps stations');
+		await page.evaluate(() => window.setPerformanceMode(true));
+		await page.waitForFunction(() => {
+			const stats = window.state.world3D.getStats();
+			return stats.streaming.pending === 0 && stats.animals <= 12 && stats.villagers <= 8;
+		}, null, { timeout: 60000 });
+		await page.evaluate(() => window.setPerformanceMode(false));
+		assert.deepEqual(errors, [], 'regional assets produce no gameplay or shader errors');
+		console.log('Regional assets:', JSON.stringify({ animals: regional.animals, villagers: regional.villagers,
+			regionalBuildings: regional.regionalBuildings, reeds: regional.reeds, drawCalls: regional.drawCalls, triangles: regional.triangles }));
 		await page.close();
 	}
 	const page = await browser.newPage({ viewport: { width: 900, height: 600 } });

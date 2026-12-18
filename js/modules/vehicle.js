@@ -45,6 +45,7 @@ function resetMap() {
 
 function showSimulateDialog() {
 	document.getElementById("simulateDialog").style.display = "block";
+	document.getElementById('simulateDialog').addEventListener('change', updateTrainChoiceHint);
 	toggleCoachSelection(); // Check if train is selected and show coach options
 }
 
@@ -56,6 +57,12 @@ function closeSimulateDialog() {
 function toggleCoachSelection() {
 	const transportMode = document.getElementById("transportMode").value;
 	const coachSection = document.getElementById("coachSelectionSection");
+	const train = transportMode === 'train';
+	document.getElementById('trainJourney').hidden = !train;
+	const legacyCareer = document.getElementById('careerMode');
+	legacyCareer.disabled = train;
+	if (train && legacyCareer.checked) document.getElementById('autoMode').checked = true;
+	updateTrainChoiceHint();
 
 	if (transportMode === "train") {
 		coachSection.style.display = "block";
@@ -64,6 +71,18 @@ function toggleCoachSelection() {
 	} else {
 		coachSection.style.display = "none";
 	}
+}
+
+function updateTrainChoiceHint() {
+	const driving = document.querySelector('input[name="simMode"]:checked').value;
+	const career = document.getElementById('trainCareer').checked;
+	const hint = driving === 'manual' ? 'Drive, brake and stop at each station.'
+		: driving === 'semiAuto' ? 'You drive. Assistance enforces limits and stops at stations.'
+			: 'The train drives, operates doors and departs automatically.';
+	const doors = career && localStorage.getItem('careerAutoDoors') === 'true'
+		? 'Auto Doors enabled. Apply power to leave.' : 'Operate doors and apply power to leave.';
+	document.getElementById('trainChoiceHint').textContent =
+		(career ? 'Manage passengers and costs. ' : '') + hint + (driving === 'automatic' ? '' : ` ${doors}`);
 }
 
 // Update coach count display and preview

@@ -4,12 +4,14 @@
 import state from './state.js';
 import { calculateDistance } from './utils.js';
 import { GFORCE_UPDATE_INTERVAL } from './constants.js';
+import { routeElevationAt, terrainGForces } from './routeElevation.js';
 
 // EMA smoothing for G-force display
 let smoothedDisplayGForce = 0;
 let smoothedCurveGForce = 0;
 let smoothedLongitudinalG = 0;
 let smoothedLateralG = 0;
+let smoothedVerticalG = 1;
 const GFORCE_EMA_ALPHA = 0.06; // Stronger smoothing: 6% new, 94% old
 
 
@@ -307,6 +309,15 @@ function calculateDistanceFromCurrent(targetIndex, currentIndex = 0, currentProg
 }
 
 // G-Force calculation and display functions
+// Shared route profile at the vehicle position; flights and unknown terrain return null.
+function currentTerrain() {
+	const terrain = routeElevationAt(state.index, state.progress);
+	state.currentAltitude = terrain ? terrain.altitude : null;
+	// The 3D view publishes its own grade, which also includes viaduct and tunnel ramps.
+	if (!state.is3DMode) state.currentTrackGrade = terrain ? terrain.grade * 100 : 0;
+	return terrain;
+}
+
 function calculateGForces(currentSpeed, currentPosition, currentAngle, timestamp, roadCurvature) {
 	const currentTimestamp = timestamp || Date.now();
 
@@ -337,8 +348,13 @@ function calculateGForces(currentSpeed, currentPosition, currentAngle, timestamp
 	const speedDifference = speedMs - prevSpeedMs;
 	const linearAcceleration = speedDifference / deltaTime; // m/s² (positive = acceleration, negative = deceleration)
 
+	// Terrain: climbing adds sin θ to the felt longitudinal force; sags and crests change the
+	// felt vertical force by v²κ/g. Unknown terrain leaves the flat-ground values unchanged.
+	const terrain = currentTerrain();
+	const felt = terrainGForces(speedMs, linearAcceleration, terrain?.grade, terrain?.curvature);
+
 	// Calculate G-force magnitude (but preserve sign for analysis)
-	const linearGForce = Math.abs(linearAcceleration / 9.81); // Convert to g-force magnitude
+	const linearGForce = Math.abs(felt.longitudinal); // Felt longitudinal magnitude, including slope
 
 	// **ENHANCED SENSITIVITY** - Ensure we capture even small accelerations
 	const minDetectableGForce = 0.002; // Detect even 0.002G changes
@@ -368,17 +384,20 @@ function calculateGForces(currentSpeed, currentPosition, currentAngle, timestamp
 	const curveGForce = smoothedCurveGForce;
 
 	// Signed components for the G-meter: +longitudinal = accelerating, +lateral = turning right.
-	smoothedLongitudinalG = smoothedLongitudinalG * (1 - GFORCE_EMA_ALPHA) + (linearAcceleration / 9.81) * GFORCE_EMA_ALPHA;
+	smoothedLongitudinalG = smoothedLongitudinalG * (1 - GFORCE_EMA_ALPHA) + felt.longitudinal * GFORCE_EMA_ALPHA;
 	smoothedLateralG = smoothedLateralG * 0.85 + Math.sign(Number.isFinite(roadCurvature) ? roadCurvature : turnDelta) * rawCurveGForce * 0.15;
+	smoothedVerticalG = smoothedVerticalG * (1 - GFORCE_EMA_ALPHA) + felt.vertical * GFORCE_EMA_ALPHA;
+	state.currentVerticalG = smoothedVerticalG;
 
-	// **ENHANCED TOTAL G-FORCE** - Better vector sum calculation
-	const totalGForce = Math.sqrt(adjustedLinearGForce * adjustedLinearGForce + curveGForce * curveGForce);
+	// Felt load relative to standing on level ground: longitudinal, lateral and vertical change.
+	const totalGForce = Math.hypot(adjustedLinearGForce, curveGForce, felt.vertical - 1);
 
 	// Apply EMA smoothing to eliminate per-frame noise and flickering
 	smoothedDisplayGForce = (totalGForce * GFORCE_EMA_ALPHA) + (smoothedDisplayGForce * (1 - GFORCE_EMA_ALPHA));
 
 	// Update display with smoothed value
-	updateGForceDisplay(smoothedLongitudinalG, smoothedLateralG, smoothedDisplayGForce, currentSpeed);
+	updateGForceDisplay(smoothedLongitudinalG, smoothedLateralG, smoothedDisplayGForce, currentSpeed,
+		{ terrain, slope: Math.sin(felt.pitch), vertical: smoothedVerticalG });
 
 	// Update tracking variables
 	state.previousSpeed = currentSpeed;
@@ -523,7 +542,11 @@ function getGmeterElements() {
 			phase: document.getElementById('gforcePhase'),
 			dot: document.getElementById('gforceDot'),
 			limitRing: document.getElementById('gforceLimitRing'),
-			fill: document.getElementById('gforceBar')
+			fill: document.getElementById('gforceBar'),
+			terrain: document.getElementById('gforceTerrain'),
+			altitude: document.getElementById('gforceAltitude'),
+			grade: document.getElementById('gforceGrade'),
+			vertical: document.getElementById('gforceVertical')
 		};
 	}
 	return gmeterElements;
@@ -535,7 +558,18 @@ function setIfChanged(key, value, apply) {
 	apply(value);
 }
 
-function updateGForceDisplay(longitudinal, lateral, total, speedKmh = 0) {
+function renderTerrainReadout(el, terrain, vertical) {
+	const known = !!terrain && Number.isFinite(terrain.altitude);
+	setIfChanged('terrainKnown', known ? 'true' : 'false', v => { if (el.terrain) el.terrain.dataset.known = v; });
+	setIfChanged('altitude', known ? `${Math.round(terrain.altitude)} m` : '— m', v => { if (el.altitude) el.altitude.textContent = v; });
+	const grade = known ? terrain.grade * 100 : 0;
+	setIfChanged('grade', known ? `${grade >= 0.05 ? '▲' : grade <= -0.05 ? '▼' : ''}${Math.abs(grade).toFixed(1)}%` : '—%',
+		v => { if (el.grade) el.grade.textContent = v; });
+	setIfChanged('vertical', `${(Number.isFinite(vertical) ? vertical : 1).toFixed(2)} g`,
+		v => { if (el.vertical) el.vertical.textContent = v; });
+}
+
+function updateGForceDisplay(longitudinal, lateral, total, speedKmh = 0, felt = null) {
 	const now = Date.now();
 
 	// If total is zero (stationary), reset the EMA accumulators to prevent stale values
@@ -555,14 +589,27 @@ function updateGForceDisplay(longitudinal, lateral, total, speedKmh = 0) {
 	const el = getGmeterElements();
 	if (!el.panel) return;
 
-	const braking = longitudinal < 0;
+	const terrain = felt ? felt.terrain : currentTerrain();
+	if (!felt) {
+		smoothedVerticalG = terrain ? Math.cos(Math.atan(terrain.grade)) : 1;
+		state.currentVerticalG = smoothedVerticalG;
+	}
+	renderTerrainReadout(el, terrain, felt ? felt.vertical : smoothedVerticalG);
+
+	// Separate the slope share so a steady climb reads as Climb, not Accel.
+	const slope = felt?.slope || 0;
+	const dynamic = longitudinal - slope;
+	const braking = dynamic < 0;
 	const limit = Math.max(0.01, (braking ? state.decelGForceLimit : state.accelGForceLimit) || state.maxGForceLimit || 0.1);
 	const ratio = total / limit;
 
 	let phase = 'Idle';
 	if (total >= 0.01) {
-		if (Math.abs(longitudinal) >= Math.abs(lateral)) phase = braking ? 'Braking' : 'Accel';
-		else phase = lateral > 0 ? 'Curve R' : 'Curve L';
+		if (Math.abs(longitudinal) >= Math.abs(lateral)) {
+			if (Math.abs(dynamic) < 0.01 && Math.abs(slope) >= 0.01) {
+				phase = speedKmh > 0.5 ? (slope > 0 ? 'Climb' : 'Descent') : 'Idle';
+			} else phase = braking ? 'Braking' : 'Accel';
+		} else phase = lateral > 0 ? 'Curve R' : 'Curve L';
 	} else if (speedKmh > 0.5) {
 		phase = 'Cruise';
 	}

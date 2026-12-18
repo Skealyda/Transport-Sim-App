@@ -16,11 +16,18 @@ import { calculateGForces, updateDynamicBraking, calculateManualSegmentPeakSpeed
 import { updateStats, updateRouteInfo, stopFlightMonitor, getScheduleStatus } from './hud.js';
 import { monitorSafetyStatus, clearEmergencyState, activateEmergencyBraking } from './safety.js';
 import { calculateTotalRemainingDistance } from './routeManager.js';
-import { initCareerMode, resetCareerMode, classifyRouteIfNeeded, getCareerAutomation, recommendStartingCoaches, setStartingCoachCount, createStationPlatforms, CAREER } from './careerMode.js';
-import { startPassengerTraffic, stopPassengerTraffic, processPassengerArrival } from './passengerTraffic.js';
+import { initCareerMode, resetCareerMode, classifyRouteIfNeeded, getCareerAutomation, recommendStartingCoaches, setStartingCoachCount, createStationPlatforms, CAREER, isBoardingInProgress, updateCareerFrame, updateEconomyHUD, isGameOver, showGameOverOverlay, saveHighScore, isRouteLooping } from './careerMode.js';
+import { startPassengerTraffic, stopPassengerTraffic } from './passengerTraffic.js';
+import { arriveTrainStation, boardTrainStation, departTrainStation, leaveUnservedStation, resetTrainStation, showMissedStop } from './trainStation.js';
+import { initTrainDashboard, updateTrainDashboard, resetTrainDashboard } from './trainDashboard.js';
+import { initTrainGamepad, pollTrainGamepad, resetTrainGamepad, trainRumble, syncCruiseSetting } from './trainGamepad.js';
+import { coastingDecelKmhPerS, resetEnergyLedger } from './intelligentControl.js';
+import { getUpcomingCurvature } from './curveEngine.js';
+import { buildDriverProfile, trainStep, setTrainDemand } from './trainDriving.js';
 
 document.addEventListener('visibilitychange', () => {
 	state.lastUpdateTime = Date.now();
+	if (document.hidden && driverProfile) resetDriverInput();
 });
 
 // Toolbar telemetry interval (cleared on stop)
@@ -30,13 +37,17 @@ let manualTrackingHandler = null;
 let manualTrackingEnabled = false;
 let autopilotRun = null;
 let manualHandoverAcceleration = null;
-let manualPassengerStopIndex = -1;
+let driverProfile = null;
+let visit = null;
+let resolvingMiss = false;
+let inputFrame = null;
 
 async function startSimulation() {
 	let mode = document.getElementById("transportMode").value;
 	// Use a high default speed - let physics calculations determine actual max achievable speed
 	let topSpeed = parseFloat(document.getElementById("maxSpeedInput").value) || 500;
-	let simulationMode = document.querySelector('input[name="simMode"]:checked').value;
+	const simulationMode = document.querySelector('input[name="simMode"]:checked').value;
+	const career = mode === 'train' ? document.getElementById('trainCareer').checked : simulationMode === 'career';
 
 	// Read driving style for road/car mode
 	const drivingStyleInput = document.querySelector('input[name="drivingStyle"]:checked');
@@ -55,8 +66,11 @@ async function startSimulation() {
 		alert("No valid state.route loaded. Please select a state.route with at least two points.");
 		return;
 	}
-	if (state.manualControlState.isManualMode) stopSimulation();
+	if (state.stationSimulationActive || state.manualControlState.isManualMode) stopSimulation();
 	stopPassengerTraffic();
+	state.activeVehicleMode = mode;
+	state.isLooping = mode === 'train' && isRouteLooping();
+	state.semiAutoMode = simulationMode === 'semiAuto' || (career && mode !== 'train');
 
 	console.log("Starting simulation with route:", state.route);
 	console.log("Simulation mode:", simulationMode);
@@ -78,47 +92,23 @@ async function startSimulation() {
 		const scheduleEl = document.getElementById('telemetrySchedule');
 		const progressEl = document.getElementById('telemetryProgress');
 		if (scheduleEl) {
-			const status = simulationMode === 'manual' ? null : getScheduleStatus();
+			const status = manualControlState.isManualMode ? null : getScheduleStatus();
 			const label = state.manualControlState.autopilotActive ? 'Autopilot'
-				: status ? status.label : (simulationMode === 'manual' ? 'Manual' : '—');
+				: status ? status.label : state.semiAutoMode ? 'Semi-Auto' : simulationMode === 'manual' ? 'Manual' : '—';
 			const level = status ? status.level : 'none';
 			if (scheduleEl.textContent !== label) scheduleEl.textContent = label;
 			if (scheduleEl.dataset.level !== level) scheduleEl.dataset.level = level;
 		}
 		if (progressEl) {
+			const covered = driverProfile && !autopilotRun ? driverProfile.position / 1000 : state.totalDistanceCovered;
 			const pct = state.totalRouteDistance > 0
-				? Math.round((state.totalDistanceCovered / state.totalRouteDistance) * 100)
+				? Math.round((covered / state.totalRouteDistance) * 100)
 				: 0;
 			progressEl.textContent = pct + '%';
 		}
 	}, 500);
 
-	if (simulationMode === 'manual') {
-		state.careerMode = false;
-		resetCareerMode();
-		if (mode === 'train') startPassengerTraffic(state.route, coachCount * CAREER.MAX_PAX_PER_COACH);
-		createStationPlatforms();
-		showManualControlPanel();
-		if (mode === 'train') {
-			showDoorControls();
-		} else {
-			hideDoorControls();
-		}
-		startManualSimulation(state.route, mode, topSpeed, coachCount);
-	} else if (simulationMode === 'semiAuto') {
-		// Semi-auto: automated physics, but user controls doors at each stop.
-		// Signal the animation loop to pause at stops and wait for door events.
-		state.semiAutoMode = true;
-		state.careerMode = false;
-		resetCareerMode();
-		if (mode === 'train') startPassengerTraffic(state.route, coachCount * CAREER.MAX_PAX_PER_COACH);
-		createStationPlatforms();
-		if (mode === 'train') showDoorControls();
-		animateMovement(state.route, mode, topSpeed, coachCount);
-	} else if (simulationMode === 'career') {
-		// Career / Survival mode: semi-auto + economy system
-		state.semiAutoMode = true;
-		if (mode === 'train') showDoorControls();
+	if (career) {
 		// Classify route stops for passenger density (async, non-blocking)
 		const routeDropdown = document.getElementById('routeDropdown') || document.getElementById('mainRouteDropdown');
 		const routeName = routeDropdown ? routeDropdown.value : '';
@@ -133,14 +123,18 @@ async function startSimulation() {
 		const ep = document.getElementById('economyPanel');
 		if (ep) ep.style.display = '';
 		if (typeof window.updateEconomyHUD === 'function') window.updateEconomyHUD();
-		animateMovement(state.route, mode, topSpeed, coachCount);
 	} else {
-		// Full auto
-		state.semiAutoMode = false;
-		state.careerMode = false;
 		resetCareerMode();
 		if (mode === 'train') startPassengerTraffic(state.route, coachCount * CAREER.MAX_PAX_PER_COACH);
 		createStationPlatforms();
+	}
+	if (simulationMode === 'manual' || (mode === 'train' && state.semiAutoMode)) {
+		if (mode !== 'train') {
+			showManualControlPanel();
+			hideDoorControls();
+		}
+		startManualSimulation(state.route, mode, topSpeed, coachCount);
+	} else {
 		animateMovement(state.route, mode, topSpeed, coachCount);
 	}
 
@@ -183,6 +177,81 @@ function hideDoorControls() {
 
 const manualControlState = state.manualControlState;
 
+document.addEventListener('DOMContentLoaded', () => {
+	manualControlState.cruiseEnabled = localStorage.getItem('trainCruiseEnabled') !== 'false';
+	const actions = {
+		drive: driveTrain, doors: toggleDoors, horn: soundManualHorn, emergency: emergencyBrake, toggleCruise,
+		autopilot: toggleManualAutopilot, pause: pauseSimulation, resume: resumeSimulation, stop: stopSimulation
+	};
+	initTrainDashboard(actions);
+	initTrainGamepad({ ...actions, drive: value => driveTrain(value, true) });
+	window.addEventListener('blur', () => {
+		if (driverProfile) resetDriverInput();
+	});
+});
+
+function toggleCruise() {
+	const c = manualControlState;
+	c.cruiseEnabled = !c.cruiseEnabled;
+	localStorage.setItem('trainCruiseEnabled', String(c.cruiseEnabled));
+	c.cruiseSpeed = c.cruiseEnabled && driverProfile && !c.demand && !c.autopilotActive && c.currentSpeed > 0
+		? c.currentSpeed : null;
+	syncCruiseSetting();
+}
+
+function driveTrain(value, fromPad = false) {
+	const c = manualControlState;
+	if (!driverProfile || c.isPaused || c.doorsOpen || state.safetyState.emergencyBrakeApplied ||
+		(state.semiAutoMode && visit && !c.serviceComplete) || isGameOver()) return;
+	if (autopilotRun) {
+		if (!value) return;
+		toggleManualAutopilot();
+	}
+	if (fromPad) driverProfile.padDemand = value;
+	else driverProfile.deskDemand = value;
+	const { padDemand, deskDemand } = driverProfile;
+	setTrainDemand(c, Math.min(padDemand, deskDemand) < 0
+		? Math.min(padDemand, deskDemand) : Math.max(padDemand, deskDemand));
+}
+
+function resetDriverInput() {
+	resetTrainDashboard();
+	resetTrainGamepad();
+	if (driverProfile) driverProfile.padDemand = driverProfile.deskDemand = 0;
+	if (!manualControlState.autopilotActive) {
+		setTrainDemand(manualControlState, 0);
+		manualControlState.cruiseSpeed = null;
+	}
+}
+
+function startDriverInput() {
+	const settings = document.getElementById('settingsDialog');
+	let editing = false;
+	function poll() {
+		if (!driverProfile) return;
+		const blocked = settings.style.display === 'block' || document.hidden || manualControlState.isPaused;
+		if (blocked && !editing) resetDriverInput();
+		editing = blocked;
+		pollTrainGamepad(!blocked);
+		updateTrainDashboard();
+		inputFrame = requestAnimationFrame(poll);
+	}
+	document.body.classList.add('train-driver');
+	poll();
+}
+
+function endDriverInput() {
+	if (!driverProfile) return;
+	cancelAnimationFrame(inputFrame);
+	driverProfile = null;
+	visit = null;
+	resolvingMiss = false;
+	resetDriverInput();
+	pollTrainGamepad(false);
+	document.body.classList.remove('train-driver');
+	updateTrainDashboard();
+}
+
 function soundManualHorn() {
 	if (manualControlState.isManualMode && state.activeVehicleMode === 'train') soundHorn('depart');
 }
@@ -216,6 +285,7 @@ function setAccelerationMin() {
 
 // Update acceleration from slider
 function updateAccelerationFromSlider(value) {
+	if (driverProfile) return driveTrain(Number(value));
 	if (autopilotRun) toggleManualAutopilot();
 	state.manualControlState.acceleration = parseInt(value);
 	document.getElementById('accelerationSlider').value = value;
@@ -236,6 +306,7 @@ function updateAccelerationFromSlider(value) {
 
 // Update brake from slider
 function updateBrakeFromSlider(value) {
+	if (driverProfile) return driveTrain(-Number(value));
 	if (autopilotRun) toggleManualAutopilot();
 	state.manualControlState.brakeLevel = parseInt(value);
 	document.getElementById('brakeSlider').value = value;
@@ -259,6 +330,15 @@ function updateBrakeFromSlider(value) {
 
 // Emergency brake function
 function emergencyBrake() {
+	if (driverProfile) {
+		if (autopilotRun) toggleManualAutopilot();
+		resetDriverInput();
+		manualHandoverAcceleration = null;
+		manualControlState.brakeLevel = 100;
+		applyBrakes();
+		trainRumble('emergency');
+		return;
+	}
 	const brakeSlider = document.getElementById('brakeSlider');
 	if (brakeSlider) {
 		brakeSlider.value = 100;
@@ -397,6 +477,7 @@ function applySmoothBraking() {
 }
 
 function openDoors() {
+	if (driverProfile && (manualControlState.isPaused || manualControlState.doorsOpen)) return;
 	if (manualControlState.currentSpeed >= 0.1) {
 		alert("Safety alert: Stop the vehicle before opening the doors.");
 		return;
@@ -404,12 +485,14 @@ function openDoors() {
 
 	manualControlState.doorsOpen = true;
 	manualControlState.targetSpeed = 0;
-	if (state.activeVehicleMode === 'train') {
-		const stopIndex = manualStationIndexHere();
-		if (stopIndex >= 0 && manualPassengerStopIndex !== stopIndex) {
-			manualPassengerStopIndex = stopIndex;
-			processPassengerArrival(stopIndex);
+	if (driverProfile) {
+		resetDriverInput();
+		if (visit && !visit.boarded) {
+			visit.boarded = true;
+			manualControlState.dwellRemaining = state.stationDelayTime;
+			boardTrainStation(visit.index);
 		}
+		trainRumble('doors');
 	}
 	updateAccelerationFromSlider(0);
 	document.getElementById('accelerationSlider').value = 0;
@@ -423,6 +506,14 @@ function openDoors() {
 }
 
 function closeDoors() {
+	if (driverProfile) {
+		if (!manualControlState.doorsOpen || manualControlState.isPaused || isBoardingInProgress()) return;
+		if (visit && state.careerMode && getCareerAutomation().doors && manualControlState.dwellRemaining > 0) return;
+		resetDriverInput();
+		if (visit?.boarded) manualControlState.serviceComplete = true;
+		manualControlState.targetSpeed = manualControlState.maxSpeed;
+		trainRumble('doors');
+	}
 	manualControlState.doorsOpen = false;
 	updateDoorButton();
 
@@ -491,12 +582,15 @@ function updateAutopilotButton() {
 }
 
 function toggleManualAutopilot() {
-	if (!manualControlState.isManualMode || state.activeVehicleMode !== 'train') return;
+	if (!manualControlState.isManualMode || state.activeVehicleMode !== 'train' || state.careerMode || state.semiAutoMode) return;
 	if (autopilotRun) {
 		const snapshot = autopilotRun.stop();
 		autopilotRun = null;
 		manualControlState.autopilotActive = false;
 		manualControlState.currentSpeed = snapshot.speed;
+		setTrainDemand(manualControlState, 0);
+		driverProfile.next = driverProfile.stops.findIndex(index => index > state.index);
+		if (driverProfile.next < 0) driverProfile.next = driverProfile.stops.length;
 		manualControlState.currentAcceleration = snapshot.acceleration;
 		manualHandoverAcceleration = snapshot.acceleration;
 		manualTrackingEnabled = state.isTracking;
@@ -535,7 +629,9 @@ function toggleManualAutopilot() {
 	if (manualTrackingHandler && state.map) state.map.un('click', manualTrackingHandler);
 	manualTrackingHandler = null;
 	state.isTracking = manualTrackingEnabled;
-	state.semiAutoMode = false;
+	visit = null;
+	resetDriverInput();
+	if (!manualControlState.targetSpeed) manualControlState.targetSpeed = manualControlState.maxSpeed;
 	manualControlState.autopilotActive = true;
 	autopilotRun = animateMovement(state.route, 'train', manualControlState.maxSpeed, state.trainCoaches.length, {
 		speed: manualControlState.currentSpeed,
@@ -556,6 +652,7 @@ function toggleManualAutopilot() {
 			autopilotRun = null;
 			manualControlState.autopilotActive = false;
 			manualControlState.isManualMode = false;
+			endDriverInput();
 			updateAutopilotButton();
 			document.querySelectorAll('#manualControlPanel .manual-driving-control').forEach(element => { element.disabled = true; });
 			document.getElementById('statusText').textContent = 'Completed';
@@ -567,6 +664,7 @@ function toggleManualAutopilot() {
 
 function pauseSimulation() {
 	state.manualControlState.isPaused = true;
+	if (driverProfile) resetDriverInput();
 
 	// Update UI
 	document.getElementById("pauseBtn").style.display = "none";
@@ -576,6 +674,9 @@ function pauseSimulation() {
 }
 
 function resumeSimulation() {
+	if (resolvingMiss) return;
+	if (driverProfile && manualControlState.isPaused && !manualControlState.autopilotActive &&
+		!state.safetyState.emergencyBrakeApplied) setTrainDemand(manualControlState, 0);
 	state.manualControlState.isPaused = false;
 	state.lastUpdateTime = Date.now();
 
@@ -622,7 +723,9 @@ function stopSimulation() {
 	state.manualControlState.autopilotActive = false;
 	updateAutopilotButton();
 	manualHandoverAcceleration = null;
-	manualPassengerStopIndex = -1;
+	endDriverInput();
+	resetTrainStation();
+	state.semiAutoMode = false;
 	stopPassengerTraffic();
 	manualRunId++;
 	if (manualTrackingHandler && state.map) state.map.un('click', manualTrackingHandler);
@@ -704,12 +807,14 @@ function stopSimulation() {
 }
 
 function startManualSimulation(route, mode, maxSpeed, coachCount = 3) {
+	endDriverInput();
+	resetTrainStation();
 	if (autopilotRun) autopilotRun.stop();
 	autopilotRun = null;
 	state.manualControlState.autopilotActive = false;
 	updateAutopilotButton();
 	manualHandoverAcceleration = null;
-	manualPassengerStopIndex = -1;
+	visit = null;
 	manualRunId++;
 	if (manualTrackingHandler && state.map) state.map.un('click', manualTrackingHandler);
 	manualTrackingHandler = null;
@@ -717,6 +822,7 @@ function startManualSimulation(route, mode, maxSpeed, coachCount = 3) {
 	state.manualControlState.currentSpeed = 0;
 	state.currentDisplaySpeed = 0;
 	state.manualControlState.targetSpeed = 0;
+	Object.assign(manualControlState, { currentAcceleration: 0, demand: 0, cruiseSpeed: null, assistance: '', serviceComplete: false, dwellRemaining: 0 });
 	state.manualControlState.acceleration = 0;
 	state.manualControlState.brakeLevel = 0;
 	state.manualControlState.isBraking = false;
@@ -802,7 +908,17 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 			smooth?.length > 2 && state.segmentSmoothDistances?.length === route.length - 1 &&
 			calculateDistance(smooth[0], route[0].latlng) < 0.001 &&
 			calculateDistance(smooth[smooth.length - 1], route[route.length - 1].latlng) < 0.001;
-		setSegmentSpeedProfile(calculateManualSegmentPeakSpeeds(maxSpeed, state.accelGForceLimit, state.decelGForceLimit, state.manualUsesSmoothRoute));
+		const peaks = calculateManualSegmentPeakSpeeds(maxSpeed, state.accelGForceLimit, state.decelGForceLimit, state.manualUsesSmoothRoute);
+		setSegmentSpeedProfile(peaks);
+		if (mode === 'train') {
+			driverProfile = buildDriverProfile(route, manualSegmentDistance, peaks, state.decelGForceLimit);
+			driverProfile.padDemand = driverProfile.deskDemand = 0;
+			state.totalRouteDistance = driverProfile.positions.at(-1) / 1000;
+			state.smoothRouteIndex = 0;
+			manualControlState.targetSpeed = maxSpeed;
+			resetEnergyLedger(mode, coachCount);
+			hideManualControlPanel();
+		}
 	}
 	let animationPaused = false;
 	state.lastUpdateTime = Date.now();
@@ -837,6 +953,8 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 		if (mode === 'train') {
 			startTrainAudio();
 			setStationAmbience(true);
+			checkDriverStation(0);
+			startDriverInput();
 		}
 	}
 
@@ -912,7 +1030,7 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 				// Continue elapsed-time physics in background; rendering resumes when visible.
 				const elapsedSeconds = Math.max(0, (currentTime - state.lastUpdateTime) / 1000);
 				state.lastUpdateTime = currentTime;
-				if (elapsedSeconds > 0 && state.manualControlState.isManualMode) {
+				if (elapsedSeconds > 0 && mode !== 'train' && state.manualControlState.isManualMode) {
 					updateManualSpeedRealistic(elapsedSeconds, mode);
 				}
 				requestAnimationFrame(manualAnimationLoop);
@@ -929,12 +1047,18 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 			window.currentRoute = state.route;
 			window.currentRouteIndex = state.index;
 			window.currentProgress = state.progress;
-			updateManualSpeedRealistic(elapsedSeconds, mode);
+			const train = mode === 'train';
+			if (train) {
+				advanceDriver(Math.min(elapsedSeconds, 1) * state.simulationTimeScale);
+				if (!manualControlState.isManualMode) return;
+			} else {
+				updateManualSpeedRealistic(elapsedSeconds, mode);
+			}
 			updateSpeedometer(state.manualControlState.currentSpeed);
 
 			// OPTIMIZED: Adaptive frame rate for stationary vehicles (skip render/move, not physics)
 			const isStationary = state.manualControlState.currentSpeed < 0.1;
-			if (isStationary) {
+			if (isStationary && !train) {
 				// Throttle rendering to 10fps when truly stopped
 				if (!window.lastStationaryUpdate || currentTime - window.lastStationaryUpdate < 100) {
 					window.lastStationaryUpdate = currentTime;
@@ -945,7 +1069,7 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 			}
 
 			// Move vehicle if speed > 0
-			if (state.manualControlState.currentSpeed > 0 && state.index < state.route.length - 1) {
+			if ((state.manualControlState.currentSpeed > 0 || (train && driverProfile.moved)) && state.index < state.route.length - 1) {
 				let currentPoint = state.route[state.index];
 				let nextPoint = state.route[state.index + 1];
 
@@ -961,7 +1085,7 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 				// Update progress based on current speed
 				const speedInMs = manualControlState.currentSpeed * 1000 / 3600; // Convert km/h to m/s
 				const distanceThisFrame = speedInMs * elapsedSeconds;
-				state.progress += distanceThisFrame / (segmentDistance * 1000); // Convert km to m
+				if (!train) state.progress += distanceThisFrame / (segmentDistance * 1000);
 
 				const remainingKm = segmentDistance * Math.max(0, 1 - state.progress);
 				if (manualCueIndex !== state.index) {
@@ -978,7 +1102,7 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 					soundHorn('approach');
 				}
 
-				if (state.progress >= 1) {
+				if (!train && state.progress >= 1) {
 					// Move to next segment
 					state.index++;
 					state.progress = 0;
@@ -1059,8 +1183,10 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 
 				// OPTIMIZED: Update stats display less frequently (200ms instead of 100ms)
 				if (!window.lastStatsUpdate || currentTime - window.lastStatsUpdate > 200) {
-					const distanceToNextStop = manualSegmentDistance(state.index) * (1 - state.progress);
-					updateStats(state.manualControlState.currentSpeed, distanceToNextStop, maxSpeed, 0, state.totalDistanceCovered, nextPoint.placeName);
+					const next = train ? driverProfile.stops[driverProfile.next] : null;
+					const distanceToNextStop = next == null ? manualSegmentDistance(state.index) * (1 - state.progress)
+						: Math.max(0, driverProfile.positions[next] / 1000 - state.totalDistanceCovered - state.progress * segmentDistance);
+					updateStats(state.manualControlState.currentSpeed, distanceToNextStop, maxSpeed, 0, state.totalDistanceCovered, state.route[next]?.placeName ?? nextPoint.placeName);
 					updateRouteInfo();
 					window.lastStatsUpdate = currentTime;
 				}
@@ -1078,6 +1204,7 @@ function animateManualMovement(route, mode, maxSpeed, coachCount = 3, resume = f
 
 			// Try to recover or stop animation
 			manualControlState.isManualMode = false;
+			endDriverInput();
 			const statusText = document.getElementById("statusText");
 			const statusIndicator = document.getElementById("statusIndicator");
 			if (statusText) statusText.textContent = "Error";
@@ -1144,7 +1271,7 @@ function updateManualDisplays() {
 }
 
 // Update manual speed based on controls with realistic physics
-const MANUAL_STATION_RADIUS_KM = 0.15;
+const STATION_RADIUS_M = 150;
 let manualCueIndex = -1;
 let manualApproachSpoken = false;
 let manualApproachHorn = false;
@@ -1156,16 +1283,181 @@ function manualSegmentDistance(index) {
 		: calculateDistance(state.route[index].latlng, state.route[index + 1].latlng);
 }
 
-// Route index of the stop the train is standing at (within 150 m), or -1 between stations.
-function manualStationIndexHere() {
-	const from = state.route?.[state.index];
-	const to = state.route?.[state.index + 1];
-	if (!from) return -1;
-	if (!to) return isStopPoint(from) ? state.index : -1;
-	const segmentKm = manualSegmentDistance(state.index);
-	if (isStopPoint(from) && segmentKm * state.progress < MANUAL_STATION_RADIUS_KM) return state.index;
-	if (isStopPoint(to) && segmentKm * (1 - state.progress) < MANUAL_STATION_RADIUS_KM) return state.index + 1;
-	return -1;
+function nextVisit() {
+	const profile = driverProfile;
+	profile.next++;
+	if (state.isLooping && profile.next === profile.stops.length) {
+		profile.next = profile.stops[0] === 0 ? 1 : 0;
+		profile.stopLap++;
+	}
+}
+
+function finishDriver(gameOver = false) {
+	manualControlState.isManualMode = false;
+	manualControlState.currentSpeed = state.currentDisplaySpeed = 0;
+	manualControlState.targetSpeed = 0;
+	if (manualTrackingHandler) state.map.un('click', manualTrackingHandler);
+	manualTrackingHandler = null;
+	stopTrainAudio();
+	updateSpeedometer(0);
+	endDriverInput();
+	resetTrainStation();
+	if (state.careerMode && !gameOver) saveHighScore();
+	document.getElementById('statusText').textContent = gameOver ? 'Game over' : 'Completed';
+}
+
+function checkDriverStation(dt) {
+	const p = driverProfile;
+	const c = manualControlState;
+	const last = state.route.length - 1;
+	const stop = p.stops[p.next];
+	const station = state.isLooping && stop === last ? 0 : stop;
+	const atEnd = p.position >= p.positions[last] && !state.isLooping;
+	const distance = p.positions[stop] + (p.stopLap - p.lap) * p.positions[last] - p.position;
+	if (visit?.boarded && c.doorsOpen && state.careerMode && getCareerAutomation().doors) {
+		c.dwellRemaining = Math.max(0, c.dwellRemaining - dt);
+		if (!c.dwellRemaining && !isBoardingInProgress()) closeDoors();
+	}
+	if (visit && !c.doorsOpen && (c.demand > 0 || atEnd || (c.serviceComplete && visit.terminal))) {
+		if (c.serviceComplete) {
+			if (!departTrainStation(visit.index) && isGameOver()) {
+				finishDriver(true);
+				return;
+			}
+			const terminal = visit.terminal;
+			nextVisit();
+			visit = null;
+			c.serviceComplete = false;
+			if (terminal) finishDriver();
+			return;
+		}
+		if (state.semiAutoMode || atEnd) return;
+		leaveUnservedStation();
+		visit = null;
+	}
+	if (visit || c.doorsOpen) return;
+	if (stop === undefined) {
+		if (atEnd) finishDriver();
+		return;
+	}
+	if (distance < -STATION_RADIUS_M) {
+		nextVisit();
+		if (state.careerMode) {
+			resolvingMiss = true;
+			pauseSimulation();
+			showMissedStop(station, () => {
+				resolvingMiss = false;
+				resumeSimulation();
+			}, () => finishDriver(true));
+		}
+		return;
+	}
+	if (c.currentSpeed > 0 || Math.abs(distance) > STATION_RADIUS_M || (c.demand > 0 && !atEnd && !state.semiAutoMode)) return;
+	resetDriverInput();
+	visit = { index: station, terminal: stop === last && !state.isLooping, boarded: false };
+	c.serviceComplete = false;
+	arriveTrainStation(station);
+	if (stop !== 0) announceArrival(station, { semiAuto: true, loopReturn: station === 0 });
+	setStationAmbience(true);
+	if (state.careerMode && getCareerAutomation().doors) openDoors();
+}
+
+function advanceDriver(seconds) {
+	const elapsed = seconds;
+	const c = manualControlState;
+	const p = driverProfile;
+	const { positions, decel } = p;
+	const end = positions.at(-1);
+	p.position = positions[state.index] + state.progress * (positions[state.index + 1] - positions[state.index]);
+	p.moved = false;
+	monitorSafetyStatus();
+	const curve = state.semiAutoMode && state.manualUsesSmoothRoute
+		? getUpcomingCurvature(state.smoothRoute, state.smoothRouteDistances, state.smoothRouteIndex,
+			Math.max(0.5, (c.currentSpeed / 3.6) ** 2 / (2000 * decel) + 0.05), state.decelGForceLimit)
+		: Infinity;
+	while (seconds > 0 && driverProfile && !c.isPaused) {
+		const dt = Math.min(0.05, seconds);
+		seconds -= dt;
+		const i = state.index;
+		const stop = p.stops[p.next];
+		const remaining = positions[i + 1] - p.position;
+		const toStop = stop === undefined ? end - p.position
+			: positions[stop] + (p.stopLap - p.lap) * end - p.position;
+		const emergency = state.safetyState.emergencyBrakeApplied;
+		const locked = c.doorsOpen ? 'Doors open' : state.semiAutoMode && visit && !c.serviceComplete ? 'Open doors' : '';
+		const step = trainStep(c, dt, {
+			accel: state.accelGForceLimit * 9.81, decel, drag: coastingDecelKmhPerS(c.currentSpeed) / 3.6,
+			emergency, locked,
+			assist: state.semiAutoMode && !c.serviceComplete ? {
+				segment: p.peaks[i] || c.maxSpeed, exit: p.exits[i], remaining, curve, stop: Math.max(0, toStop)
+			} : null
+		});
+		const previous = c.currentSpeed;
+		if (manualHandoverAcceleration !== null && !emergency && !locked && !c.demand) {
+			const desired = (step.speed - previous) / dt;
+			const change = 4 * dt;
+			manualHandoverAcceleration += Math.max(-change, Math.min(change, desired - manualHandoverAcceleration));
+			step.speed = Math.max(0, previous + manualHandoverAcceleration * dt);
+			step.distance = (previous + step.speed) / 7.2 * dt;
+			if (Math.abs(manualHandoverAcceleration - desired) < 0.001) manualHandoverAcceleration = null;
+		} else manualHandoverAcceleration = null;
+		if (step.assistance && step.brake && !c.assistance && !emergency) trainRumble('assist');
+		const distance = Math.min(Math.max(0, end - p.position), step.distance);
+		p.position += distance;
+		if (p.position >= end && !state.isLooping) step.speed = 0;
+		c.currentAcceleration = (step.speed - previous) / dt;
+		state.currentGForce = Math.abs(c.currentAcceleration) / (3.6 * 9.81);
+		state.currentDisplaySpeed = c.currentSpeed = step.speed;
+		c.targetSpeed = step.limit;
+		c.assistance = step.assistance;
+		if (!state.semiAutoMode && state.careerMode && !visit && stop !== undefined &&
+			toStop < Math.max(300, (previous / 3.6) ** 2 / (2 * decel) + 100) && !emergency) {
+			c.assistance = toStop >= 0 ? 'Stop ahead' : `${Math.max(0, Math.ceil(STATION_RADIUS_M + toStop))} m to miss`;
+		}
+		c.acceleration = step.power;
+		c.brakeLevel = step.brake;
+		c.isBraking = step.brake > 0;
+		if (c.cruiseSpeed !== null) c.cruiseSpeed = step.speed || null;
+		if (emergency && !step.speed) {
+			clearEmergencyState();
+			resetDriverInput();
+		}
+		if (distance > 0) {
+			p.moved = true;
+			if (!previous) {
+				setStationAmbience(false);
+				soundHorn('depart');
+				if (visit?.boarded) announceDeparture(visit.index);
+			}
+			if (state.careerMode) {
+				updateCareerFrame(distance / 1000, state.currentGForce, step.powered);
+				if (isGameOver()) {
+					showGameOverOverlay();
+					finishDriver(true);
+					return;
+				}
+			}
+		}
+		if (state.isLooping && end > 0 && p.position >= end && step.speed > 0) {
+			p.position = 0;
+			p.lap++;
+			state.index = 0;
+			state.smoothRouteIndex = 0;
+			updateSegmentSpeedSign(0);
+		}
+		while (!c.doorsOpen && state.index < positions.length - 2 && p.position >= positions[state.index + 1]) {
+			state.index++;
+			updateSegmentSpeedSign(state.index);
+			if (!isStopPoint(state.route[state.index])) announcePassing(state.index);
+		}
+		state.totalDistanceCovered = positions[state.index] / 1000;
+		state.progress = (p.position - positions[state.index]) / (positions[state.index + 1] - positions[state.index] || 1);
+		checkDriverStation(dt);
+	}
+	if (driverProfile) {
+		updateTrainAudio(c.currentSpeed, elapsed);
+		if (state.careerMode && p.moved) updateEconomyHUD();
+	}
 }
 
 function updateManualSpeedRealistic(deltaTime, mode) {
@@ -1236,22 +1528,6 @@ function updateManualSpeedRealistic(deltaTime, mode) {
 
 	// Update global G-force tracking
 	state.currentGForce = actualGForce;
-
-	// Train audio: horn + departure announcement when pulling away, speed-synced sound while moving,
-	// platform ambience only while standing at a station.
-	if (mode === 'train') {
-		const speedNow = state.manualControlState.currentSpeed;
-		const stationHere = manualStationIndexHere();
-		if (previousSpeed === 0 && speedNow > 0) {
-			setStationAmbience(false);
-			soundHorn('depart');
-			if (stationHere >= 0) announceDeparture(stationHere);
-			manualPassengerStopIndex = -1;
-		} else if (previousSpeed > 0 && speedNow === 0 && stationHere >= 0) {
-			setStationAmbience(true);
-		}
-		updateTrainAudio(speedNow, deltaTime);
-	}
 
 	// Update all displays with current values
 	updateManualDisplays();

@@ -56,6 +56,8 @@ const state = {
     simulationTimeScale: 1,
     currentTunnelDepth: 0,
     currentTrackGrade: 0,
+    currentAltitude: null, // Route altitude above sea level (m) from the shared elevation profile
+    currentVerticalG: 1, // Felt vertical load; 1 g on level ground
     currentTrackSection: 'Surface',
     worldSatelliteMosaic: null,
     isTracking: false, // Flag to check if tracking is enabled
@@ -105,6 +107,12 @@ const state = {
     manualControlState: {
         isManualMode: false,
         autopilotActive: false,
+        cruiseEnabled: true,
+        cruiseSpeed: null,
+        demand: 0,
+        assistance: '',
+        serviceComplete: false,
+        dwellRemaining: 0,
         currentAcceleration: 0,
         acceleration: 0, // For display purposes
         currentSpeed: 0,
@@ -140,10 +148,12 @@ const state = {
         weather: 'live',
         biome: 'auto',
         biomeChunkKm: 25,
-        realElevation: false,
+        realElevation: true,
+        elevationDefaultsVersion: 2,
         grassPattern: 'natural',
         terrainDetail: 'auto',
         motionBlur: 'normal',
+        graphicsOverrides: {},
         renderDistance: 'auto',
         railScenery: normalizeRailScenery(),
         snowCover: 'auto',
@@ -333,7 +343,7 @@ const state = {
     is3DMode: false,
     world3D: null,
     currentDisplaySpeed: 0,
-    semiAutoMode: false, // Semi-auto mode: user controls doors at stops
+    semiAutoMode: false, // Trains: driver with automatic limit and station protection
 
     // ====================================
     // CAREER / SURVIVAL MODE

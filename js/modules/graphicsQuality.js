@@ -49,6 +49,42 @@ export const GRAPHICS_QUALITY_PRESETS = Object.freeze({
 	})
 });
 
+const GRAPHICS_OVERRIDE_OPTIONS = Object.freeze({
+	trees: Object.freeze(['reduced', 'full', 'off']),
+	groundCover: Object.freeze(['reduced', 'full', 'off']),
+	buildings: Object.freeze(['simplified', 'full', 'off']),
+	birds: Object.freeze(['reduced', 'full', 'off']),
+	people: Object.freeze(['reduced', 'full', 'off']),
+	renderScale: Object.freeze(['75', '50']),
+	shadows: Object.freeze(['off']),
+	postProcessing: Object.freeze(['off']),
+	reflections: Object.freeze(['off'])
+});
+
+export function normalizeGraphicsOverrides(value) {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+	return Object.fromEntries(Object.entries(GRAPHICS_OVERRIDE_OPTIONS)
+		.filter(([key, options]) => options.includes(String(value[key])))
+		.map(([key]) => [key, String(value[key])]));
+}
+
+// Fixed per-tier budgets for illustrative regional animals and villagers; Performance Mode uses
+// the performance row. Animation is a cheap shared idle motion, disabled on performance.
+export const ACTOR_CAPS = Object.freeze({
+	performance: Object.freeze({ animals: 12, people: 8, animate: false }),
+	balanced: Object.freeze({ animals: 40, people: 30, animate: true }),
+	high: Object.freeze({ animals: 64, people: 48, animate: true })
+});
+
+export function keepStableFeatureAtDensity(seed, density) {
+	const value = Number(density);
+	if (!Number.isFinite(value) || value >= 1) return true;
+	if (value <= 0) return false;
+	let hash = Math.imul((seed | 0) ^ 0x5bd1e995, 0x27d4eb2d);
+	hash = Math.imul(hash ^ (hash >>> 15), 0x85ebca6b);
+	return ((hash ^ (hash >>> 13)) >>> 0) / 4294967296 < value;
+}
+
 export function normalizeGraphicsQuality(value) {
 	return Object.hasOwn(GRAPHICS_QUALITY_PRESETS, value) ? value : null;
 }
@@ -64,19 +100,39 @@ export function normalizeRenderDistance(value) {
 export function resolveGraphicsQuality(value, {
 	devicePixelRatio = 1,
 	performanceMode = false,
-	renderDistance = 'auto'
+	renderDistance = 'auto',
+	graphicsOverrides = null
 } = {}) {
 	const quality = normalizeGraphicsQuality(value) || 'balanced';
 	const preset = GRAPHICS_QUALITY_PRESETS[quality];
+	const overrides = normalizeGraphicsOverrides(graphicsOverrides);
 	const rawRatio = Number(devicePixelRatio);
 	const safeDeviceRatio = Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : 1;
-	const maxPixelRatio = Math.min(safeDeviceRatio, performanceMode ? 1 : preset.maxPixelRatio);
+	const presetPixelRatio = Math.min(safeDeviceRatio, performanceMode ? 1 : preset.maxPixelRatio);
+	const renderScale = overrides.renderScale === '50' ? 0.5 : overrides.renderScale === '75' ? 0.75 : 1;
+	const maxPixelRatio = presetPixelRatio * renderScale;
 	const pixelRatio = maxPixelRatio;
 	const minPixelRatio = Math.min(pixelRatio, performanceMode ? 0.6 : (quality === 'high' ? pixelRatio : preset.minPixelRatio));
-	const shadows = preset.shadows && !performanceMode;
+	const shadows = preset.shadows && !performanceMode && overrides.shadows !== 'off';
 	const requestedDistance = Number(normalizeRenderDistance(renderDistance));
 	const maxViewDistance = Math.min(requestedDistance || preset.maxViewDistance, performanceMode ? 1500 : Infinity);
 	const fogFar = requestedDistance ? maxViewDistance * 0.83 : performanceMode ? Math.min(preset.fogFar, 900) : preset.fogFar;
+	const cappedOverrides = [];
+	const resolveDensity = (key, selection) => {
+		if (!selection || selection === 'off') return selection === 'off' ? 0 : 1;
+		const requested = selection === 'reduced' ? 0.5 : selection === 'simplified' ? 0.65 : 1;
+		const cap = performanceMode ? 0.5 : quality === 'performance' ? 0.75 : 1;
+		if (requested > cap) cappedOverrides.push(key);
+		return Math.min(requested, cap);
+	};
+	const treeDensity = resolveDensity('trees', overrides.trees);
+	const buildingDensity = resolveDensity('buildings', overrides.buildings);
+	const birdDensity = resolveDensity('birds', overrides.birds);
+	const peopleDensity = resolveDensity('people', overrides.people);
+	const buildingMode = overrides.buildings === 'off' ? 'off'
+		: overrides.buildings === 'simplified' ? 'simplified' : 'full';
+	const groundCoverFactor = overrides.groundCover === 'off' ? 0
+		: overrides.groundCover === 'reduced' ? 0.5 : 1;
 	return {
 		quality,
 		pixelRatio,
@@ -91,9 +147,16 @@ export function resolveGraphicsQuality(value, {
 		shadowMapSize: preset.shadowMapSize,
 		maxAnisotropy: performanceMode ? 1 : preset.maxAnisotropy,
 		shadows,
-		postProcessing: preset.postProcessing && !performanceMode,
-		reflections: preset.reflections && !performanceMode,
-		groundCoverDensity: performanceMode ? Math.min(preset.groundCoverDensity, 0.35) : preset.groundCoverDensity,
+		postProcessing: preset.postProcessing && !performanceMode && overrides.postProcessing !== 'off',
+		reflections: preset.reflections && !performanceMode && overrides.reflections !== 'off',
+		groundCoverDensity: (performanceMode ? Math.min(preset.groundCoverDensity, 0.35) : preset.groundCoverDensity) * groundCoverFactor,
+		treeDensity,
+		buildingDensity,
+		buildingMode,
+		birdDensity,
+		peopleDensity,
+		renderScale,
+		cappedOverrides,
 		performanceCapped: performanceMode
 	};
 }

@@ -1,6 +1,6 @@
 import { sampleRoutePosition } from '../routePosition.js';
 
-const CONTROL_ACTIONS = ['limit', 'power', 'brake', 'doors', 'horn', 'wiper', 'autopilot', 'emergency', 'screens'];
+const CONTROL_ACTIONS = ['drive', 'toggleCruise', 'doors', 'horn', 'wiper', 'autopilot', 'emergency', 'screens'];
 const TELEMETRY_INTERVAL = 100;
 const NAV_INTERVAL = 180;
 
@@ -40,11 +40,11 @@ function segmentDistanceKm(state, index) {
 
 function nextStop(state) {
 	const route = state.route || [];
-	const start = Math.min(route.length - 1, Math.max(0, Math.floor(finiteNumber(state.index)) + 1));
+	const start = Math.max(0, Math.floor(finiteNumber(state.index)) + 1);
 	for (let index = start; index < route.length; index++) {
 		if (!['waypoint', 'dummy'].includes(route[index]?.type)) return { index, point: route[index] };
 	}
-	return route.length ? { index: route.length - 1, point: route.at(-1) } : { index: -1, point: null };
+	return { index: -1, point: null };
 }
 
 function distanceToStopKm(state, stopIndex) {
@@ -101,11 +101,14 @@ export function buildCabTelemetry(state = {}) {
 	const stop = nextStop(state);
 	const distance = distanceToStopKm(state, stop.index);
 	const manual = !!control.isManualMode;
+	const assisted = manual && !!state.semiAutoMode;
+	const autopilot = manual && !assisted && !state.careerMode && !!control.autopilotActive;
+	const assistance = manual && !autopilot ? control.assistance || '' : '';
 	const speed = Math.max(0, finiteNumber(manual ? control.currentSpeed : state.currentDisplaySpeed));
 	const limit = Math.max(0, finiteNumber(manual ? control.targetSpeed
 		: control.userDefinedMaxSpeed ?? state.defaultMaxSpeed ?? control.maxSpeed));
 	const calculation = state.timeCalculations || globalThis.window?.timeCalculations;
-	let etaSeconds = manual && !control.autopilotActive ? NaN : Number(calculation?.timeToNextStop);
+	let etaSeconds = manual && !autopilot ? NaN : Number(calculation?.timeToNextStop);
 	if (!Number.isFinite(etaSeconds) || etaSeconds < 0) {
 		etaSeconds = speed > 0.1 ? distance / speed * 3600 : 0;
 	}
@@ -125,11 +128,12 @@ export function buildCabTelemetry(state = {}) {
 		distance: distanceLabel(distance),
 		etaSeconds,
 		eta: durationLabel(etaSeconds),
-		schedule: manual && !control.autopilotActive ? 'Manual control' : scheduleValue(state),
+		schedule: manual && !autopilot ? assistance || (assisted ? 'Protection on' : 'Manual control') : scheduleValue(state),
+		assistance,
 		weather: condition,
 		doorsOpen: !!control.doorsOpen,
 		doors: control.doorsOpen ? 'OPEN' : 'CLOSED',
-		mode: control.isPaused ? 'PAUSED' : manual ? control.autopilotActive ? 'AUTOPILOT' : 'MANUAL' : state.semiAutoMode ? 'SEMI-AUTO' : 'AUTO',
+		mode: control.isPaused ? 'PAUSED' : assisted ? 'SEMI-AUTO' : autopilot ? 'AUTOPILOT' : manual ? 'MANUAL' : 'AUTO',
 		power: manual ? clamp(finiteNumber(control.acceleration), 0, 100) : null,
 		brake: manual ? clamp(finiteNumber(control.brakeLevel), 0, 100) : null,
 		gForce: finiteNumber(state.currentGForce),
@@ -208,6 +212,7 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 		doorLight: new THREE.MeshStandardMaterial({ color: 0x5a4731, emissive: 0x000000, emissiveIntensity: 0.2 }),
 		hornLight: new THREE.MeshStandardMaterial({ color: 0x31516a, emissive: 0x000000, emissiveIntensity: 0.2 }),
 		wiperLight: new THREE.MeshStandardMaterial({ color: 0x24475b, emissive: 0x000000, emissiveIntensity: 0.2 }),
+		cruiseLight: new THREE.MeshStandardMaterial({ color: 0x315c49, emissive: 0x000000, emissiveIntensity: 0.2 }),
 		autoLight: new THREE.MeshStandardMaterial({ color: 0x315c49, emissive: 0x000000, emissiveIntensity: 0.2 })
 	};
 	const geometries = new Map();
@@ -345,13 +350,12 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 	box(0.055, 0.68, 0.33, materials.edge, [-1.61, -0.56, -1.57]);
 	box(0.055, 0.68, 0.33, materials.edge, [1.61, -0.56, -1.57]);
 
-	// Low-profile master sliders sit inside the fascia instead of protruding sticks.
-	function slider(action, x) {
+	function masterLever(action, x) {
 		const mount = controlMount(action, x);
 		hit(box(0.37, 0.34, 0.028, materials.panel, [x, -0.49, -1.395], mount), action);
 		box(0.035, 0.25, 0.018, materials.light, [x, -0.49, -1.365], mount);
-		for (let index = 0; index < 6; index++) {
-			box(0.027, 0.008, 0.012, materials.edge, [x + 0.105, -0.615 + index * 0.05, -1.35], mount);
+		for (let index = -3; index <= 3; index++) {
+			box(index ? 0.027 : 0.08, 0.008, 0.012, materials.edge, [x + 0.105, -0.49 + index * 0.04, -1.35], mount);
 		}
 		const group = new THREE.Group();
 		group.name = `${action}-controller`;
@@ -360,19 +364,11 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 		mount.add(group);
 		hit(box(0.34, 0.13, 0.045, materials.metal, [0, 0, 0], group), action);
 		box(0.25, 0.014, 0.012, materials.light, [0, 0, 0.03], group);
-		controlLabel(action.toUpperCase(), x, -0.69, 0.34, mount);
+		controlLabel('POWER ↑', x, -0.32, 0.34, mount);
+		controlLabel('BRAKE ↓', x, -0.69, 0.34, mount);
 		return group;
 	}
-	const power = slider('power', -1.23);
-	const brake = slider('brake', -0.77);
-
-	// The flat speed-selection pad retains drag and wheel adjustment.
-	const limitMount = controlMount('limit', -0.39);
-	box(0.25, 0.19, 0.025, materials.edge, [-0.39, -0.57, -1.35], limitMount);
-	hit(box(0.21, 0.15, 0.035, materials.panel, [-0.39, -0.57, -1.325], limitMount), 'limit');
-	const limitMark = box(0.15, 0.012, 0.009, materials.light, [-0.39, -0.515, -1.302], limitMount);
-	limitMark.userData.limitPointer = true;
-	controlLabel('LIMIT', -0.39, -0.69, 0.32, limitMount);
+	const lever = masterLever('drive', -1.23);
 
 	// Integrated DMI and a self-contained navigation display.
 	const displays = new THREE.Group();
@@ -421,10 +417,11 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 		controlLabel(label, x, -0.69, action === 'emergency' ? 0.3 : 0.26, mount);
 		return button;
 	}
-	const wiperButton = pushSwitch('wiper', 0.18, 'WIPER', materials.wiperLight);
-	const screenButton = pushSwitch('screens', -0.08, 'SCREENS', materials.white);
-	const doorButton = pushSwitch('doors', 0.45, 'DOOR', materials.doorLight);
-	const hornButton = pushSwitch('horn', 0.72, 'HORN', materials.hornLight);
+	pushSwitch('toggleCruise', -0.39, 'CRUISE', materials.cruiseLight);
+	pushSwitch('wiper', 0.18, 'WIPER', materials.wiperLight);
+	pushSwitch('screens', -0.08, 'SCREENS', materials.white);
+	pushSwitch('doors', 0.45, 'DOOR', materials.doorLight);
+	pushSwitch('horn', 0.72, 'HORN', materials.hornLight);
 	const autopilotButton = pushSwitch('autopilot', 0.99, 'AUTO', materials.autoLight);
 	const emergencyButton = pushSwitch('emergency', 1.32, 'STOP', materials.red);
 
@@ -443,8 +440,8 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 	const rightFascia = fascia.clone();
 	const rightShelf = shelf.clone();
 	rightPod.add(rightFascia, rightShelf, navBezel, navScreen);
-	const leftControls = { power: -0.76, limit: -0.35, screens: 0.02, doors: 0.39, autopilot: 0.76 };
-	const rightControls = { brake: -0.76, wiper: -0.25, horn: 0.25, emergency: 0.75 };
+	const leftControls = { drive: -0.76, toggleCruise: -0.35, screens: 0.02, doors: 0.39, autopilot: 0.76 };
+	const rightControls = { wiper: -0.75, horn: 0, emergency: 0.75 };
 	for (const { action, x, mount } of controlMounts) {
 		const left = Object.hasOwn(leftControls, action);
 		(left ? leftPod : rightPod).add(mount);
@@ -644,17 +641,10 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 			clientY: rect.top + (1 - point.y) * rect.height / 2 };
 	}
 
-	function value(action) {
-		const control = state.manualControlState || {};
-		if (action === 'limit') return finiteNumber(control.targetSpeed);
-		if (action === 'power') return finiteNumber(control.acceleration);
-		return finiteNumber(control.brakeLevel);
-	}
-
-	function setValue(action, next) {
-		const maximum = action === 'limit' ? finiteNumber(state.manualControlState?.maxSpeed, 100) : 100;
-		const amount = Math.round(clamp(next, 0, maximum));
-		safeAction(actions, action, amount);
+	function releaseLever() {
+		if (!drag) return;
+		drag = null;
+		safeAction(actions, 'drive', 0);
 	}
 
 	function toggleWipers() {
@@ -704,8 +694,9 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 		pointerDown(event) {
 			const action = actionAt(event);
 			if (!CONTROL_ACTIONS.includes(action)) return false;
-			if (action === 'limit' || action === 'power' || action === 'brake') {
-				drag = { action, y: event.clientY, value: value(action) };
+			if (action === 'autopilot' && (state.careerMode || state.semiAutoMode)) return false;
+			if (action === 'drive') {
+				drag = { y: event.clientY };
 			} else if (action === 'wiper') {
 				toggleWipers();
 			} else if (action === 'screens') {
@@ -718,21 +709,17 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 		},
 		pointerMove(event) {
 			if (!drag) return;
-			const maximum = drag.action === 'limit' ? finiteNumber(state.manualControlState?.maxSpeed, 100) : 100;
-			setValue(drag.action, drag.value + (drag.y - event.clientY) * maximum / 160);
+			safeAction(actions, 'drive', Math.round(clamp((drag.y - event.clientY) * 100 / 80, -100, 100)));
 		},
-		pointerUp() { drag = null; },
+		pointerUp: releaseLever,
 		toggleWipers,
 		toggleDisplays,
 		getDisplaysVisible() { return displaysVisible; },
 		getControlScreenPosition,
-		wheel(event) {
-			if (actionAt(event) !== 'limit') return false;
-			setValue('limit', value('limit') + (event.deltaY < 0 ? 5 : -5));
-			return true;
-		},
+		wheel() { return false; },
 		update(timestamp, visible) {
 			root.visible = !!visible;
+			if (!visible || state.manualControlState?.isPaused || state.manualControlState?.doorsOpen) releaseLever();
 			if (!visible) return;
 			const now = finiteNumber(timestamp);
 			if (now - lastTelemetryAt >= TELEMETRY_INTERVAL) {
@@ -774,15 +761,14 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 					navTexture.needsUpdate = true;
 				}
 			}
-			const limitMaximum = Math.max(1, finiteNumber(state.manualControlState?.maxSpeed, 120));
-			limitMark.scale.x = 0.15 + 0.85 * clamp(finiteNumber(state.manualControlState?.targetSpeed) / limitMaximum, 0, 1);
-			power.position.y = -0.615 + clamp(finiteNumber(state.manualControlState?.acceleration) / 100, 0, 1) * 0.25;
-			brake.position.y = -0.615 + clamp(finiteNumber(state.manualControlState?.brakeLevel) / 100, 0, 1) * 0.25;
+			lever.position.y = -0.49 + clamp(finiteNumber(state.manualControlState?.demand) / 100, -1, 1) * 0.125;
+			autopilotButton.parent.visible = !state.careerMode && !state.semiAutoMode;
 			wiper.rotation.z = wipers ? -0.25 + 0.6 * Math.sin(now / 550) : -0.8;
 			setSwitch(switchLights.doors, telemetry.doorsOpen, 0xffa72f);
 			setSwitch(switchLights.horn, now < hornLitUntil, 0x3ca7ff);
 			setSwitch(switchLights.wiper, wipers, 0x3ca7ff);
 			setSwitch(switchLights.autopilot, telemetry.mode === 'AUTOPILOT', 0x43e58e);
+			setSwitch(switchLights.toggleCruise, state.manualControlState?.cruiseEnabled, 0x43e58e);
 			setSwitch(switchLights.screens, displaysVisible, 0x43a8d8);
 			setSwitch(switchLights.emergency, telemetry.emergency, 0xff3028);
 		},
@@ -792,6 +778,7 @@ export function createCabControls(THREE, camera, canvas, state, actions, options
 			return { geometries: geometries.size, materials: Object.keys(materials).length + textureResources.length, interactive: interactive.length };
 		},
 		dispose() {
+			releaseLever();
 			camera.remove(root);
 			geometries.forEach(geometry => geometry.dispose());
 			textureResources.forEach(resource => {

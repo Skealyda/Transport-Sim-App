@@ -95,5 +95,25 @@ describe('3D procedural terrain field', () => {
 		expect(field.railHeightAt(900)).toBeCloseTo(field.railHeightAt(1150), 8);
 		expect(field.railHeightAt(1500)).toBeGreaterThan(field.railHeightAt(800));
 	});
+
+	it('prefers the real DEM for land and the shared route profile for the rail', () => {
+		const path = createRoutePath([{ lng: 78, lat: 11 }, { lng: 78.03, lat: 11 }]);
+		const field = createTerrainField(path);
+		const dem = { size: 1, heightAt: lat => 500 + (lat - 11) * 10000, hasDataAt: () => true };
+		field.setElevationGrid({ lat: 11, lng: 78.01, spacing: 0.01, longitudeSpacing: 0.01, size: 5,
+			elevations: Array(25).fill(5) });
+		field.setDemSource(dem);
+		expect(field.heightAtPoint({ lng: 78.01, lat: 11.01 })).toBeCloseTo(600, 3);
+		expect(field.hasElevationAt({ lng: 90, lat: 30 })).toBe(true);
+		expect(field.railHeightAt(1000)).toBeCloseTo(500, 3);
+		field.setRailProfile({ altitudeAt: distance => 480 + distance * 0.01 });
+		expect(field.hasRailProfile).toBe(true);
+		expect(field.railHeightAt(1000)).toBeCloseTo(490, 6);
+		const track = field.toWorld(path.pointAt(1000));
+		expect(field.sample(track.x, track.z).height).toBeCloseTo(490, 6);
+		field.setRailProfile(null);
+		field.setDemSource(null);
+		expect(field.heightAtPoint({ lng: 78.01, lat: 11.01 })).toBeCloseTo(5, 3);
+	});
 });
 

@@ -38,4 +38,28 @@ describe('procedural 3D tree models', () => {
 		expect(new Set(counts).size).toBe(counts.length);
 		models.forEach(({ bark, leaves }) => { bark?.dispose(); leaves.dispose(); });
 	});
+
+	it('gives regional species dedicated silhouettes in full and low detail', () => {
+		const size = geometry => { geometry.computeBoundingBox(); return geometry.boundingBox.getSize(new THREE.Vector3()); };
+		for (const lowDetail of [false, true]) {
+			const models = createTreeModels(THREE, { lowDetail });
+			for (const id of ['banyan', 'bambooClump', 'alpineShrub', 'mangrove']) {
+				const { bark, leaves } = models[SPECIES[id]];
+				expect(leaves.attributes.position.count).toBeGreaterThan(lowDetail ? 50 : 150);
+				expect(Boolean(bark)).toBe(Boolean(TREE_SPECIES[SPECIES[id]].bark));
+				expect(Array.from(leaves.attributes.position.array).every(Number.isFinite)).toBe(true);
+			}
+			const banyan = size(models[SPECIES.banyan].leaves);
+			expect(banyan.x / banyan.y).toBeGreaterThan(2.5);
+			expect(size(models[SPECIES.banyan].bark).x).toBeGreaterThan(0.5);
+			models[SPECIES.mangrove].bark.computeBoundingBox();
+			expect(models[SPECIES.mangrove].bark.boundingBox.min.y).toBeLessThan(0.02);
+			expect(size(models[SPECIES.mangrove].bark).x).toBeGreaterThan(0.5);
+			const shrub = size(models[SPECIES.alpineShrub].leaves);
+			expect(shrub.x).toBeGreaterThan(shrub.y);
+			expect(models[SPECIES.bambooClump].leaves.attributes.position.count)
+				.not.toBe(models[SPECIES.bamboo].leaves.attributes.position.count);
+			models.forEach(({ bark, leaves }) => { bark?.dispose(); leaves.dispose(); });
+		}
+	});
 });

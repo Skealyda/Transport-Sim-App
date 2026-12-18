@@ -94,6 +94,11 @@ export function createTerrainField(path, reliefAt = () => 1, stations = []) {
 	const routeIndex = new Map();
 	const elevations = new Map();
 	const railSamples = new Map();
+	// Real DEM ({ heightAt(lat, lng), hasDataAt, size }) and the shared engineered route profile
+	// ({ altitudeAt(distance) }) take precedence over coarse grids and procedural relief.
+	let dem = null;
+	let railProfile = null;
+	const hasMeasurements = () => elevations.size > 0 || (dem?.size || 0) > 0;
 
 	function toWorld(point) {
 		return {
@@ -162,11 +167,13 @@ export function createTerrainField(path, reliefAt = () => 1, stations = []) {
 		const variation = rolling * 0.5 + broad * 0.5;
 		const rail = Number.isFinite(routeDistance) ? railHeightAt(routeDistance) : 0;
 		const procedural = rail + height * reliefAt(routeDistance, x, z);
-		const measured = elevations.size ? measuredAt(fromWorld(x, z), procedural) : procedural;
+		const measured = hasMeasurements() ? measuredAt(fromWorld(x, z), procedural) : procedural;
 		return { height: rail + (measured - rail) * blend, routeOffset, routeDistance, variation };
 	}
 
 	function measuredAt(point, fallback = 0) {
+		const direct = dem ? dem.heightAt(point.lat, point.lng) : null;
+		if (direct !== null) return direct;
 		let total = 0, weights = 0, strongest = 0;
 		for (const sampler of elevations.values()) {
 			const weight = sampler.weight(point);
@@ -201,9 +208,13 @@ export function createTerrainField(path, reliefAt = () => 1, stations = []) {
 		return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
 	}
 
+	function surfaceAlong(distance) {
+		return railProfile ? railProfile.altitudeAt(Math.max(0, Math.min(path.length, distance))) : elevationAlong(distance);
+	}
+
 	function railHeightAt(distance) {
-		if (!elevations.size) return 0;
-		const height = elevationAlong(distance);
+		if (!railProfile && !hasMeasurements()) return 0;
+		const height = surfaceAlong(distance);
 		let low = 0, high = stations.length;
 		while (low < high) {
 			const middle = (low + high) >>> 1;
@@ -216,7 +227,7 @@ export function createTerrainField(path, reliefAt = () => 1, stations = []) {
 		const gap = Math.min(behind, ahead);
 		if (gap >= 180) return height;
 		const weight = smoothstep(1 - gap / 180);
-		return height + (elevationAlong((behind < ahead ? previous : next).distance) - height) * weight;
+		return height + (surfaceAlong((behind < ahead ? previous : next).distance) - height) * weight;
 	}
 
 	return {
@@ -227,12 +238,22 @@ export function createTerrainField(path, reliefAt = () => 1, stations = []) {
 		sample,
 		railHeightAt,
 		hasElevationAt: (point, minimumWeight = 0) => {
+			if (dem?.hasDataAt(point.lat, point.lng)) return true;
 			for (const sampler of elevations.values()) {
 				const weight = sampler.weight(point);
 				if (weight > 0 && weight >= minimumWeight && sampler(point) !== null) return true;
 			}
 			return false;
 		},
+		setDemSource(source) {
+			dem = source || null;
+			railSamples.clear();
+		},
+		// Only pass a profile measured along this same path (identical distances).
+		setRailProfile(profile) {
+			railProfile = profile && typeof profile.altitudeAt === 'function' ? profile : null;
+		},
+		get hasRailProfile() { return !!railProfile; },
 		setElevationGrid(grid) {
 			if (grid) {
 				const key = `${grid.lat}:${grid.lng}`;

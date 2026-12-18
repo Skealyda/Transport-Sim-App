@@ -2,7 +2,6 @@
 // CAREER / SURVIVAL MODE MODULE
 // ====================================
 // Economy system: passengers, fares, operating costs, G-force penalties, game-over.
-// Career mode always uses semi-auto door mechanics.
 
 import state from './state.js';
 import { calculateDistance } from './utils.js';
@@ -20,6 +19,7 @@ export const CAREER = {
     FARE_RATE_PER_KM: 1,              // ₹1/km base fare
     FARE_ROUND_UP: 10,                // Round up to nearest ₹10
     MAX_PAX_PER_COACH: 30,
+    MAX_COACHES: 10,
     INR_TO_USD: 90,                   // Static exchange rate: 1 USD = 90 INR
     // Passenger spawn density multipliers by place type
     SPAWN_DENSITY: {
@@ -64,7 +64,7 @@ const stationFlows = new Map();
 // Traffic rebasing: user-facing 1.0 should feel like legacy 1.8.
 const TRAFFIC_BASELINE_FACTOR = 1.8;
 
-function resetBoardingTickState() {
+export function resetBoardingTickState() {
     if (boardingTickState.intervalId) {
         clearInterval(boardingTickState.intervalId);
     }
@@ -78,108 +78,49 @@ function resetBoardingTickState() {
     };
 }
 
+export function getBoardingProgress() {
+    const { displayed, alightQueue, boardQueue } = boardingTickState;
+    return { ...displayed, alighting: alightQueue.length, waiting: boardQueue.length };
+}
+
 function processBoardingTick() {
     const ts = boardingTickState;
-    if (!careerState) { resetBoardingTickState(); return; }
+    if (!careerState?.active || careerState.gameOver) { resetBoardingTickState(); return; }
+    if (state.manualControlState.isPaused) return;
 
     if (ts.alightQueue.length > 0) {
         const { coach, pax } = ts.alightQueue.shift();
         coach.passengers = coach.passengers.filter(p => p !== pax);
-        careerState.totalPassengersServed++;
+        if (!pax.refunded) careerState.totalPassengersServed++;
         ts.displayed.alighted++;
         showPassengerFlow(ts.stopIndex, 0, 1);
-        const el = document.getElementById('saCareerAlighted');
-        if (el) el.textContent = `⬇️ ${ts.displayed.alighted} alighted`;
         window.refreshActiveVehicleStyles?.();
     } else if (ts.boardQueue.length > 0) {
-        const pax = ts.boardQueue.shift();
-        let placed = false;
-        for (const coach of careerState.coaches) {
-            if (coach.passengers.length < CAREER.MAX_PAX_PER_COACH) {
-                pax.boardedAt = ts.stopIndex;
-                coach.passengers.push(pax);
-                careerState.balance += pax.fare;
-                careerState.totalRevenue += pax.fare;
-                placed = true;
-                ts.displayed.boarded++;
-                showPassengerFlow(ts.stopIndex, 1, 0);
-                window.refreshActiveVehicleStyles?.();
-                break;
-            }
+        const coach = careerState.coaches.find(c => c.passengers.length < CAREER.MAX_PAX_PER_COACH);
+        if (coach) {
+            const pax = ts.boardQueue.shift();
+            pax.boardedAt = ts.stopIndex;
+            coach.passengers.push(pax);
+            careerState.balance += pax.fare;
+            careerState.totalRevenue += pax.fare;
+            ts.displayed.boarded++;
+            showPassengerFlow(ts.stopIndex, 1, 0);
+            window.refreshActiveVehicleStyles?.();
         }
-        if (!placed) {
-            // No capacity — park back at station
-            careerState.stationPassengers[ts.stopIndex] = careerState.stationPassengers[ts.stopIndex] || [];
-            careerState.stationPassengers[ts.stopIndex].push(pax);
-        }
-        const elB = document.getElementById('saCareerBoarded');
-        if (elB) elB.textContent = `⬆️ ${ts.displayed.boarded} boarded`;
-    } else {
-        // All done — stop interval
+    }
+    if (!ts.alightQueue.length && getTotalPassengerCount() >= careerState.coachCount * CAREER.MAX_PAX_PER_COACH) {
+        // Don't make a full train wait for a tick for each passenger who can't board.
+        careerState.stationPassengers[ts.stopIndex].push(...ts.boardQueue);
+        ts.boardQueue = [];
+    }
+    if (!ts.alightQueue.length && !ts.boardQueue.length) {
         clearInterval(ts.intervalId);
         ts.intervalId = null;
         ts.running = false;
     }
 
-    // Update live on-board count and balance in overlay
-    const elOB = document.getElementById('saCareerOnBoard');
-    if (elOB) elOB.textContent = `🧑‍🤝‍🧑 ${getTotalPassengerCount()} on board`;
-    const elBal = document.getElementById('saCareerBalance');
-    if (elBal) elBal.textContent = `💰 ${formatMoney(careerState.balance)}`;
-
     updateEconomyHUD();
     if (ts.stopIndex >= 0) updateStationPlatform(ts.stopIndex);
-}
-
-/** Instantly process all remaining passengers in the boarding queue.
- *  Called before departure to ensure no one is left mid-boarding. */
-export function flushBoardingQueue() {
-    const ts = boardingTickState;
-    if (!ts.running && ts.alightQueue.length === 0 && ts.boardQueue.length === 0) return;
-
-    if (ts.intervalId) {
-        clearInterval(ts.intervalId);
-        ts.intervalId = null;
-    }
-
-    const stopIndex = ts.stopIndex;
-
-    // Process all remaining alighters
-    const alighted = ts.alightQueue.length;
-    for (const { coach, pax } of ts.alightQueue) {
-        coach.passengers = coach.passengers.filter(p => p !== pax);
-        careerState.totalPassengersServed++;
-    }
-    ts.alightQueue = [];
-
-    // Process all remaining boarders
-    const leftover = [];
-    let boarded = 0;
-    for (const pax of ts.boardQueue) {
-        let placed = false;
-        for (const coach of careerState.coaches) {
-            if (coach.passengers.length < CAREER.MAX_PAX_PER_COACH) {
-                pax.boardedAt = stopIndex;
-                coach.passengers.push(pax);
-                careerState.balance += pax.fare;
-                careerState.totalRevenue += pax.fare;
-                placed = true;
-                boarded++;
-                break;
-            }
-        }
-        if (!placed) leftover.push(pax);
-    }
-    ts.boardQueue = [];
-    if (leftover.length > 0) {
-        careerState.stationPassengers[stopIndex] = careerState.stationPassengers[stopIndex] || [];
-        careerState.stationPassengers[stopIndex].push(...leftover);
-    }
-
-    ts.running = false;
-    showPassengerFlow(stopIndex, boarded, alighted);
-    if (careerState) updateEconomyHUD();
-    if (stopIndex >= 0) updateStationPlatform(stopIndex);
 }
 
 function createFreshState() {
@@ -189,6 +130,8 @@ function createFreshState() {
         totalRevenue: 0,
         totalCosts: 0,
         totalPassengersServed: 0,
+        missedStops: 0,
+        refundCosts: 0,
         totalDistanceRun: 0,
         currency: localStorage.getItem('careerCurrency') || 'INR',
 
@@ -233,7 +176,8 @@ function getCareerConfig() {
 // ====================================
 // INITIALIZATION
 // ====================================
-export function initCareerMode(coachCount) {
+export function initCareerMode(coachCount, mode = state.activeVehicleMode || 'train') {
+    resetBoardingTickState();
     careerState = createFreshState();
     careerState.active = true;
     careerState.coachCount = coachCount;
@@ -263,8 +207,7 @@ export function initCareerMode(coachCount) {
     initTrainContextMenu();
 
 
-    // Signal semi-auto
-    state.semiAutoMode = true;
+    if (mode !== 'train') state.semiAutoMode = true;
     state.careerMode = true;
 
     return careerState;
@@ -327,7 +270,7 @@ function getStopPlaceType(stop) {
     return stop.placeType || 'village';
 }
 
-function isRouteLooping() {
+export function isRouteLooping() {
     if (!state.route || state.route.length < 3) return false;
     const first = state.route[0];
     const last = state.route[state.route.length - 1];
@@ -340,15 +283,13 @@ function isRouteLooping() {
 }
 
 function getStopsBeyondIndex(fromIndex) {
-    // All stops (not waypoints/dummies) after fromIndex
-    // If route is a loop, exclude the loop endpoint (it's the same station as index 0)
     const loopEndIdx = isRouteLooping() ? state.route.length - 1 : -1;
     const stops = [];
     for (let i = fromIndex + 1; i < state.route.length; i++) {
-        if (i === loopEndIdx) continue; // skip duplicate loop endpoint
+        if (i === loopEndIdx && fromIndex === 0) continue;
         const pt = state.route[i].type || 'stop';
         if (pt !== 'waypoint' && pt !== 'dummy') {
-            stops.push({ stop: state.route[i], index: i });
+            stops.push({ stop: state.route[i], index: i === loopEndIdx ? 0 : i });
         }
     }
     return stops;
@@ -356,6 +297,7 @@ function getStopsBeyondIndex(fromIndex) {
 
 function distanceBetweenStopIndices(fromIdx, toIdx) {
     if (!state.segmentDistances || !state.segmentDistances.length) return 0;
+    if (toIdx === 0 && fromIdx > 0) toIdx = state.route.length - 1;
     let d = 0;
     const start = Math.min(fromIdx, toIdx);
     const end = Math.max(fromIdx, toIdx);
@@ -366,10 +308,6 @@ function distanceBetweenStopIndices(fromIdx, toIdx) {
 }
 
 function ensureSegmentDistances() {
-    if (state.segmentDistances && state.segmentDistances.length === Math.max(0, state.route.length - 1)) {
-        return;
-    }
-
     state.segmentDistances = [];
     for (let i = 0; i < state.route.length - 1; i++) {
         state.segmentDistances[i] = calculateDistance(state.route[i].latlng, state.route[i + 1].latlng);
@@ -450,11 +388,13 @@ export function handleStationArrival(stopIndex) {
     resetBoardingTickState();
     careerState.currentStopIndex = stopIndex;
     boardingTickState.stopIndex = stopIndex;
+    // Snapshot the incoming passengers before they leave. New riders didn't travel this leg.
+    careerState.pendingPenalty = calculateGForcePenalty();
 
     // 1) Build alight queue — passengers whose destination is this stop
     for (const coach of careerState.coaches) {
         for (const pax of coach.passengers) {
-            if (pax.destIndex === stopIndex) {
+            if (pax.refunded || pax.destIndex === stopIndex) {
                 boardingTickState.alightQueue.push({ coach, pax });
             }
         }
@@ -489,11 +429,46 @@ export function handleStationArrival(stopIndex) {
 
 export function handleStationDeparture(stopIndex) {
     if (!careerState || !careerState.active) return;
-    // Apply G-force penalty for passengers who've been on board since last stop
-    applyGForcePenalty();
+    if (careerState.pendingPenalty) charge(careerState.pendingPenalty);
+    careerState.pendingPenalty = 0;
+    if (isRouteLooping() && !getStationPassengers(stopIndex).length) {
+        spawnPassengersForStop(stopIndex);
+        updateStationPlatform(stopIndex);
+    }
     // Reset G-force tracking for next segment
     careerState.gforceFrames = 0;
     careerState.smoothFrames = 0;
+}
+
+function charge(cost) {
+    careerState.balance -= cost;
+    careerState.totalCosts += cost;
+    if (careerState.balance <= 0) {
+        careerState.balance = 0;
+        careerState.gameOver = true;
+        careerState.gameOverReason = 'bankrupt';
+    }
+}
+
+export function missedStopRefund(stopIndex) {
+    const riders = careerState.coaches.flatMap(coach => coach.passengers)
+        .filter(pax => !pax.refunded && pax.destIndex === stopIndex);
+    const refund = riders.reduce((sum, pax) => sum + pax.fare, 0);
+    return { riders, refund, balance: Math.max(0, careerState.balance - refund) };
+}
+
+export function resolveMissedStop(stopIndex, continueRun) {
+    if (!careerState?.active || careerState.gameOver) return;
+    careerState.missedStops++;
+    if (!continueRun) {
+        careerState.gameOver = true;
+        careerState.gameOverReason = 'missed-service';
+        return;
+    }
+    const { riders, refund } = missedStopRefund(stopIndex);
+    for (const pax of riders) pax.refunded = true;
+    careerState.refundCosts += refund;
+    charge(refund);
 }
 
 // ====================================
@@ -503,11 +478,7 @@ export function updateCareerFrame(deltaDistanceKm, currentGForce, isPowered = tr
     if (!careerState || !careerState.active || careerState.gameOver) return;
 
     // Deduct operating cost only while traction is actively powering the train.
-    if (isPowered) {
-        const cost = getOperatingCostPerKm() * deltaDistanceKm;
-        careerState.balance -= cost;
-        careerState.totalCosts += cost;
-    }
+    if (isPowered) charge(getOperatingCostPerKm() * deltaDistanceKm);
     careerState.totalDistanceRun += deltaDistanceKm;
 
     // Track G-force smoothness
@@ -523,19 +494,13 @@ export function updateCareerFrame(deltaDistanceKm, currentGForce, isPowered = tr
         }
     }
 
-    // Check game over
-    if (careerState.balance <= 0) {
-        careerState.balance = 0;
-        careerState.gameOver = true;
-        careerState.gameOverReason = 'bankrupt';
-    }
 }
 
 // ====================================
 // G-FORCE PENALTY
 // ====================================
-function applyGForcePenalty() {
-    if (!careerState || careerState.gforceFrames === 0) return;
+function calculateGForcePenalty() {
+    if (!careerState || careerState.gforceFrames === 0) return 0;
 
     const smoothness = careerState.smoothFrames / careerState.gforceFrames;
 
@@ -548,21 +513,17 @@ function applyGForcePenalty() {
         }
     }
 
-    if (refundPct === 0) return; // No penalty
+    if (refundPct === 0) return 0;
 
-    // Refund percentage of fares from ALL currently boarded passengers
     let totalRefund = 0;
     for (const coach of careerState.coaches) {
         for (const pax of coach.passengers) {
+            if (pax.refunded) continue;
             const refund = Math.round(pax.fare * refundPct);
             totalRefund += refund;
         }
     }
-
-    if (totalRefund > 0) {
-        careerState.balance -= totalRefund;
-        careerState.totalCosts += totalRefund;
-    }
+    return totalRefund;
 }
 
 // ====================================
@@ -570,7 +531,7 @@ function applyGForcePenalty() {
 // ====================================
 export function addCoach() {
     if (!careerState || !careerState.active || careerState.gameOver) return false;
-    if (!isAtStop()) return false;
+    if (!isAtStop() || careerState.coachCount >= CAREER.MAX_COACHES) return false;
     careerState.coachCount++;
     careerState.coaches.push({ passengers: [] });
     return true;
@@ -578,26 +539,22 @@ export function addCoach() {
 
 export function removeCoach() {
     if (!careerState || !careerState.active || careerState.gameOver) return false;
-    if (!isAtStop()) return false;
-    if (careerState.coachCount <= 1) return false;
+    if (!isAtStop() || coachRemovalBlock()) return false;
     // Remove last coach — relocate any passengers to other coaches
     const removed = careerState.coaches.pop();
     careerState.coachCount--;
-    if (removed && removed.passengers.length > 0) {
-        for (const pax of removed.passengers) {
-            let placed = false;
-            for (const coach of careerState.coaches) {
-                if (coach.passengers.length < CAREER.MAX_PAX_PER_COACH) {
-                    coach.passengers.push(pax);
-                    placed = true;
-                    break;
-                }
-            }
-            // If no room, passengers are lost (left at station)
-            if (!placed) careerState.totalPassengersServed++;
-        }
+    for (const pax of removed.passengers) {
+        const coach = careerState.coaches.find(c => c.passengers.length < CAREER.MAX_PAX_PER_COACH);
+        coach.passengers.push(pax);
     }
     return true;
+}
+
+export function coachRemovalBlock() {
+    if (careerState.coachCount <= 1) return 'Keep one coach';
+    if (isBoardingInProgress()) return 'Wait for boarding';
+    if (getTotalPassengerCount() > (careerState.coachCount - 1) * CAREER.MAX_PAX_PER_COACH) return 'Not enough seats';
+    return '';
 }
 
 export function isAtStop() {
@@ -607,7 +564,7 @@ export function isAtStop() {
 // ====================================
 // AUTOMATION (career settings)
 // ====================================
-const AUTO_MAX_COACHES = 10;
+const AUTO_MAX_COACHES = CAREER.MAX_COACHES;
 
 export function getCareerAutomation() {
     return {
@@ -646,7 +603,7 @@ function planCoachesAtStop(stopIndex) {
     const cap = CAREER.MAX_PAX_PER_COACH;
     let staying = 0;
     for (const coach of careerState.coaches) {
-        for (const pax of coach.passengers) if (pax.destIndex !== stopIndex) staying++;
+        for (const pax of coach.passengers) if (!pax.refunded && pax.destIndex !== stopIndex) staying++;
     }
     const waiting = careerState.stationPassengers[stopIndex] || [];
     const avgFare = waiting.length ? waiting.reduce((s, p) => s + p.fare, 0) / waiting.length : 0;
@@ -1385,6 +1342,7 @@ export async function classifyRouteIfNeeded(routeName) {
 // RESET / CLEANUP
 // ====================================
 export function resetCareerMode() {
+    resetBoardingTickState();
     if (careerState) {
         removeStationPlatforms();
         setRoutePointLabelsHidden(false);
@@ -1398,18 +1356,22 @@ export function resetCareerMode() {
 // HIGH SCORE
 // ====================================
 export function saveHighScore() {
-    if (!careerState) return;
+    if (!careerState || careerState.scoreSaved) return;
     const scores = JSON.parse(localStorage.getItem('careerHighScores') || '[]');
     scores.push({
         date: new Date().toISOString(),
         distance: careerState.totalDistanceRun.toFixed(1),
         revenue: careerState.totalRevenue,
         passengers: careerState.totalPassengersServed,
+        missedStops: careerState.missedStops,
+        refundCosts: careerState.refundCosts,
+        reason: careerState.gameOverReason || 'completed',
         balance: careerState.balance
     });
     // Keep top 10 by distance
     scores.sort((a, b) => parseFloat(b.distance) - parseFloat(a.distance));
     localStorage.setItem('careerHighScores', JSON.stringify(scores.slice(0, 10)));
+    careerState.scoreSaved = true;
 }
 
 // ====================================
@@ -1468,12 +1430,19 @@ export function showGameOverOverlay() {
     const overlay = document.getElementById('careerGameOverOverlay');
     if (!overlay || overlay.style.display !== 'none') return;
 
+    const missed = careerState.gameOverReason === 'missed-service';
+    overlay.querySelector('.career-game-over-title').textContent = missed ? 'Missed service' : 'Out of funds';
+    overlay.querySelector('.career-game-over-subtitle').textContent = missed
+        ? 'You ended the run after missing a station.'
+        : 'Your balance reached zero. This run has ended.';
+    overlay.querySelector('.career-game-over-icon').textContent = missed ? '⚠' : '💸';
     document.getElementById('goDistance').textContent = careerState.totalDistanceRun.toFixed(1) + ' km';
     document.getElementById('goPassengers').textContent = careerState.totalPassengersServed;
     document.getElementById('goRevenue').textContent = formatMoney(careerState.totalRevenue);
     document.getElementById('goCosts').textContent = formatMoney(careerState.totalCosts);
 
     overlay.style.display = '';
+    overlay.querySelector('.career-restart-btn')?.focus();
 }
 
 // ====================================

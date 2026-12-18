@@ -262,10 +262,18 @@
             </div>
 
             <div class="dialog-content">
-                <!-- Compact Mode Selection -->
-                <div class="form-section">
+                <div id="trainJourney" class="form-section" hidden>
+                    <span id="journeyLabel" class="section-label">Journey</span>
+                    <div class="mode-toggle" role="radiogroup" aria-labelledby="journeyLabel">
+                        <input type="radio" id="freeDrive" name="journey" value="free" checked>
+                        <label for="freeDrive" class="toggle-option">Free Drive</label>
+                        <input type="radio" id="trainCareer" name="journey" value="career">
+                        <label for="trainCareer" class="toggle-option">Career</label>
+                    </div>
+                </div>
+                <div class="form-section" id="drivingChoice">
                     <label class="section-label">🎯 Simulation Mode</label>
-                    <div class="mode-toggle">
+                    <div class="mode-toggle" role="radiogroup" aria-label="Driving mode">
                         <input type="radio" id="autoMode" name="simMode" value="automatic" checked>
                         <label for="autoMode" class="toggle-option">
                             <span class="toggle-icon">🤖</span>
@@ -290,6 +298,7 @@
                             <span class="toggle-text">Career</span>
                         </label>
                     </div>
+                    <div id="trainChoiceHint" aria-live="polite"></div>
                 </div>
 
                 <!-- Compact Vehicle & Speed Row -->
@@ -1269,6 +1278,40 @@
                 <div id="apiSettingsStatus" role="status" style="min-height: 16px; margin-top: 8px; font-size: 11px; color: #94a3b8;"></div>
             </div>
 
+            <div id="offlineMapsSection" style="margin-bottom: 20px; padding: 16px; border: 1px solid rgba(71,85,105,0.55); border-radius: 10px; background: rgba(15,23,42,0.45);">
+                <label style="display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: #e2e8f0;">🗺️ Offline route maps</label>
+                <p style="font-size: 11px; color: #94a3b8; margin: 0 0 10px;">Saved routes download map data in the background so they keep working without a connection. Shared tiles are stored once.</p>
+                <div id="offlineMapsStatus" role="status" aria-live="polite" style="font-size: 12px; color: #cbd5e1; margin-bottom: 8px;">Checking offline maps…</div>
+                <ul style="list-style: none; margin: 0 0 8px; padding: 0; font-size: 11px; line-height: 1.5;">
+                    <li id="offlineMapsElevationStatus" style="color: #cbd5e1;">Elevation: AWS Terrain Tiles — automatic</li>
+                    <li id="offlineMapsMappedStatus" style="color: #cbd5e1;">Mapped features: checking…</li>
+                </ul>
+                <details style="margin-bottom: 10px; font-size: 11px; color: #94a3b8;">
+                    <summary style="cursor: pointer; padding: 4px 0;">Why public mapped-feature sources are unavailable</summary>
+                    <ul id="offlineMapsBlockedSources" style="margin: 6px 0 0; padding-left: 18px;"></ul>
+                </details>
+                <progress id="offlineMapsProgress" max="1" value="0" aria-labelledby="offlineMapsProgressText" style="width: 100%; height: 10px;"></progress>
+                <div id="offlineMapsProgressText" style="font-size: 11px; color: #94a3b8; margin: 4px 0 8px;"></div>
+                <ul id="offlineMapsRouteList" aria-label="Saved route map coverage" style="list-style: none; margin: 0 0 8px; padding: 0; max-height: 150px; overflow-y: auto; font-size: 11px;"></ul>
+                <div id="offlineMapsStorage" style="font-size: 11px; color: #94a3b8; margin-bottom: 10px;"></div>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+                    <button type="button" id="offlineMapsPauseBtn" style="flex: 1; min-height: 36px; padding: 9px 12px; background: rgba(71,85,105,0.25); border: 1px solid #475569; color: #cbd5e1; border-radius: 7px; cursor: pointer; font-size: 12px;">Pause</button>
+                    <button type="button" id="offlineMapsResumeBtn" style="flex: 1; min-height: 36px; padding: 9px 12px; background: rgba(16,185,129,0.2); border: 1px solid rgba(16,185,129,0.5); color: #6ee7b7; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 600;">Resume</button>
+                    <button type="button" id="offlineMapsClearBtn" style="flex: 1 1 100%; min-height: 36px; padding: 9px 12px; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.5); color: #fca5a5; border-radius: 7px; cursor: pointer; font-size: 12px;">Clear downloaded maps</button>
+                </div>
+
+                <label for="mappedTilesUrlSetting" style="display: block; margin-bottom: 5px; font-size: 12px; color: #cbd5e1;">Custom mapped tiles URL (OpenMapTiles vector tiles)</label>
+                <input id="mappedTilesUrlSetting" type="url" autocomplete="off" spellcheck="false" placeholder="https://tiles.example.com/{z}/{x}/{y}.pbf" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; margin-bottom: 8px;">
+                <label for="mappedTilesPrefetchAllowedSetting" style="display: flex; gap: 8px; align-items: flex-start; margin-bottom: 10px; font-size: 12px; color: #cbd5e1; cursor: pointer;">
+                    <input id="mappedTilesPrefetchAllowedSetting" type="checkbox" style="margin-top: 2px; width: 18px; height: 18px; flex: none;">
+                    <span>This source permits automated prefetch and offline storage</span>
+                </label>
+                <button type="button" id="offlineMapsSaveSourceBtn" style="width: 100%; min-height: 36px; padding: 9px 12px; background: rgba(16,185,129,0.2); border: 1px solid rgba(16,185,129,0.5); color: #6ee7b7; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 600;">Save mapped source on this device</button>
+                <div id="offlineMapsSourceStatus" role="status" style="min-height: 16px; margin-top: 8px; font-size: 11px; color: #94a3b8;"></div>
+                <p id="offlineMapsAttribution" style="font-size: 11px; color: #94a3b8; margin: 8px 0 0;"></p>
+                <p id="offlineMapsPrivacyNote" style="font-size: 11px; color: #94a3b8; margin: 8px 0 0;">Downloads request map tiles by geographic tile coordinates only. Route names, progress and account data are never sent. Map data attribution is kept.</p>
+            </div>
+
             <!-- Career Mode Settings -->
             <div class="instrument-setting">
                 <label for="speedometerModeSelect">Speedometer</label>
@@ -1288,13 +1331,87 @@
                 </select>
                 <p style="font-size: 11px; color: #94a3b8; margin-bottom: 0;">High keeps full detail and sharp resolution (up to 2x) on every device. Balanced and Performance adapt to frame load. Performance Mode overrides quality for battery saving.</p>
             </div>
+            <details id="advancedGraphicsSettings" class="instrument-setting world3d-environment-setting">
+                <summary>Advanced graphics</summary>
+                <div class="world3d-environment-grid">
+                    <label for="world3dGraphicsTrees">Trees &amp; shrubs
+                        <select id="world3dGraphicsTrees" data-world3d-graphics-override="trees">
+                            <option value="preset">Use preset</option>
+                            <option value="reduced">Reduced</option>
+                            <option value="full">Full</option>
+                            <option value="off">Off</option>
+                        </select>
+                    </label>
+                    <label for="world3dGraphicsGroundCover">Grass &amp; ground cover
+                        <select id="world3dGraphicsGroundCover" data-world3d-graphics-override="groundCover">
+                            <option value="preset">Use preset</option>
+                            <option value="reduced">Reduced</option>
+                            <option value="full">Full</option>
+                            <option value="off">Off</option>
+                        </select>
+                    </label>
+                    <label for="world3dGraphicsBuildings">Buildings
+                        <select id="world3dGraphicsBuildings" data-world3d-graphics-override="buildings">
+                            <option value="preset">Use preset</option>
+                            <option value="simplified">Simplified</option>
+                            <option value="full">Full</option>
+                            <option value="off">Off</option>
+                        </select>
+                    </label>
+                    <label for="world3dGraphicsBirds">Animals &amp; birds
+                        <select id="world3dGraphicsBirds" data-world3d-graphics-override="birds">
+                            <option value="preset">Use preset</option>
+                            <option value="reduced">Reduced</option>
+                            <option value="full">Full</option>
+                            <option value="off">Off</option>
+                        </select>
+                    </label>
+                    <label for="world3dGraphicsPeople">People
+                        <select id="world3dGraphicsPeople" data-world3d-graphics-override="people">
+                            <option value="preset">Use preset</option>
+                            <option value="reduced">Reduced</option>
+                            <option value="full">Full</option>
+                            <option value="off">Off</option>
+                        </select>
+                    </label>
+                    <label for="world3dGraphicsRenderScale">Render scale
+                        <select id="world3dGraphicsRenderScale" data-world3d-graphics-override="renderScale">
+                            <option value="preset">Use preset</option>
+                            <option value="75">75% of preset scale</option>
+                            <option value="50">50% of preset scale</option>
+                        </select>
+                    </label>
+                    <label for="world3dGraphicsShadows">Shadows
+                        <select id="world3dGraphicsShadows" data-world3d-graphics-override="shadows">
+                            <option value="preset">Use preset</option>
+                            <option value="off">Off</option>
+                        </select>
+                    </label>
+                    <label for="world3dGraphicsPostProcessing">Post-processing
+                        <select id="world3dGraphicsPostProcessing" data-world3d-graphics-override="postProcessing">
+                            <option value="preset">Use preset</option>
+                            <option value="off">Off</option>
+                        </select>
+                    </label>
+                    <label for="world3dGraphicsReflections">Wet reflections
+                        <select id="world3dGraphicsReflections" data-world3d-graphics-override="reflections">
+                            <option value="preset">Use preset</option>
+                            <option value="off">Off</option>
+                        </select>
+                    </label>
+                </div>
+                <p id="world3dAdvancedGraphicsStatus" aria-live="polite">Use preset leaves the selected Graphics Quality unchanged; explicit options only lower or hide detail.</p>
+                <p>These controls affect 3D rendering only. Animals &amp; birds also covers illustrative livestock in regional landscapes. People changes affect illustrative station and crossing crowds and village people, not passenger simulation or maintenance crews. Grass pattern Off remains a hard disable.</p>
+                <p>Post-processing controls glow, colour grading, vignette and sun rays. Motion blur remains independently controlled and uses its direct-render fallback when post-processing is off.</p>
+                <button id="world3dResetAdvancedGraphics" type="button">Reset advanced graphics</button>
+            </details>
             <div class="instrument-setting world3d-environment-setting">
                 <label>3D Cabin Environment</label>
                 <div class="world3d-environment-grid">
                     <label class="world3d-hud-toggle" for="world3dRealElevation">
-                        <span>Real terrain and track elevation</span>
+                        <span>Real terrain and track elevation (2D and 3D)</span>
                         <input id="world3dRealElevation" type="checkbox">
-                        <span>Open-Meteo's free service is for non-commercial use; sends nearby coordinates.</span>
+                        <span>Uses AWS Terrain Tiles (requests only map-tile numbers; saved routes download for offline use) for altitude, grade and G-force. Open-Meteo, a free non-commercial service that receives nearby coordinates, fills gaps in 3D.</span>
                     </label>
                     <label for="world3dGrassPattern">Grass pattern
                         <select id="world3dGrassPattern">
@@ -1359,6 +1476,17 @@
                             <option value="snow">Snow</option>
                             <option value="moor">Moor</option>
                             <option value="coast">Coast</option>
+                            <optgroup label="Indian subcontinent">
+                                <option value="thar">Thar &amp; Indus dryland</option>
+                                <option value="gangetic">Indo-Gangetic plains</option>
+                                <option value="deccan">Deccan dry woodland</option>
+                                <option value="ghats">Western Ghats rainforest</option>
+                                <option value="foothill">Himalayan foothills</option>
+                                <option value="alpine">High Himalaya</option>
+                                <option value="northeast">Northeast hill forest</option>
+                                <option value="coastal">Tropical coast</option>
+                                <option value="delta">Sundarbans delta</option>
+                            </optgroup>
                         </select>
                     </label>
                     <label for="world3dBiomeChunkKm">Biome proximity (km)
@@ -1470,6 +1598,33 @@
                 <p id="routeStorageHint">Routes are saved on this device and can optionally be mirrored to a local routes.json file.</p>
             </div>
 
+            <details id="joystickSettingsSection" class="settings-purpose-section">
+                <summary>Joystick</summary>
+                <div class="instrument-setting">
+                    <label for="trainGamepadDevice">Train controller · Manual and Semi-Auto</label>
+                    <select id="trainGamepadDevice"></select>
+                    <p id="trainGamepadStatus" role="status"></p>
+                    <div class="gamepad-options">
+                        <label><input id="trainGamepadCruise" type="checkbox" checked> Cruise on release (all inputs)</label>
+                        <label><input id="trainGamepadVibration" type="checkbox"> Vibration</label>
+                    </div>
+                    <p id="trainGamepadHaptics"></p>
+                    <label for="trainGamepadMode">Power and brake</label>
+                    <select id="trainGamepadMode">
+                        <option value="separate">Separate triggers, buttons or axes</option>
+                        <option value="centered">One centered stick</option>
+                    </select>
+                    <label for="trainGamepadDeadZone">Dead zone · <span id="trainGamepadDeadZoneValue"></span></label>
+                    <input id="trainGamepadDeadZone" type="range" min="0" max="50" step="1">
+                    <div id="trainGamepadPreview"></div>
+                    <p>Release the controls, select a binding, then press a button or move the axis in the intended direction. For a single stick, move toward power. Select again to cancel.</p>
+                    <p id="trainGamepadWarning" role="status"></p>
+                    <div id="trainGamepadBindings"></div>
+                    <button type="button" id="trainGamepadReset">Reset bindings and dead zone</button>
+                    <p>Saved on this device. Center controls before driving or resuming. Keyboard controls stay available.</p>
+                </div>
+            </details>
+
             <div id="careerSettingsSection" style="display: none; margin-bottom: 20px; padding-top: 4px; border-top: 1px solid rgba(71,85,105,0.35);">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                     <label style="display: block; font-size: 13px; font-weight: 600; color: #e2e8f0;">🎮 Career Settings</label>
@@ -1505,7 +1660,7 @@
                     </div>
                     <div class="career-toggle-list">
                         <label class="career-toggle" for="careerAutoDoorsToggle">
-                            <span><strong>Auto close doors</strong><small>Close doors and depart once boarding finishes (station dwell time).</small></span>
+                            <span><strong>Auto Doors</strong><small>Open and close train doors after stopping. Manual and Semi-Auto still need power to depart. Automatic always operates doors.</small></span>
                             <input id="careerAutoDoorsToggle" type="checkbox" onchange="setCareerAutoDoors(this.checked)">
                         </label>
                         <label class="career-toggle" for="careerAutoCoachesToggle">
@@ -1660,6 +1815,38 @@
         </div>
 
         <div id="mapFrame" class="map-frame"><div id="map">
+            <section id="trainDashboard" aria-label="Train driving controls" hidden>
+                <div class="train-session">
+                    <button id="trainPause" type="button" aria-keyshortcuts="P" title="Pause or resume (P)">Pause</button>
+                    <button id="trainStop" type="button" aria-label="End simulation">End</button>
+                    <button id="trainCompact" type="button" aria-pressed="false" aria-label="Compact dashboard" title="Compact dashboard">−</button>
+                </div>
+                <div class="train-instruments">
+                    <strong id="trainMode"></strong>
+                    <div><b id="trainSpeed">0</b> km/h</div>
+                    <div class="train-cap">Limit <b id="trainLimit">0</b></div>
+                    <span id="trainNextStop"></span>
+                    <span id="trainDistance"></span>
+                    <strong id="trainEffort"></strong>
+                    <span id="trainAssistance" role="status"></span>
+                </div>
+                <div id="trainLever" class="train-driving" role="slider" tabindex="0" aria-label="Power and brake"
+                     aria-orientation="vertical" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Neutral"
+                     aria-keyshortcuts="W S ArrowUp ArrowDown" data-cab-action="drive" title="Hold W or ↑ for power, S or ↓ to brake. Release for neutral.">
+                    <span>Power ↑</span>
+                    <span class="train-detent">N</span>
+                    <span id="trainGrip">N 0%</span>
+                    <span>Brake ↓</span>
+                </div>
+                <div class="train-driving train-actions">
+                    <button id="trainHorn" data-cab-action="horn" type="button" aria-keyshortcuts="H" title="Horn (H)">Horn <kbd>H</kbd></button>
+                    <button id="trainDoors" data-cab-action="doors" type="button" aria-keyshortcuts="D" title="Doors (D)" aria-pressed="false">Open doors</button>
+                    <button id="trainCruise" data-cab-action="toggleCruise" type="button" aria-keyshortcuts="C" title="Cruise (C)" aria-pressed="true">Cruise on</button>
+                    <button id="trainAutopilot" data-cab-action="autopilot" type="button" aria-pressed="false">Autopilot</button>
+                    <button id="trainEmergency" data-cab-action="emergency" type="button" aria-keyshortcuts="E" title="Emergency brake (E)">Emergency brake <kbd>E</kbd></button>
+                </div>
+                <div class="train-driving train-key-hint">Hold W / S to drive · Release for neutral</div>
+            </section>
             <div id="world3dContainer" aria-label="3D simulation view" style="display:none;">
                 <div id="world3dGlass" class="world3d-windshield" aria-hidden="true"></div>
                 <div class="world3d-passenger-frame" aria-hidden="true"><span>PASSENGER WINDOW - DRAG TO LOOK</span></div>
@@ -1726,6 +1913,13 @@
                             <option value="desert">Desert</option><option value="bamboo">Bamboo</option>
                             <option value="savanna">Savanna</option><option value="snow">Snow</option>
                             <option value="moor">Moor</option><option value="coast">Coast</option>
+                            <optgroup label="Indian subcontinent">
+                                <option value="thar">Thar</option><option value="gangetic">Gangetic plains</option>
+                                <option value="deccan">Deccan</option><option value="ghats">Western Ghats</option>
+                                <option value="foothill">Himalayan foothills</option><option value="alpine">High Himalaya</option>
+                                <option value="northeast">Northeast hills</option><option value="coastal">Tropical coast</option>
+                                <option value="delta">Sundarbans delta</option>
+                            </optgroup>
                         </select>
                     </label>
                     <details class="world3d-headlamp">
@@ -1755,7 +1949,7 @@
                 <div class="world3d-hud-next"><strong id="world3dHudNext">End of line</strong><small><b id="world3dHudDistance">0 m</b> · <b id="world3dHudEta">ETA --</b></small></div>
                 <div><small>LIMIT</small><strong id="world3dHudLimit">0</strong></div>
             </section>
-            <section id="world3dMobileDrive" class="world3d-cab-dashboard" aria-label="Train dashboard" hidden>
+            <section id="world3dMobileDrive" class="world3d-cab-dashboard" aria-label="Cab instruments" hidden>
                 <div class="world3d-cab-pod world3d-cab-driver">
                     <div class="world3d-cab-title">DRIVER DISPLAY <span id="world3dCabMode">MANUAL</span></div>
                     <div class="world3d-cab-stat-screen" data-cab-display>
@@ -1763,17 +1957,9 @@
                         <div class="world3d-cab-stats"><span id="world3dCabStats">G 0.00 · Grade 0%</span><span class="world3d-cab-gauge" aria-hidden="true"><i></i></span><span id="world3dCabDoors">Doors closed</span></div>
                         <div id="world3dCabAutoStats" class="world3d-cab-auto-stats" hidden>Limit <strong id="world3dCabAutoLimit">120</strong> km/h</div>
                     </div>
-                    <div class="world3d-cab-limit" data-cab-control>
-                        <button id="world3dMobileLimitDown" type="button" aria-label="Reduce speed limit">−</button>
-                        <span><small>LIMIT</small><input id="world3dMobileLimit" type="number" min="0" max="120" step="5" value="0" aria-label="Selected speed limit"></span>
-                        <button id="world3dMobileLimitUp" data-cab-action="limit" type="button" aria-label="Increase speed limit">+</button>
-                    </div>
-                    <label class="world3d-cab-slider" data-cab-control for="world3dCabPower">Power <output id="world3dCabPowerValue">0%</output><input id="world3dCabPower" data-cab-action="power" type="range" min="0" max="100" value="0" step="1"></label>
-                    <label class="world3d-cab-slider" data-cab-control for="world3dCabBrake">Brake <output id="world3dCabBrakeValue">0%</output><input id="world3dCabBrake" data-cab-action="brake" type="range" min="0" max="100" value="0" step="1"></label>
-                    <div class="world3d-cab-drive-modes" role="group" aria-label="Driving mode" data-cab-control>
-                        <button type="button" data-drive-mode="brake">Brake</button>
-                        <button type="button" data-drive-mode="coast" class="is-active">Coast</button>
-                        <button type="button" data-drive-mode="power">Power</button>
+                    <div class="world3d-cab-utilities" role="group" aria-label="Cab equipment">
+                        <button id="world3dMobileWiper" data-cab-action="wiper" type="button">Wiper</button>
+                        <button id="world3dCabScreens" data-cab-action="screens" type="button" aria-pressed="true">DMI</button>
                     </div>
                 </div>
                 <div class="world3d-cab-pod world3d-cab-navigation">
@@ -1792,15 +1978,6 @@
                             <span id="world3dCabEta">ETA --</span>
                         </div>
                     </div>
-                    <div class="world3d-cab-utilities" role="group" aria-label="Train controls" data-cab-control>
-                        <button id="world3dMobileDoors" data-cab-action="doors" type="button">Doors</button>
-                        <button id="world3dMobileHorn" data-cab-action="horn" type="button">Horn</button>
-                        <button id="world3dMobileWiper" data-cab-action="wiper" type="button">Wiper</button>
-                        <button id="world3dMobileAutopilot" data-cab-action="autopilot" type="button">Auto</button>
-                        <button id="world3dCabScreens" data-cab-action="screens" type="button" aria-pressed="true">DMI</button>
-                        <button id="world3dMobileEmergency" data-cab-action="stop" type="button" class="emergency">Stop</button>
-                    </div>
-                    <p id="world3dMobileHint" role="status">Manual control</p>
                 </div>
             </section>
             <!-- Weather Effects Container -->
@@ -1932,6 +2109,10 @@
                         <div class="gmeter-phase" id="gforcePhase">Idle</div>
                         <div class="gmeter-comfort" title="Share of the comfort G-force limit">
                             <div class="gforce-fill" id="gforceBar"></div>
+                        </div>
+                        <div class="gmeter-terrain" id="gforceTerrain" data-known="false"
+                            title="Route altitude above sea level, track grade and felt vertical G (1.00 g on level ground)">
+                            <span id="gforceAltitude">— m</span><span id="gforceGrade">—%</span><span id="gforceVertical">1.00 g</span>
                         </div>
                     </div>
                 </div>
@@ -2190,7 +2371,8 @@
                 <div id="world3dMiniMapAttribution" hidden></div>
                 <div id="world3dAttribution" hidden>
                     <a id="world3dOsmAttribution" class="osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>&copy; OpenStreetMap</a>
-                    <span id="world3dElevationAttribution" hidden>Elevation: <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noopener">Open-Meteo</a> / Copernicus DEM</span>
+                    <span id="world3dElevationAttribution" title="Elevation: Terrain Tiles (USGS SRTM/GMTED2010, NOAA ETOPO1, Mapzen) · Open-Meteo / Copernicus DEM" hidden>Elevation: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a><span class="credit-detail"> (USGS SRTM/GMTED2010, NOAA ETOPO1, Mapzen)</span> · <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noopener">Open-Meteo</a><span class="credit-detail"> / Copernicus DEM</span></span>
+                    <span id="world3dAtlasAttribution" title="Landscape: ESA WorldCover 2021 (modified Copernicus Sentinel data) · RESOLVE Ecoregions 2017, CC BY 4.0" hidden>Landscape: <a href="https://esa-worldcover.org/" target="_blank" rel="noopener">ESA WorldCover</a><span class="credit-detail"> 2021 (modified Copernicus Sentinel data)</span> · <a href="https://ecoregions.appspot.com/" target="_blank" rel="noopener">RESOLVE</a><span class="credit-detail"> Ecoregions 2017</span>, CC BY 4.0</span>
                     <div id="world3dImageryAttribution" hidden></div>
                 </div>
             </div>
