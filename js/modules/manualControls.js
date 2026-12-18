@@ -20,7 +20,7 @@ import { initCareerMode, resetCareerMode, classifyRouteIfNeeded, getCareerAutoma
 import { startPassengerTraffic, stopPassengerTraffic } from './passengerTraffic.js';
 import { arriveTrainStation, boardTrainStation, departTrainStation, leaveUnservedStation, resetTrainStation, showMissedStop } from './trainStation.js';
 import { initTrainDashboard, updateTrainDashboard, resetTrainDashboard } from './trainDashboard.js';
-import { initTrainGamepad, pollTrainGamepad, resetTrainGamepad, trainRumble, syncCruiseSetting } from './trainGamepad.js';
+import { initTrainGamepad, pollTrainGamepad, resetTrainGamepad, trainRumble, updateTrainDrivingRumble, syncCruiseSetting } from './trainGamepad.js';
 import { coastingDecelKmhPerS, resetEnergyLedger } from './intelligentControl.js';
 import { getUpcomingCurvature } from './curveEngine.js';
 import { buildDriverProfile, trainStep, setTrainDemand } from './trainDriving.js';
@@ -1455,6 +1455,10 @@ function advanceDriver(seconds) {
 		checkDriverStation(dt);
 	}
 	if (driverProfile) {
+		updateTrainDrivingRumble({
+			power: c.acceleration, brake: c.brakeLevel, speed: c.currentSpeed,
+			blocked: c.isPaused || c.doorsOpen || state.safetyState.emergencyBrakeApplied
+		});
 		updateTrainAudio(c.currentSpeed, elapsed);
 		if (state.careerMode && p.moved) updateEconomyHUD();
 	}

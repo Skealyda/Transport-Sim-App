@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 	vi.resetModules();
 });
@@ -20,10 +21,10 @@ async function setup(preferences) {
 		body: { classList: { add: name => classes.add(name), remove: name => classes.delete(name) } }
 	}));
 	const controls = { drive: vi.fn(), doors: vi.fn(), horn: vi.fn(), emergency: vi.fn(), toggleCruise: vi.fn() };
-	const { initTrainGamepad, pollTrainGamepad, resetTrainGamepad, trainRumble } = await import('../js/modules/trainGamepad.js');
+	const { initTrainGamepad, pollTrainGamepad, resetTrainGamepad, trainRumble, updateTrainDrivingRumble } = await import('../js/modules/trainGamepad.js');
 	initTrainGamepad(controls);
 	return {
-		pad, controls, getGamepads, trainRumble, resetTrainGamepad,
+		pad, controls, getGamepads, trainRumble, resetTrainGamepad, updateTrainDrivingRumble,
 		active: () => classes.has('train-gamepad-active'),
 		poll: (enabled = true) => pollTrainGamepad(enabled)
 	};
@@ -43,7 +44,7 @@ it('ignores drift and idle samples, scales triggers and gives braking priority',
 	poll();
 	getGamepads.mockReturnValue([null]);
 	poll();
-	expect(controls.drive.mock.calls).toEqual([[50], [-100], [0]]);
+	expect(controls.drive.mock.calls).toEqual([[35], [-100], [0]]);
 });
 
 it('fires each action on a fresh press only, never on held buttons at startup or resume', async () => {
@@ -110,6 +111,28 @@ const preferences = {
 		doors: { button: 0 }, horn: { button: 2 }, emergency: { button: 1 }, cruise: { button: 3 }
 	}
 };
+const triggers = {
+	...preferences, mode: 'separate', deadZone: 10, vibration: true,
+	bindings: { ...preferences.bindings, power: { button: 7 }, brake: { button: 6 } }
+};
+
+it.each([['fine', 35], ['linear', 50]])('applies the %s curve to analog RT and LT and retains brake priority', async (triggerResponse, partial) => {
+	const { pad, poll, controls } = await setup({ ...triggers, triggerResponse });
+	poll();
+	pad.buttons[7] = { value: 0.55, pressed: false };
+	poll();
+	pad.buttons[6] = { value: 0.1, pressed: false };
+	poll();
+	pad.buttons[6].value = 0.11;
+	poll();
+	pad.buttons[6].value = 0.55;
+	poll();
+	pad.buttons[6].value = pad.buttons[7].value = 1;
+	poll();
+	pad.buttons[6].value = 0;
+	poll();
+	expect(controls.drive.mock.calls).toEqual([[partial], [-1], [-partial], [-100], [100]]);
+});
 
 it('loads centered stick inversion, dead zone and vibration preference', async () => {
 	const { pad, poll, controls, trainRumble } = await setup(preferences);
@@ -177,4 +200,81 @@ it('confirms actions after a lever reset and safely stops or rejects vibration',
 	playEffect.mockRejectedValue(new Error('Unsupported'));
 	await trainRumble('assist');
 	expect(active()).toBe(true);
+});
+
+it('ramps traction, pulses stronger braking, tapers near a stop and cancels on release', async () => {
+	const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+	const { pad, poll, updateTrainDrivingRumble } = await setup();
+	const playEffect = vi.fn(), reset = vi.fn();
+	pad.vibrationActuator = { playEffect, reset };
+	const output = () => playEffect.mock.lastCall[1];
+	const traction = { power: 100, brake: 0, speed: 20 };
+	updateTrainDrivingRumble(traction);
+	poll();
+	updateTrainDrivingRumble(traction);
+	expect(playEffect).not.toHaveBeenCalled();
+	pad.buttons[7].value = 1;
+	poll();
+	updateTrainDrivingRumble(traction);
+	const initial = output().strongMagnitude;
+	clock.mockReturnValue(20);
+	updateTrainDrivingRumble(traction);
+	expect(playEffect).toHaveBeenCalledOnce();
+	clock.mockReturnValue(320);
+	updateTrainDrivingRumble(traction);
+	const fullTraction = output().strongMagnitude;
+	expect(fullTraction).toBeGreaterThan(initial);
+	pad.buttons[6].value = 1;
+	poll();
+	const braking = { power: 0, brake: 100, speed: 20 };
+	updateTrainDrivingRumble(braking);
+	const fullBrake = output();
+	expect(fullBrake.strongMagnitude).toBeGreaterThan(fullTraction);
+	clock.mockReturnValue(480);
+	updateTrainDrivingRumble(braking);
+	expect(output().strongMagnitude).toBe(fullBrake.strongMagnitude);
+	expect(output().weakMagnitude).toBeLessThan(fullBrake.weakMagnitude);
+	clock.mockReturnValue(560);
+	updateTrainDrivingRumble({ ...braking, speed: 2 });
+	expect(output().strongMagnitude).toBeCloseTo(fullBrake.strongMagnitude / 4);
+	updateTrainDrivingRumble({ ...braking, speed: 0 });
+	expect(reset).toHaveBeenCalledTimes(2);
+	pad.buttons[6].value = 0;
+	poll();
+	updateTrainDrivingRumble(traction);
+	pad.buttons[7].value = 0;
+	poll();
+	expect(reset).toHaveBeenCalledTimes(3);
+});
+
+it('honors independent vibration strengths and yields to existing cues on pulse-only controllers', async () => {
+	const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+	const { pad, poll, trainRumble, updateTrainDrivingRumble } = await setup({
+		...triggers, tractionVibration: 0, brakeVibration: 50
+	});
+	const pulse = vi.fn();
+	pad.hapticActuators = [{ pulse }];
+	poll();
+	pad.buttons[7].value = 1;
+	poll();
+	updateTrainDrivingRumble({ power: 100, brake: 0, speed: 20 });
+	expect(pulse).not.toHaveBeenCalled();
+	pad.buttons[6].value = 1;
+	poll();
+	const braking = { power: 0, brake: 100, speed: 20 };
+	updateTrainDrivingRumble(braking);
+	expect(pulse.mock.lastCall[0]).toBeCloseTo(0.45);
+	await trainRumble('assist');
+	expect(pulse).toHaveBeenLastCalledWith(0.5, 160);
+	clock.mockReturnValue(100);
+	updateTrainDrivingRumble(braking);
+	expect(pulse).toHaveBeenCalledTimes(2);
+	clock.mockReturnValue(160);
+	updateTrainDrivingRumble(braking);
+	expect(pulse.mock.lastCall[0]).toBeCloseTo(0.45);
+	clock.mockReturnValue(320);
+	updateTrainDrivingRumble(braking);
+	expect(pulse.mock.lastCall[0]).toBeCloseTo(0.4);
+	poll(false);
+	expect(pulse).toHaveBeenLastCalledWith(0, 0);
 });

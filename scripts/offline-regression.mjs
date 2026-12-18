@@ -27,6 +27,9 @@ try {
 	assert.ok(Object.keys(saved.routes).length > 0, 'bundled routes seed the device');
 	await page.evaluate(() => window.showSettingsDialog());
 	await page.locator('#joystickSettingsSection summary').click();
+	await page.locator('#trainGamepadTractionVibration').fill('37');
+	await page.locator('#trainGamepadBrakeVibration').fill('64');
+	await page.locator('#trainGamepadTriggerResponse').selectOption('linear');
 	const cruiseBinding = page.locator('[data-gamepad-bind="cruise"]');
 	await cruiseBinding.click();
 	await page.evaluate(() => { window.pad.buttons[5] = 1; });
@@ -38,6 +41,12 @@ try {
 	assert.deepEqual(Object.keys(restored.routes), Object.keys(saved.routes), 'saved routes survive offline reload');
 	assert.equal(JSON.stringify(restored.routes), JSON.stringify(saved.routes), 'saved route data is unchanged');
 	assert.equal(restored.seededAt, saved.seededAt, 'routes are not seeded again');
+	await page.evaluate(() => window.showSettingsDialog());
+	await page.locator('#joystickSettingsSection summary').click();
+	await page.waitForFunction(() => document.getElementById('trainGamepadTractionVibration').value === '37');
+	assert.equal(await page.locator('#trainGamepadBrakeVibration').inputValue(), '64');
+	assert.equal(await page.locator('#trainGamepadTriggerResponse').inputValue(), 'linear');
+	await page.evaluate(() => window.closeSettingsDialog());
 	await page.evaluate(() => {
 		const state = window.state;
 		state.route = [0, 0.02, 0.04].map((offset, index) => ({

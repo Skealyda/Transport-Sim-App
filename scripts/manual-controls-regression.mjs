@@ -495,13 +495,23 @@ async function exerciseTrainModes() {
 				await page.waitForFunction(() => !window.state.manualControlState.doorsOpen);
 				assert.equal(await page.evaluate(() => window.state.manualControlState.currentSpeed), 0);
 				await page.evaluate(() => {
-					window.pad = { id: 'Test pad', index: 0, axes: [0, 0], buttons: Array(12).fill(0) };
+					window.pad = { id: 'Test pad', index: 0, mapping: 'standard', axes: [0, 0], buttons: Array(12).fill(0) };
 				});
 				await page.waitForFunction(() => document.body.classList.contains('train-gamepad-active'));
 				await page.locator('#trainLever').waitFor({ state: 'hidden' });
-				await page.evaluate(() => { window.pad.buttons[7] = 0.8; });
+				await page.evaluate(() => { window.pad.buttons[7] = { value: 0.8, pressed: true }; });
 				await page.waitForFunction(() => window.state.manualControlState.currentSpeed > 0.1);
 				if (!career && mode === 'manual') {
+					await page.waitForFunction(() => {
+						const c = window.state.manualControlState;
+						return c.demand === 69 && c.currentAcceleration > 0 && c.currentSpeed > 2;
+					});
+					await page.evaluate(() => { window.pad.buttons[6] = { value: 0.55, pressed: false }; });
+					await page.waitForFunction(() => {
+						const c = window.state.manualControlState;
+						return c.demand === -35 && c.currentAcceleration < 0 && c.currentSpeed > 0;
+					});
+					await page.evaluate(() => { window.pad.buttons[6] = 0; });
 					await page.keyboard.down('s');
 					await page.evaluate(() => { window.pad.buttons[7] = 1; });
 					await page.waitForTimeout(100);

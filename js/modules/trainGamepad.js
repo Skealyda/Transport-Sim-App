@@ -11,10 +11,17 @@ const effects = {
 	assist: { duration: 160, weakMagnitude: 0.35, strongMagnitude: 0.5 },
 	emergency: { duration: 350, weakMagnitude: 0.85, strongMagnitude: 1 }
 };
+const vibrationFields = {
+	TractionVibration: 'tractionVibration',
+	BrakeVibration: 'brakeVibration'
+};
+const RUMBLE_INTERVAL = 80;
+const RUMBLE_DURATION = 105;
 
 function defaults() {
 	return {
 		device: 'auto', mode: 'separate', deadZone: 10, vibration: true,
+		tractionVibration: 100, brakeVibration: 100, triggerResponse: 'fine',
 		bindings: {
 			power: { button: 7 }, brake: { button: 6 }, lever: { axis: 1, invert: true, fullRange: false },
 			doors: { button: 0 }, horn: { button: 2 }, emergency: { button: 1 }, cruise: { button: 3 }
@@ -41,6 +48,10 @@ function validIndex(value) {
 	return Number.isInteger(value) && value >= 0 && value < 256;
 }
 
+function validPercent(value) {
+	return Number.isInteger(value) && value >= 0 && value <= 100;
+}
+
 function loadSettings() {
 	try {
 		const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -57,7 +68,14 @@ function loadSettings() {
 				|| typeof binding.invert !== 'boolean' || typeof binding.fullRange !== 'boolean'
 				|| (name === 'lever' && binding.fullRange)) return defaults();
 		}
-		if (!conflict(saved)) return saved;
+		if (!conflict(saved)) {
+			const settings = { ...defaults(), ...saved };
+			for (const field of Object.values(vibrationFields)) {
+				if (!validPercent(settings[field])) settings[field] = 100;
+			}
+			if (settings.triggerResponse !== 'linear') settings.triggerResponse = 'fine';
+			return settings;
+		}
 	} catch { /* Local storage may be blocked. */ }
 	return defaults();
 }
@@ -68,6 +86,10 @@ let blurred = false;
 let usable = false;
 let lastDemand = 0;
 let lastButtons = new Set();
+let driveRumble = '';
+let rumbleStarted = 0;
+let nextRumble = 0;
+let cueUntil = 0;
 let hapticsFailed = false;
 let storageFailed = false;
 let warning = '';
@@ -118,30 +140,94 @@ function demandFor(pad) {
 		values[name] = value;
 	}
 	const dead = settings.deadZone / 100;
-	const effort = value => Math.round(100 * Math.max(0, value - dead) / (1 - dead));
-	const power = effort(values.lever ?? values.power);
-	const brake = effort(values.lever == null ? values.brake : -values.lever);
+	const effort = (value, analogTrigger) => {
+		const travel = Math.max(0, value - dead) / (1 - dead);
+		const linear = Math.round(100 * travel);
+		if (!linear || !analogTrigger || settings.triggerResponse === 'linear') return linear;
+		return Math.max(1, Math.round(100 * travel ** 1.5));
+	};
+	const standard = pad.mapping === 'standard' && settings.mode === 'separate';
+	const power = effort(values.lever ?? values.power, standard && [6, 7].includes(settings.bindings.power.button));
+	const brake = effort(values.lever == null ? values.brake : -values.lever,
+		standard && [6, 7].includes(settings.bindings.brake.button));
 	return brake ? -brake : power;
+}
+
+function supportsDualRumble(actuator) {
+	return typeof actuator?.playEffect === 'function'
+		&& (!actuator.effects || actuator.effects.includes('dual-rumble'));
 }
 
 function actuatorFor(pad) {
 	const actuator = pad?.vibrationActuator ?? pad?.hapticActuators?.[0];
-	if (typeof actuator?.pulse === 'function' || (typeof actuator?.playEffect === 'function'
-		&& (!actuator.effects || actuator.effects.includes('dual-rumble')))) return actuator;
+	if (typeof actuator?.pulse === 'function' || supportsDualRumble(actuator)) return actuator;
 }
 
-export async function trainRumble(event) {
-	const actuator = actuatorFor(currentPad);
-	// Door and emergency handlers reset the lever before confirming the action.
-	if (!usable || !settings.vibration || !actuator || !effects[event] || hapticsFailed) return;
-	const effect = effects[event];
+async function playRumble(actuator, effect) {
 	activeActuator = actuator;
 	try {
-		if (actuator.playEffect) await actuator.playEffect('dual-rumble', effect);
-		else await actuator.pulse(Math.max(effect.strongMagnitude, effect.weakMagnitude), effect.duration);
+		if (supportsDualRumble(actuator)) {
+			await actuator.playEffect('dual-rumble', effect);
+		} else {
+			await actuator.pulse(Math.max(effect.strongMagnitude, effect.weakMagnitude), effect.duration);
+		}
 	} catch {
 		if (actuator === actuatorFor(currentPad)) hapticsFailed = true;
 	}
+}
+
+export function trainRumble(event) {
+	const actuator = actuatorFor(currentPad);
+	// Door and emergency handlers reset the lever before confirming the action.
+	if (!usable || !settings.vibration || !actuator || !Object.hasOwn(effects, event) || hapticsFailed) return;
+	driveRumble = '';
+	cueUntil = performance.now() + effects[event].duration;
+	return playRumble(actuator, effects[event]);
+}
+
+function stopRumble() {
+	const actuator = activeActuator;
+	activeActuator = null;
+	driveRumble = '';
+	cueUntil = 0;
+	if (!actuator) return;
+	try {
+		const stop = typeof actuator.reset === 'function' ? actuator.reset()
+			: typeof actuator.pulse === 'function' ? actuator.pulse(0, 0)
+			: actuator.playEffect('dual-rumble', { duration: 0, strongMagnitude: 0, weakMagnitude: 0 });
+		stop?.catch?.(() => {
+			if (usable && actuator === actuatorFor(currentPad)) hapticsFailed = true;
+		});
+	} catch {
+		if (usable && actuator === actuatorFor(currentPad)) hapticsFailed = true;
+	}
+}
+
+export function updateTrainDrivingRumble({ power, brake, speed, blocked }) {
+	const actuator = actuatorFor(currentPad);
+	const braking = lastDemand < 0 && brake > 0 && speed > 0;
+	const traction = lastDemand > 0 && power > 0 && brake === 0;
+	if (blocked || !armed || !usable || !settings.vibration || hapticsFailed || !actuator
+		|| !((braking && settings.brakeVibration > 0) || (traction && settings.tractionVibration > 0))) {
+		if (driveRumble) stopRumble();
+		return;
+	}
+	const kind = braking ? 'brake' : 'traction';
+	const now = performance.now();
+	if (now < cueUntil || (kind === driveRumble && now < nextRumble)) return;
+	if (kind !== driveRumble) rumbleStarted = now;
+	driveRumble = kind;
+	nextRumble = now + RUMBLE_INTERVAL;
+	const elapsed = now - rumbleStarted;
+	const strength = braking
+		? (brake / 100) * (settings.brakeVibration / 100) * Math.min(1, speed / 8)
+		: (power / 100) * (settings.tractionVibration / 100) * Math.min(1, 0.25 + elapsed / 320);
+	const texture = braking ? 0.72 + 0.28 * Math.cos(elapsed * Math.PI / (2 * RUMBLE_INTERVAL)) : 1;
+	void playRumble(actuator, {
+		duration: RUMBLE_DURATION,
+		strongMagnitude: strength * (braking ? 0.8 : 0.3),
+		weakMagnitude: strength * texture * (braking ? 0.9 : 0.2)
+	});
 }
 
 export function resetTrainGamepad() {
@@ -149,14 +235,7 @@ export function resetTrainGamepad() {
 		armed = false;
 		document.body.classList.remove('train-gamepad-active');
 	}
-	if (activeActuator) {
-		const actuator = activeActuator;
-		activeActuator = null;
-		try {
-			const stop = actuator.reset ? actuator.reset() : actuator.pulse?.(0, 0);
-			stop?.catch?.(() => {});
-		} catch { /* The actuator may already have disconnected. */ }
-	}
+	stopRumble();
 	if (lastDemand !== 0) {
 		lastDemand = 0;
 		controls.drive(0);
@@ -199,6 +278,7 @@ export function pollTrainGamepad(enabled) {
 	lastButtons = held;
 	// Idle pads never write neutral over a keyboard or on-screen lever command.
 	if (demand !== lastDemand) {
+		if (driveRumble && Math.sign(demand) !== Math.sign(lastDemand)) stopRumble();
 		lastDemand = demand;
 		controls.drive(demand);
 	}
@@ -330,6 +410,11 @@ function setupSettings() {
 	function refresh() {
 		ui('Mode').value = settings.mode;
 		ui('Vibration').checked = settings.vibration;
+		for (const [id, field] of Object.entries(vibrationFields)) {
+			ui(id).value = settings[field];
+			updateText(ui(`${id}Value`), `${settings[field]}%`);
+		}
+		ui('TriggerResponse').value = settings.triggerResponse;
 		ui('DeadZone').value = settings.deadZone;
 		updateText(ui('DeadZoneValue'), `${settings.deadZone}%`);
 		syncCruiseSetting();
@@ -357,8 +442,20 @@ function setupSettings() {
 		settings.vibration = event.target.checked;
 		saveSettings();
 	});
+	for (const [id, field] of Object.entries(vibrationFields)) {
+		ui(id).addEventListener('input', event => {
+			settings[field] = Number(event.target.value);
+			updateText(ui(`${id}Value`), `${settings[field]}%`);
+			saveSettings();
+		});
+	}
+	ui('TriggerResponse').addEventListener('change', event => {
+		settings.triggerResponse = event.target.value;
+		saveSettings();
+	});
 	ui('Reset').addEventListener('click', () => {
-		settings = { ...defaults(), device: settings.device, vibration: settings.vibration };
+		const { mode, bindings, deadZone } = defaults();
+		settings = { ...settings, mode, bindings, deadZone };
 		saveSettings();
 		refresh();
 	});

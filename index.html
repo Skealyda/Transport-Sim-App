@@ -1621,6 +1621,10 @@
                         <label><input id="trainGamepadVibration" type="checkbox"> Vibration</label>
                     </div>
                     <p id="trainGamepadHaptics"></p>
+                    <label for="trainGamepadTractionVibration">Acceleration vibration · <span id="trainGamepadTractionVibrationValue"></span></label>
+                    <input id="trainGamepadTractionVibration" type="range" min="0" max="100" step="1">
+                    <label for="trainGamepadBrakeVibration">Braking vibration · <span id="trainGamepadBrakeVibrationValue"></span></label>
+                    <input id="trainGamepadBrakeVibration" type="range" min="0" max="100" step="1">
                     <label for="trainGamepadMode">Power and brake</label>
                     <select id="trainGamepadMode">
                         <option value="separate">Separate triggers, buttons or axes</option>
@@ -1628,6 +1632,11 @@
                     </select>
                     <label for="trainGamepadDeadZone">Dead zone · <span id="trainGamepadDeadZoneValue"></span></label>
                     <input id="trainGamepadDeadZone" type="range" min="0" max="50" step="1">
+                    <label for="trainGamepadTriggerResponse">RT/LT trigger response</label>
+                    <select id="trainGamepadTriggerResponse">
+                        <option value="fine">Fine control</option>
+                        <option value="linear">Linear</option>
+                    </select>
                     <div id="trainGamepadPreview"></div>
                     <p>Release the controls, select a binding, then press a button or move the axis in the intended direction. For a single stick, move toward power. Select again to cancel.</p>
                     <p id="trainGamepadWarning" role="status"></p>
