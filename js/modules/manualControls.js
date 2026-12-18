@@ -178,7 +178,7 @@ function hideDoorControls() {
 const manualControlState = state.manualControlState;
 
 document.addEventListener('DOMContentLoaded', () => {
-	manualControlState.cruiseEnabled = localStorage.getItem('trainCruiseEnabled') !== 'false';
+	manualControlState.cruiseEnabled = localStorage.getItem('trainCruiseEnabled') === 'true';
 	const actions = {
 		drive: driveTrain, doors: toggleDoors, horn: soundManualHorn, emergency: emergencyBrake, toggleCruise,
 		autopilot: toggleManualAutopilot, pause: pauseSimulation, resume: resumeSimulation, stop: stopSimulation

@@ -15,6 +15,7 @@ import { normalizeMotionBlur } from './three-d/motionBlur.js';
 import { normalizeCabAppearance, normalizeCabMiniMapSettings } from './three-d/cabAppearance.js';
 import { normalizeRailScenery } from './three-d/railScenerySettings.js';
 import { normalizeHeadlamp } from './three-d/headlamp.js';
+import { normalizeWorldWeather } from './three-d/worldWeather.js';
 import { getLocalClientConfig, saveLocalClientConfig, clearLocalClientConfig } from './net/config.js';
 import { resetGoogleSatelliteConfiguration } from './net/googleTiles.js';
 
@@ -32,7 +33,6 @@ const DEFAULT_STATION_SIZE_MULTIPLIER = 1.0; // user-facing default (display)
 const STATION_BASE_MULTIPLIER = 1.5; // internal base multiplier (actual 150%)
 const CAREER_TRAFFIC_BASELINE_FACTOR = 1.8;
 const WORLD3D_ENVIRONMENT_KEY = 'transportSimulator_3dEnvironment_v1';
-const WORLD3D_WEATHER_OPTIONS = ['live', 'clear', 'cloudy', 'rain', 'snow', 'fog'];
 const POWER_SAVING_KEY = 'powerSavingMode';
 
 function clampNumber(value, min, max, fallback) {
@@ -238,6 +238,14 @@ function update3DEnvironmentUI() {
 	const miniMap = normalizeCabMiniMapSettings(environment);
 	const miniMapLayer = document.getElementById('world3dMiniMapLayerSetting');
 	const miniMapZoom = document.getElementById('world3dMiniMapZoomSetting');
+	const miniMapOrientation = document.getElementById('world3dMiniMapOrientationSetting');
+	const compass = document.getElementById('world3dMiniMapCompass');
+	if (miniMapOrientation) miniMapOrientation.value = miniMap.miniMapOrientation;
+	if (compass) {
+		const northUp = miniMap.miniMapOrientation === 'north-up';
+		compass.setAttribute('aria-pressed', String(northUp));
+		compass.title = northUp ? 'North-up: switch to Vehicle-up' : 'Vehicle-up: switch to North-up';
+	}
 	if (miniMapLayer) miniMapLayer.value = miniMap.miniMapLayer;
 	if (miniMapZoom) miniMapZoom.value = String(miniMap.miniMapZoom);
 	const zoomValue = document.getElementById('world3dMiniMapZoomValue');
@@ -278,6 +286,13 @@ export function set3DMiniMapZoom(value) {
 	document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
 }
 
+export function set3DMiniMapOrientation(value) {
+	Object.assign(state.world3dEnvironment, normalizeCabMiniMapSettings({ ...state.world3dEnvironment, miniMapOrientation: value }));
+	persist3DEnvironment();
+	update3DEnvironmentUI();
+	document.dispatchEvent(new CustomEvent('world3d-environment-changed'));
+}
+
 export function set3DWindshieldColor(value) {
 	Object.assign(state.world3dEnvironment, normalizeCabAppearance({ ...state.world3dEnvironment, windshieldColor: value }));
 	persist3DEnvironment();
@@ -305,7 +320,7 @@ function set3DEnvironmentTime(value) {
 }
 
 function set3DEnvironmentWeather(value) {
-	state.world3dEnvironment.weather = WORLD3D_WEATHER_OPTIONS.includes(value) ? value : 'live';
+	state.world3dEnvironment.weather = normalizeWorldWeather(value);
 	persist3DEnvironment();
 	update3DEnvironmentUI();
 }
@@ -343,7 +358,7 @@ function load3DEnvironmentFromStorage() {
 			state.world3dEnvironment = {
 				timeMode: saved.timeMode === 'custom' ? 'custom' : 'live',
 				customTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(saved.customTime || '') ? saved.customTime : '12:00',
-				weather: WORLD3D_WEATHER_OPTIONS.includes(saved.weather) ? saved.weather : 'live',
+				weather: normalizeWorldWeather(saved.weather),
 				biome: normalizeBiomeSetting(saved.biome),
 				biomeChunkKm: normalizeBiomeChunkKm(saved.biomeChunkKm),
 				// Version 2 made real elevation (AWS Terrain Tiles) the default once; later choices persist.

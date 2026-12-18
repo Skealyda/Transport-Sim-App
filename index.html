@@ -1411,7 +1411,7 @@
                     <label class="world3d-hud-toggle" for="world3dRealElevation">
                         <span>Real terrain and track elevation (2D and 3D)</span>
                         <input id="world3dRealElevation" type="checkbox">
-                        <span>Uses AWS Terrain Tiles (requests only map-tile numbers; saved routes download for offline use) for altitude, grade and G-force. Open-Meteo, a free non-commercial service that receives nearby coordinates, fills gaps in 3D.</span>
+                        <span>Controls the elevation data used for land heights, altitude, grade, and G-force. Saved routes can use downloaded heights offline. In 3D, the Terrain relief button controls how the ground looks, not how the route grade is calculated.</span>
                     </label>
                     <label for="world3dGrassPattern">Grass pattern
                         <select id="world3dGrassPattern">
@@ -1420,13 +1420,14 @@
                             <option value="off">Off</option>
                         </select>
                     </label>
-                    <label for="world3dTerrainDetail">Terrain detail
+                    <label for="world3dTerrainDetail">Terrain mesh detail (visual only)
                         <select id="world3dTerrainDetail">
                             <option value="auto" selected>Automatic</option>
                             <option value="low">Low - coarser terrain mesh</option>
                             <option value="high">High - finer terrain mesh</option>
                         </select>
                     </label>
+                    <p>Terrain relief shows shaped ground. Flat ground shows satellite imagery where available. Mapped fields and wells use available map data; other rural details and cattle are illustrative.</p>
                     <label for="world3dMotionBlur">Motion blur
                         <select id="world3dMotionBlur">
                             <option value="off">Off</option>
@@ -1456,10 +1457,15 @@
                         <select id="world3dWeatherSetting" onchange="set3DEnvironmentWeather(this.value)">
                             <option value="live">Live weather</option>
                             <option value="clear">Clear</option>
+                            <option value="partly-cloudy">Partly cloudy</option>
                             <option value="cloudy">Cloudy</option>
+                            <option value="overcast">Overcast</option>
+                            <option value="light-rain">Light rain</option>
                             <option value="rain">Rain</option>
+                            <option value="thunderstorm">Thunderstorm</option>
                             <option value="snow">Snow</option>
                             <option value="fog">Fog</option>
+                            <option value="haze">Haze</option>
                         </select>
                     </label>
                     <label for="world3dBiomeSetting">Landscape
@@ -1522,6 +1528,12 @@
                     <label for="world3dMiniMapZoomSetting">Minimap zoom
                         <input id="world3dMiniMapZoomSetting" type="range" min="10" max="18" step="1" value="15" oninput="set3DMiniMapZoom(this.value)">
                         <output id="world3dMiniMapZoomValue" for="world3dMiniMapZoomSetting">15</output>
+                    </label>
+                    <label for="world3dMiniMapOrientationSetting">Minimap orientation
+                        <select id="world3dMiniMapOrientationSetting" onchange="set3DMiniMapOrientation(this.value)">
+                            <option value="vehicle-up">Vehicle-up (map rotates)</option>
+                            <option value="north-up">North-up (map stays fixed)</option>
+                        </select>
                     </label>
                 </div>
                 <p>These overrides affect the 3D scene only and are saved on this device.</p>
@@ -1605,7 +1617,7 @@
                     <select id="trainGamepadDevice"></select>
                     <p id="trainGamepadStatus" role="status"></p>
                     <div class="gamepad-options">
-                        <label><input id="trainGamepadCruise" type="checkbox" checked> Cruise on release (all inputs)</label>
+                        <label><input id="trainGamepadCruise" type="checkbox"> Hold speed when controls are released (Cruise)</label>
                         <label><input id="trainGamepadVibration" type="checkbox"> Vibration</label>
                     </div>
                     <p id="trainGamepadHaptics"></p>
@@ -1841,7 +1853,7 @@
                 <div class="train-driving train-actions">
                     <button id="trainHorn" data-cab-action="horn" type="button" aria-keyshortcuts="H" title="Horn (H)">Horn <kbd>H</kbd></button>
                     <button id="trainDoors" data-cab-action="doors" type="button" aria-keyshortcuts="D" title="Doors (D)" aria-pressed="false">Open doors</button>
-                    <button id="trainCruise" data-cab-action="toggleCruise" type="button" aria-keyshortcuts="C" title="Cruise (C)" aria-pressed="true">Cruise on</button>
+                    <button id="trainCruise" data-cab-action="toggleCruise" type="button" aria-keyshortcuts="C" aria-label="Hold speed with Cruise" title="Switch between Coast and Cruise (C)" aria-pressed="false">Coast</button>
                     <button id="trainAutopilot" data-cab-action="autopilot" type="button" aria-pressed="false">Autopilot</button>
                     <button id="trainEmergency" data-cab-action="emergency" type="button" aria-keyshortcuts="E" title="Emergency brake (E)">Emergency brake <kbd>E</kbd></button>
                 </div>
@@ -1862,7 +1874,7 @@
                     <button id="world3dFree" type="button" aria-pressed="false" title="Drag to orbit the train">Orbit</button>
                     <button id="world3dZoomIn" type="button" aria-label="Zoom in">+</button>
                     <button id="world3dZoomOut" type="button" aria-label="Zoom out">−</button>
-                    <button id="world3dTerrain" type="button" aria-pressed="false" title="Toggle procedural rolling terrain">Terrain</button>
+                    <button id="world3dTerrain" type="button" aria-label="Terrain relief" aria-pressed="false" title="Flat ground; switch to terrain relief">Flat ground</button>
                     <button id="world3dData" type="button" title="Replace automatically loaded route imagery and scenery with a local OSM-derived GeoJSON extract">Scenery</button>
                     <button id="world3dScreens" type="button" aria-pressed="true" title="Hide or show the cab DMI and GPS displays" hidden>Screens</button>
                     <button id="world3dAssist" type="button" aria-pressed="false" title="Show accessible cab controls" hidden>Controls</button>
@@ -1883,7 +1895,7 @@
                     </label>
                     <button id="world3dMobileZoomOut" type="button" aria-label="Zoom out">−</button>
                     <button id="world3dMobileZoomIn" type="button" aria-label="Zoom in">+</button>
-                    <button id="world3dMobileTerrain" type="button" aria-pressed="false" title="Toggle procedural rolling terrain">Land</button>
+                    <button id="world3dMobileTerrain" type="button" aria-label="Terrain relief" aria-pressed="false" title="Flat ground; switch to terrain relief">Flat ground</button>
                     <button id="world3dMobileHudToggle" type="button" aria-pressed="true" title="Toggle physical dashboard displays">DMI</button>
                     <button id="world3dMobileAssist" type="button" aria-pressed="false" title="Show accessible touch controls">Drive</button>
                     <button id="world3dMobileBack" type="button">2D</button>
@@ -1893,8 +1905,10 @@
                     <label for="world3dQuickWeather">Weather
                         <select id="world3dQuickWeather" onchange="set3DEnvironmentWeather(this.value)">
                             <option value="live">Live</option><option value="clear">Clear</option>
-                            <option value="cloudy">Cloudy</option><option value="rain">Rain</option>
-                            <option value="snow">Snow</option><option value="fog">Fog</option>
+                            <option value="partly-cloudy">Partly cloudy</option><option value="cloudy">Cloudy</option>
+                            <option value="overcast">Overcast</option><option value="light-rain">Light rain</option>
+                            <option value="rain">Rain</option><option value="thunderstorm">Thunderstorm</option>
+                            <option value="snow">Snow</option><option value="fog">Fog</option><option value="haze">Haze</option>
                         </select>
                     </label>
                     <label for="world3dQuickDistance">View distance
@@ -1966,7 +1980,8 @@
                     <div class="world3d-cab-title">NAVIGATION <span id="world3dCabSchedule">On time</span></div>
                     <div class="world3d-cab-gps" data-cab-display>
                         <div class="world3d-cab-minimap-frame">
-                            <div id="world3dCabMiniMap" class="world3d-cab-minimap" aria-label="Vehicle-up minimap"></div>
+                            <div id="world3dCabMiniMap" class="world3d-cab-minimap" aria-label="Cab minimap"></div>
+                            <button id="world3dMiniMapCompass" type="button" aria-label="Lock minimap north-up" aria-pressed="false" title="Vehicle-up: switch to North-up"><span id="world3dMiniMapCompassNeedle" aria-hidden="true">▲</span></button>
                             <div class="world3d-minimap-zoom" role="group" aria-label="Minimap zoom">
                                 <button id="world3dMiniMapZoomIn" type="button" aria-label="Zoom minimap in">+</button>
                                 <button id="world3dMiniMapZoomOut" type="button" aria-label="Zoom minimap out">−</button>

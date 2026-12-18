@@ -7,6 +7,7 @@ import { pointInPolygon } from './geoScenery.js';
 import { createTreeModels, SPECIES, TREE_SPECIES } from './treeModels.js';
 import { createHillField } from './hills.js';
 import { createTerrainField, normalizeGrassPattern, normalizeTerrainDetail, shapeCoastline, TERRAIN_UPDATE_METRES } from './terrain.js';
+import { weatherVisuals, WORLD_WEATHER_LABELS } from './worldWeather.js';
 import { createSurfaceDetails } from './surfaceDetails.js';
 import { showWorldNotice } from './worldNotices.js';
 import { createCabControls } from './cabControls.js';
@@ -77,9 +78,8 @@ export function resolveEnvironmentDate(date, longitude, setting = {}) {
 }
 
 export function resolveEnvironmentWeather(automaticCondition, setting = {}) {
-	const labels = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', snow: 'Snow', fog: 'Fog' };
 	return setting.weather && setting.weather !== 'live'
-		? labels[setting.weather] || setting.weather
+		? WORLD_WEATHER_LABELS[setting.weather] || setting.weather
 		: automaticCondition;
 }
 
@@ -102,7 +102,7 @@ export function sunsetStrength(elevation, overcast = false) {
 export function heightFogDensity(weatherKey, lowSun = 0, underground = false) {
 	if (underground) return 0;
 	const weather = String(weatherKey || '');
-	const base = /fog|mist|haze/i.test(weather) ? 0.0035
+	const base = /fog|mist/i.test(weather) ? 0.0035 : /haze/i.test(weather) ? 0.0017
 		: /rain|drizzle|shower|thunder|storm|cloud|overcast|snow/i.test(weather) ? 0.0012 : 0.0004;
 	return base + Math.max(0, Math.min(1, lowSun)) * 0.0009;
 }
@@ -150,7 +150,11 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		sunset: { value: 0 },
 		sunsetOrange: { value: new THREE.Color(0xff7a32) },
 		sunsetPink: { value: new THREE.Color(0xe98aa6) },
-		glowIntensity: { value: 0 }
+		glowIntensity: { value: 0 },
+		cloudCover: { value: 0.22 },
+		cloudDrift: { value: 0 },
+		cloudDetail: { value: 1 },
+		cloudLight: { value: 1 }
 	};
 	// Gradient sky with a warm sunrise/sunset band hugging the horizon near the sun and a wide soft glow.
 	const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), new THREE.ShaderMaterial({
@@ -158,7 +162,19 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		vertexShader: 'varying vec3 vDirection; void main(){ vDirection=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
 		fragmentShader: `uniform vec3 zenith; uniform vec3 horizon; uniform vec3 sunDirection; uniform float sunIntensity;
 			uniform float sunset; uniform vec3 sunsetOrange; uniform vec3 sunsetPink; uniform float glowIntensity;
+			uniform float cloudCover, cloudDrift, cloudDetail, cloudLight;
 			varying vec3 vDirection;
+			float cloudHash(vec2 p) {
+				p = fract(p * vec2(0.1031, 0.1030));
+				p += dot(p, p.yx + 33.33);
+				return fract((p.x + p.y) * p.x);
+			}
+			float cloudNoise(vec2 p) {
+				vec2 i=floor(p), f=fract(p);
+				f=f*f*(3.0-2.0*f);
+				return mix(mix(cloudHash(i),cloudHash(i+vec2(1,0)),f.x),
+					mix(cloudHash(i+vec2(0,1)),cloudHash(i+1.0),f.x),f.y);
+			}
 			void main(){
 				vec3 d=normalize(vDirection);
 				vec3 s=normalize(sunDirection);
@@ -170,6 +186,20 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 				color=mix(color,warm,clamp(band,0.0,0.92));
 				color+=vec3(1.0,0.7,0.42)*pow(facing,8.0)*glowIntensity;
 				color+=vec3(1.0,0.83,0.55)*pow(facing,384.0)*sunIntensity;
+				if (d.y > 0.025) {
+					vec2 p=d.xz/(d.y+0.20)*3.2+vec2(cloudDrift,cloudDrift*0.27);
+					float broad=cloudNoise(p);
+					float body=broad*0.63+cloudNoise(p*2.35+13.0)*0.27;
+					if (cloudDetail > 0.8) body+=cloudNoise(p*5.7-8.0)*0.10;
+					else body+=0.05;
+					float edge=mix(0.79,0.20,cloudCover);
+					float opacity=smoothstep(edge,edge+0.16,body);
+					float wisps=smoothstep(0.53,0.84,cloudNoise(p*vec2(0.65,1.8)+26.0))*0.27*cloudCover;
+					float lightEdge=clamp(0.60+facing*0.25+(broad-body),0.0,1.0);
+					vec3 cloud=mix(vec3(0.17,0.21,0.27),vec3(0.94,0.96,1.0),lightEdge*cloudLight);
+					cloud=mix(cloud,warm,sunset*facing*0.44);
+					color=mix(color,cloud,max(opacity,wisps)*smoothstep(0.025,0.16,d.y)*cloudLight);
+				}
 				gl_FragColor=vec4(color,1.0);
 				#include <tonemapping_fragment>
 				#include <colorspace_fragment>
@@ -244,55 +274,6 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	scene.add(moon);
 	const mountains = createMountainRange(THREE);
 	scene.add(mountains.mesh);
-	// Stylized low-poly cloud puffs drifting slowly around the camera.
-	const cloudGeometry = new THREE.IcosahedronGeometry(1, 0);
-	const cloudMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x97a2ac, flatShading: true, fog: false, transparent: true, opacity: 0.94, depthWrite: false });
-	const cloudUnderside = { value: new THREE.Color(0, 0, 0) };
-	// Downward-facing facets pick up a warm gold glow while the sun is low.
-	cloudMaterial.onBeforeCompile = shader => {
-		shader.uniforms.uCloudUnderside = cloudUnderside;
-		shader.fragmentShader = shader.fragmentShader
-			.replace('#include <common>', '#include <common>\nuniform vec3 uCloudUnderside;')
-			.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-	vec3 cloudWorldNormal = inverseTransformDirection( normal, viewMatrix );
-	totalEmissiveRadiance += uCloudUnderside * smoothstep( 0.25, -0.65, cloudWorldNormal.y );`);
-	};
-	cloudMaterial.customProgramCacheKey = () => 'transport-cloud-underside';
-	const cloudLayer = new THREE.Group();
-	let cloudSeed = 71;
-	const cloudRandom = () => {
-		cloudSeed = (Math.imul(cloudSeed, 1664525) + 1013904223) >>> 0;
-		return cloudSeed / 4294967296;
-	};
-	const cloudPuffs = [];
-	for (let cluster = 0; cluster < 14; cluster++) {
-		const angle = cloudRandom() * Math.PI * 2;
-		const radius = 620 + cloudRandom() * 660;
-		const centerX = Math.cos(angle) * radius;
-		const centerZ = Math.sin(angle) * radius;
-		const centerY = 250 + cloudRandom() * 140;
-		const puffCount = 3 + Math.floor(cloudRandom() * 3);
-		for (let puff = 0; puff < puffCount; puff++) {
-			cloudPuffs.push({
-				x: centerX + (cloudRandom() - 0.5) * 130,
-				y: centerY + (cloudRandom() - 0.5) * 12,
-				z: centerZ + (cloudRandom() - 0.5) * 85,
-				size: 18 + cloudRandom() * 26
-			});
-		}
-	}
-	const clouds = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, cloudPuffs.length);
-	cloudPuffs.forEach((puff, index) => {
-		clouds.setMatrixAt(index, new THREE.Matrix4().compose(
-			new THREE.Vector3(puff.x, puff.y, puff.z),
-			new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), puff.x),
-			new THREE.Vector3(puff.size * 1.9, puff.size * 0.62, puff.size * 1.25)
-		));
-	});
-	clouds.instanceMatrix.needsUpdate = true;
-	clouds.frustumCulled = false;
-	cloudLayer.add(clouds);
-	scene.add(cloudLayer);
 	const ambient = new THREE.HemisphereLight(0xdfeeff, 0x7c8d52, 1.4);
 	scene.add(ambient);
 	const sun = new THREE.DirectionalLight(0xffe2a8, 2.2);
@@ -446,7 +427,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		water: new THREE.MeshStandardMaterial({ color: 0x327487, roughness: 0.26, side: THREE.DoubleSide }),
 		ocean: new THREE.MeshStandardMaterial({ color: 0x16465b, roughness: 0.2 }),
 		farmland: new THREE.MeshLambertMaterial({ color: 0xbfa75e, side: THREE.DoubleSide }),
-		cropland: new THREE.MeshLambertMaterial({ color: 0x7da649 }),
+		cropland: new THREE.MeshLambertMaterial({ color: 0x7da649, side: THREE.DoubleSide }),
 		furrow: new THREE.MeshLambertMaterial({ color: 0x97854e }),
 		hill: new THREE.MeshLambertMaterial({ color: 0x6f9c59, flatShading: true }),
 		terrain: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
@@ -458,6 +439,8 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	const surfaceDetails = createSurfaceDetails(THREE);
 	surfaceDetails.patch(materials.grass, 'grass');
 	surfaceDetails.patch(materials.terrain, 'terrain');
+	surfaceDetails.patch(materials.farmland, 'soil');
+	surfaceDetails.patch(materials.cropland, 'crop');
 	surfaceDetails.patch(materials.water, 'water');
 	surfaceDetails.patch(materials.ocean, 'ocean');
 	// Shared shader patches: valley height fog with a sun-side tint, plus wind sway for plants.
@@ -555,7 +538,9 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		[3.5, 0.07, 0.05, 0, 0.3, 0], [3.5, 0.07, 0.05, 0, 0.62, 0], [3.5, 0.07, 0.05, 0, 0.95, 0], [3.5, 0.07, 0.05, 0, 1.2, 0],
 		[3.6, 0.07, 0.05, 0, 0.75, 0, 0.252]
 	]);
-	const sharedSceneryGeometries = [unitBox, shrubGeometry, fencePostGeometry, fenceRailGeometry, gateGeometry];
+	const wellRim = new THREE.TorusGeometry(0.94, 0.21, 6, 14).rotateX(-Math.PI / 2).translate(0, 0.50, 0);
+	const wellShaft = new THREE.CylinderGeometry(0.74, 0.74, 0.12, 14).translate(0, 0.27, 0);
+	const sharedSceneryGeometries = [unitBox, shrubGeometry, fencePostGeometry, fenceRailGeometry, gateGeometry, wellRim, wellShaft];
 	const yAxis = new THREE.Vector3(0, 1, 0);
 	const xAxis = new THREE.Vector3(1, 0, 0);
 	const zAxis = new THREE.Vector3(0, 0, 1);
@@ -653,6 +638,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	let pointer = null;
 	const frameReady = createFramePacer();
 	let weatherKey = '';
+	let atmosphere = weatherVisuals(weatherKey);
 	let environmentTime = 0;
 	let groundOpeningCount = 0;
 	let snowDepth = 0;
@@ -682,7 +668,6 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	const skyColor = new THREE.Color();
 	const warmHorizon = new THREE.Color();
 	const sunsetSunColour = new THREE.Color(0xff9a5c);
-	const cloudWarm = new THREE.Color();
 	const sunDirection = new THREE.Vector3(0, 1, 0);
 	const moonDirection = new THREE.Vector3();
 	const starMatrix = new THREE.Matrix3();
@@ -694,7 +679,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	let cameraPoseReady = false;
 	let tunnelBlend = 0;
 	const precipGeometry = new THREE.BufferGeometry();
-	const precipPositions = new Float32Array(500 * 3);
+	const precipPositions = new Float32Array(700 * 3);
 	for (let i = 0; i < precipPositions.length; i += 3) {
 		precipPositions[i] = Math.sin(i * 19.7) * 42;
 		precipPositions[i + 1] = (i * 13.7) % 35;
@@ -768,8 +753,6 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			sun.shadow.map?.dispose();
 			sun.shadow.map = null;
 		}
-		const precipitationDetail = graphics.sceneDetail;
-		precipGeometry.setDrawRange(0, Math.round(500 * precipitationDetail));
 		grassTexture.anisotropy = Math.min(graphics.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
 		satelliteTexture && (satelliteTexture.anisotropy = grassTexture.anisotropy);
 		if (!graphics.postProcessing) releasePostProcessing();
@@ -1425,10 +1408,16 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 	function* addMappedFeatures(group, kits) {
 		if (!geoScenery) return;
 		let mappedCount = 0;
+		let mappedFields = 0;
 		const mappedRoads = [];
 		const mappedWaterways = [];
+		const wells = [], farmSites = [];
 		for (const record of geoScenery.records) {
 			yield;
+			if (record.well && wells.length < 48) {
+				const projected = local(record.well, origin);
+				if (Math.hypot(projected.x, projected.z) < corridorAhead() + 200) wells.push(record.well);
+			}
 			for (const line of record.lines) {
 				const waterway = !!record.waterwayType;
 				const parts = waterway ? mappedWaterways : mappedRoads;
@@ -1455,7 +1444,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			}
 			const kind = record.categories.includes('building') ? 'building'
 				: record.categories.includes('water') ? 'water'
-					: record.categories.includes('farmland') ? 'farmland' : null;
+					: record.categories.includes('farmland') ? 'cropland' : null;
 			if (!kind || (kind === 'building' && graphics.buildingMode === 'off')) continue;
 			for (const polygon of record.polygons) {
 				const coords = polygon.outer.map(point => local(point, origin));
@@ -1466,6 +1455,8 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 				}
 				const range = corridorAhead() + 200;
 				if (minX > range || maxX < -range || minZ > range || maxZ < -range) continue;
+				if (kind === 'cropland' && farmSites.length < 32 && Math.min(maxX - minX, maxZ - minZ) > 18 &&
+					(featureSeed(polygon.outer[0]) >>> 0) % 4 === 0) farmSites.push(polygon);
 				if (kind === 'building') {
 					let start = Infinity, end = -Infinity, nearTrack = false;
 					for (const point of polygon.outer) {
@@ -1517,11 +1508,12 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 					shape.holes.push(path);
 				}
 				let geometry = new THREE.ShapeGeometry(shape);
-				if (terrainStyle && kind === 'water') {
+				if (terrainStyle && (kind === 'water' || kind === 'cropland')) {
 					const source = geometry.toNonIndexed();
 					const positions = source.getAttribute('position');
 					const vertices = [];
-					const maxDivisions = Math.max(1, Math.min(16, Math.floor(Math.sqrt(8192 / (positions.count / 3)))));
+					const triangleBudget = kind === 'water' ? 8192 : 512;
+					const maxDivisions = Math.max(1, Math.min(16, Math.floor(Math.sqrt(triangleBudget / (positions.count / 3)))));
 					for (let i = 0; i < positions.count; i += 3) {
 						if (i % 48 === 0) yield;
 						const points = [0, 1, 2].map(n => ({ x: positions.getX(i + n), y: positions.getY(i + n) }));
@@ -1531,7 +1523,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 						const vertex = (u, v) => {
 							const x = points[0].x + (points[1].x - points[0].x) * u + (points[2].x - points[0].x) * v;
 							const y = points[0].y + (points[1].y - points[0].y) * u + (points[2].y - points[0].y) * v;
-							vertices.push(x, y, localGround(x, -y) + 1);
+							vertices.push(x, y, localGround(x, -y) + (kind === 'water' ? 1 : 0.026));
 						};
 						for (let row = 0; row < divisions; row++) {
 							for (let col = 0; col < divisions - row; col++) {
@@ -1553,22 +1545,23 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 				mesh.castShadow = false;
 				mesh.receiveShadow = true;
 				mesh.rotation.x = -Math.PI / 2;
-				const featureOffset = terrainStyle && polygon.outer.length
-					? terrainField.heightAtPoint(polygon.outer[Math.floor(polygon.outer.length / 2)]) - 0.12
-					: 0;
-				mesh.position.y = terrainStyle && kind === 'water' ? 0
-					: featureOffset + (kind === 'water' ? 0.01 : kind === 'farmland' ? 0.005 : 0);
-				mesh.userData.mappedFeature = kind;
+				mesh.position.y = terrainStyle ? 0 : kind === 'water' ? 0.01 : 0.005;
+				mesh.userData.mappedFeature = kind === 'cropland' ? 'farmland' : kind;
 				group.add(mesh);
 				mappedCount++;
+				if (kind === 'cropland') mappedFields++;
 			}
 		}
 		if (mappedRoads.length) addInstances(group, unitBox, materials.road, mappedRoads, true);
 		if (mappedWaterways.length) addInstances(group, unitBox, materials.water, mappedWaterways, true);
 		group.userData.mappedFeatureCount = mappedCount + mappedWaterways.length;
+		group.userData.mappedFieldCount = mappedFields;
 		group.userData.mappedRoadCount = mappedRoads.length;
 		group.userData.mappedWaterwayCount = mappedWaterways.length;
 		group.userData.mappedRoadPositions = mappedRoads.map(road => road.position);
+		group.userData.ruralBarriers = [...mappedRoads, ...mappedWaterways];
+		group.userData.wells = wells;
+		group.userData.farmSites = farmSites;
 	}
 
 	function updateSatelliteMapping() {
@@ -1791,6 +1784,46 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 
 	function* addFields(list, distance, boundaries) {
 		const parts = [[], []], furrows = [], teaRows = [];
+		const wells = [], grazingSites = [];
+		const barriers = scenery.userData.ruralBarriers || [];
+		const groundSite = (point, clearance, mapped = false) => {
+			const { x, z } = local(point, origin);
+			const projected = world.path.project(point);
+			if (oceanAt(point) || projected.error < clearance ||
+				barriers.some(({ position, scale }) => Math.hypot(x - position.x, z - position.z) < Math.hypot(scale.x, scale.z) / 2 + 2)) return null;
+			if (!mapped && geoScenery?.classify(point).categories.some(category => ['water', 'building', 'urban'].includes(category))) return null;
+			return { x, z, along: projected.distance, offset: projected.error };
+		};
+		const wellTransform = (point, mapped) => {
+			const site = groundSite(point, 12, mapped);
+			if (!site) return null;
+			const { x, z } = site;
+			return { position: new THREE.Vector3(x, localGround(x, z) + 0.12, z),
+				quaternion: yawQuaternion(0), scale: new THREE.Vector3(1, 1, 1) };
+		};
+		for (const point of scenery.userData.wells || []) {
+			yield;
+			const well = wellTransform(point, true);
+			if (well) wells.push(well);
+		}
+		scenery.userData.mappedWellCount = wells.length;
+		const addGrazingSite = point => {
+			const site = groundSite(point, 25);
+			if (!site || !themeAt(site.along).biome.livestock?.kinds.includes('cow')) return false;
+			grazingSites.push({ ...point, along: site.along, offset: site.offset, seed: featureSeed(point) });
+			return true;
+		};
+		for (const polygon of scenery.userData.farmSites || []) {
+			yield;
+			const anchor = polygon.outer[0];
+			const seed = featureSeed(anchor) >>> 0;
+			const bearing = seed % 360;
+			let placed = 0;
+			for (let i = 0; i < 12 && placed < 2 && grazingSites.length < 42; i++) {
+				const point = offsetPosition(anchor.lng, anchor.lat, bearing + i * 137.5, 6 + i * 2.8);
+				if (pointInPolygon(point, polygon) && addGrazingSite(point)) placed++;
+			}
+		}
 		for (const field of list) {
 			yield;
 			if (geoScenery?.classify(field).category) continue;
@@ -1803,6 +1836,22 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 				for (let row = -4; row <= 4; row++) {
 					const offset = new THREE.Vector3(row * 9, 0.035, 0).applyQuaternion(q);
 					furrows.push({ position: new THREE.Vector3(p.x, y, p.z).add(offset), quaternion: q, scale: new THREE.Vector3(0.35, 0.02, field.depth - 1) });
+				}
+			}
+			if (field.along >= distance - 200 && field.along <= distance + 900 && field.crop) {
+				const seed = featureSeed(field) >>> 0;
+				const edge = offsetPosition(field.lng, field.lat, field.bearing + 90, field.width * 0.4);
+				if (seed % 5 === 0 && wells.length < 56 &&
+					!(scenery.userData.wells || []).some(point => {
+						const other = local(point, edge);
+						return Math.hypot(other.x, other.z) < 70;
+					})) {
+					const well = wellTransform(edge);
+					if (well) wells.push(well);
+				}
+				if (seed % 4 === 0 && grazingSites.length < 41) {
+					addGrazingSite(edge);
+					addGrazingSite(offsetPosition(edge.lng, edge.lat, field.bearing, 5));
 				}
 			}
 			if (!field.boundary || field.along < distance - 200 || field.along > distance + 700) continue;
@@ -1823,6 +1872,10 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 		addInstances(scenery, unitBox, materials.cropland, parts[1], true);
 		addInstances(scenery, unitBox, materials.furrow, furrows, true);
 		addInstances(scenery, unitBox, materials.leaf, teaRows, true);
+		addInstances(scenery, wellRim, materials.stationColumn, wells, true);
+		addInstances(scenery, wellShaft, materials.dark, wells, true);
+		scenery.userData.illustrativeWellCount = wells.length - scenery.userData.mappedWellCount;
+		scenery.userData.grazingSites = grazingSites;
 	}
 
 	// Walls or fences about 9 m either side of the line, broken at crossings, cuttings and stations.
@@ -2252,7 +2305,8 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 				keepAnchor: keepRegionalAnchor,
 				stations: world.stations.filter(station => !world.isTunnelAt(station.distance)),
 				sparse: highSpeed || graphics.sceneDetail < 0.9, cache: actorCellCache,
-				animalDensity, peopleDensity, tier: actorTier(), near: distance
+				animalDensity, peopleDensity, tier: actorTier(), near: distance,
+				grazingSites: scenery?.userData.grazingSites
 			});
 			for (const actor of [...animals, ...people]) {
 				const p = local(actor, origin);
@@ -3039,8 +3093,10 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			updateCoast(nextTerrainCell);
 			const surfaceUniforms = surfaceDetails.uniforms;
 			surfaceUniforms.uSurfaceOrigin.value.set(originTerrain.x, originTerrain.z);
-			surfaceUniforms.uGrassDetail.value = (grassPattern === 'natural' ? 1 : grassPattern === 'soft' ? 0.35 : 0)
-				* theme.biome.groundCover.density * (terrainStyle || !satelliteTexture ? 1 : 0);
+			surfaceUniforms.uTerrainDetail.value = (grassPattern === 'natural' ? 1 : grassPattern === 'soft' ? 0.35 : 0)
+				* theme.biome.groundCover.density;
+			surfaceUniforms.uGrassDetail.value = satelliteTexture ? 0 : surfaceUniforms.uTerrainDetail.value;
+			surfaceUniforms.uGroundWetness.value = wetness;
 			underlay.position.y = terrainStyle ? (terrain.geometry.boundingBox?.min.y ?? 0) - 32 : -32;
 			if (terrainCenter && origin) {
 				const offset = local(terrainCenter, origin);
@@ -3085,6 +3141,7 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 				environmentTime = timestamp;
 				if (condition !== weatherKey) {
 					weatherKey = condition;
+					atmosphere = weatherVisuals(weatherKey);
 					showWorldNotice('world3dWeather', condition ? `Weather: ${condition}` : 'Weather unavailable');
 				}
 			}
@@ -3092,9 +3149,9 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			const elevation = Math.asin(Math.max(-1, Math.min(1, solar.up)));
 			const daylight = Math.max(0, Math.min(1, (elevation + 0.08) / 0.35));
 			sun.castShadow = shadows && tunnelBlend < 1 && daylight > 0;
-			const overcast = /rain|drizzle|thunder|cloud|snow|fog|mist/i.test(weatherKey || '');
+			const overcast = atmosphere.cover >= 0.65;
 			const shelter = tunnelBlend;
-			const intensity = daylight * (overcast ? 0.48 : 1);
+			const intensity = daylight * atmosphere.sun;
 			ambient.intensity = THREE.MathUtils.lerp(0.16 + intensity * 1.25, 0.2, shelter);
 			const sunset = sunsetStrength(elevation, overcast);
 			const warmLight = 0.2 + 0.8 * Math.min(1, daylight * 2.5);
@@ -3108,8 +3165,8 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			skyColor.lerp(warmHorizon.setHex(0xf2a66e).multiplyScalar(warmLight), sunset * 0.35);
 			scene.background.copy(skyColor);
 			scene.fog.color.copy(skyColor).lerp(scratchColour.setHex(0x131b1c), shelter);
-			scene.fog.near = THREE.MathUtils.lerp(overcast ? Math.min(260, graphics.fogNear) : graphics.fogNear, 80, shelter);
-			scene.fog.far = THREE.MathUtils.lerp(overcast ? Math.min(850, graphics.fogFar) : graphics.fogFar, 620, shelter);
+			scene.fog.near = THREE.MathUtils.lerp(Math.min(atmosphere.visibility * 0.31, graphics.fogNear), 80, shelter);
+			scene.fog.far = THREE.MathUtils.lerp(Math.min(atmosphere.visibility, graphics.fogFar), 620, shelter);
 			skyUniforms.zenith.value.setHex(overcast ? biomeSky.overcastZenith : biomeSky.zenith).multiplyScalar(0.03 + daylight * 0.97);
 			skyUniforms.horizon.value.copy(skyColor);
 			skyUniforms.sunDirection.value.copy(sunDirection);
@@ -3167,17 +3224,19 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 				light.color.setHex(fixture.colour);
 				light.userData.distance = fixture.along;
 			}
-			precipitation.visible = shelter < 1 && /rain|drizzle|thunder|snow/i.test(weatherKey || '');
+			precipitation.visible = shelter < 1 && atmosphere.precipitation > 0 && !reducedMotion.matches;
+			const particleCount = Math.min(precipGeometry.attributes.position.count, Math.round(500 * graphics.sceneDetail * atmosphere.precipitation));
+			precipGeometry.setDrawRange(0, particleCount);
 			precipitation.material.opacity = 0.7 * (1 - shelter);
 			const isSnow = /snow/i.test(weatherKey || '');
 			precipitation.material.size = isSnow ? 0.45 : 0.18;
 			const positions = precipGeometry.attributes.position.array;
-			const fallSpeed = isSnow ? 0.018 : 0.055;
-			for (let i = 1; i < positions.length; i += 3) {
+			const fallSpeed = isSnow ? 0.018 : 0.038 + 0.018 * atmosphere.precipitation;
+			for (let i = 1; precipitation.visible && i < particleCount * 3; i += 3) {
 				positions[i] -= fallSpeed * Math.max(16.7, timestamp - lastTimestamp);
 				if (positions[i] < -4) positions[i] = 34 + ((i * 7.13) % 12);
 			}
-			precipGeometry.attributes.position.needsUpdate = true;
+			if (precipitation.visible) precipGeometry.attributes.position.needsUpdate = true;
 			precipitation.position.set(vehicle.x, vehicle.y, vehicle.z);
 			const snowMode = environment.snowCover || 'auto';
 			if (snowMode === 'off') snowDepth = 0;
@@ -3192,13 +3251,10 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			terrainSnow.visible = terrainStyle && snowDepth > 0;
 			groundSnow.position.y = -0.085 + snowDepth * 0.045;
 			terrainSnow.position.y = 0.035 + snowDepth * 0.045;
-			cloudLayer.visible = true;
-			cloudLayer.rotation.y += deltaSeconds * 0.004;
-			const cloudLight = 0.08 + daylight * 0.92;
-			cloudMaterial.color.setHex(overcast ? 0xb6c0c6 : 0xffffff).multiplyScalar(cloudLight);
-			cloudMaterial.emissive.setHex(overcast ? 0x59646b : 0x97a2ac).multiplyScalar(0.06 + daylight * 0.94)
-				.lerp(cloudWarm.setHex(0xffb07a).multiplyScalar(warmLight), sunset * 0.6);
-			cloudUnderside.value.setRGB(1, 0.62, 0.3).multiplyScalar(sunset * Math.min(1, daylight * 3) * (overcast ? 0.3 : 0.85));
+			skyUniforms.cloudCover.value = atmosphere.cover;
+			skyUniforms.cloudDetail.value = highSpeed ? 0 : graphics.sceneDetail;
+			skyUniforms.cloudLight.value = daylight * (0.65 + 0.35 * atmosphere.sun);
+			if (!reducedMotion.matches) skyUniforms.cloudDrift.value += deltaSeconds * 0.025 * (1.1 - atmosphere.sun);
 			effectsTime += deltaSeconds;
 			const effectUniforms = effects.uniforms;
 			effectUniforms.uTime.value = effectsTime;
@@ -3274,8 +3330,6 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			if (mode === 'cab') fitCabFrame();
 			cameraPoseReady = true;
 			sky.position.copy(camera.position);
-			cloudLayer.position.x = camera.position.x;
-			cloudLayer.position.z = camera.position.z;
 			const starFade = Math.max(0, Math.min(1, 1 - daylight / 0.1)) * (overcast ? 0.15 : 1);
 			stars.visible = starFade > 0.01;
 			if (stars.visible) {
@@ -3647,7 +3701,11 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			satelliteTiles: satelliteScenery?.loaded || 0,
 			stationMeshCount: scenery?.children.filter(child => Number.isInteger(child.userData.stationIndex))
 				.reduce((count, station) => count + station.children.filter(child => child.isMesh).length, 0) || 0,
-			mappedFeatures: scenery?.userData.mappedFeatureCount || 0 }; },
+			mappedFeatures: scenery?.userData.mappedFeatureCount || 0,
+			mappedFields: scenery?.userData.mappedFieldCount || 0,
+			mappedWells: scenery?.userData.mappedWellCount || 0,
+			illustrativeWells: scenery?.userData.illustrativeWellCount || 0,
+			cattle: actorMeshes.cow.count }; },
 		dispose() {
 			disposed = true;
 			streaming.clear();
@@ -3673,9 +3731,6 @@ export function createWorldView(THREE, container, state, onError, cabActions, is
 			cabControls.dispose();
 			sky.geometry.dispose();
 			sky.material.dispose();
-			clouds.dispose();
-			cloudGeometry.dispose();
-			cloudMaterial.dispose();
 			cab.traverse(object => object.geometry?.dispose());
 			precipGeometry.dispose();
 			precipitation.material.dispose();

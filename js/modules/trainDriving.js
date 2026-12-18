@@ -53,12 +53,13 @@ export function trainStep(control, dt, { accel, decel, drag, emergency, locked, 
 			reason = 'Station braking';
 		}
 	}
-	let next = demand ? speed + demand * (demand > 0 ? accel : decel) * dt
+	let next = demand > 0 ? speed + demand * accel * dt
+		: demand < 0 ? speed - Math.min(9.81, -demand * decel + drag) * dt
 		: control.cruiseSpeed !== null ? Math.min(speed, control.cruiseSpeed / 3.6) : speed - drag * dt;
 	let assistance = next > limit ? reason : '';
 	next = Math.max(0, Math.min(next, Math.max(limit, speed - decel * dt)));
 	if (emergency) {
-		next = Math.max(0, speed - Math.min(9.81, Math.max(accel * 1.2, decel)) * dt);
+		next = Math.max(0, speed - Math.min(9.81, Math.max(accel, decel) * 1.2 + drag) * dt);
 		assistance = 'Emergency stop';
 	} else if (locked) {
 		next = 0;
@@ -71,7 +72,7 @@ export function trainStep(control, dt, { accel, decel, drag, emergency, locked, 
 		speed: Math.min(control.maxSpeed, next * 3.6), distance: Math.min(distance, assist?.stop ?? Infinity),
 		limit: emergency || locked ? 0 : Math.min(control.maxSpeed, limit * 3.6), assistance,
 		power: Math.min(100, Math.max(0, acceleration / accel * 100)),
-		brake: emergency ? 100 : Math.min(100, Math.max(0, -acceleration / decel * 100)) *
+		brake: emergency ? 100 : Math.min(100, Math.max(0, (-acceleration - (demand < 0 ? drag : 0)) / decel * 100)) *
 			(demand < 0 || assistance ? 1 : 0),
 		powered: next > speed || (next > 0 && next === speed && (demand > 0 || control.cruiseSpeed !== null))
 	};

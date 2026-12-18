@@ -16,7 +16,7 @@ const MAX_QUEUE = 3;
 const KM_TO_MILES = 0.621371;
 
 const ROLES = {
-	train: { role: 'driver', vehicle: 'train', service: 'service', departCrew: 'Crew, doors to automatic and cross-check.', arriveCrew: 'Crew, doors to manual.' },
+	train: { role: 'driver', vehicle: 'train', service: 'train service', departCrew: 'Please stand clear of the doors.', arriveCrew: 'Please mind the gap when leaving the train.' },
 	hyperloop: { role: 'pod operator', vehicle: 'pod', service: 'hyperloop service', departCrew: 'Crew, seal the pod and cross-check.', arriveCrew: 'Crew, prepare to release the pod doors.' },
 	flight: { role: 'captain', vehicle: 'aircraft', service: 'flight', departCrew: 'Cabin crew, arm doors and cross-check.', arriveCrew: 'Cabin crew, disarm doors and cross-check.' },
 	helicopter: { role: 'pilot', vehicle: 'helicopter', service: 'flight', departCrew: 'Crew, doors secured and cross-check.', arriveCrew: 'Crew, prepare for landing.' },
@@ -381,7 +381,7 @@ export function beginJourney({ mode, topSpeed }) {
 		return;
 	}
 
-	const lines = [`${greeting()}, ladies and gentlemen, this is your ${role.role} speaking.`];
+	const lines = [`${greeting()}. This is your ${role.role}.`];
 	if (looping) {
 		lines.push(`Welcome aboard this circular ${role.service} from ${origin}${intermediate.length ? `, calling at ${joinList(intermediate.slice(0, 4))}` : ''}, and returning to ${origin}.`);
 	} else {
@@ -396,9 +396,8 @@ export function beginJourney({ mode, topSpeed }) {
 			? `The full journey covers ${spokenDistance(totalKm)}.`
 			: `Our journey covers ${spokenDistance(totalKm)}, and we expect to arrive in ${destination} at around ${clockIn(totalSec)}, a journey time of ${duration}.`);
 	}
-	if (journey.topSpeed >= 30) lines.push(`Our top speed today will be ${spokenSpeed(journey.topSpeed)}.`);
 	if (weather) lines.push(`The weather here in ${origin} is ${weather}.`);
-	lines.push(role.departCrew, 'Please sit back, relax, and enjoy the journey.');
+	lines.push(role.departCrew);
 	say(lines.join(' '), { ttlMs: 90000 });
 }
 
@@ -438,10 +437,11 @@ export function announceApproach(targetIndex) {
 	}
 	const weather = weatherPhrase(state.weatherCardState?.nextWeatherData, name);
 	const lines = [
-		`Ladies and gentlemen, we will shortly be arriving at ${name}${isFinal ? ', our final destination' : ''}.`,
+		`We will shortly arrive at ${name}${isFinal ? ', our final stop' : ''}.`,
 		weather ? `The current weather in ${name} is ${weather}.` : '',
 		isFinal ? 'Please make sure you have all your belongings with you.' : 'If you are leaving us here, please make sure you have all your belongings with you.',
-		`${role.arriveCrew.split(',')[0]}, prepare for arrival.`
+		journey.mode === 'train' ? 'Please wait until the train has stopped before moving to the doors.'
+			: `${role.arriveCrew.split(',')[0]}, prepare for arrival.`
 	];
 	say(lines.filter(Boolean).join(' '), { ttlMs: 40000 });
 }
@@ -464,19 +464,17 @@ export function announceArrival(index, { dwellSec = 0, semiAuto = false, loopRet
 
 	if (isFinal) {
 		const weather = weatherPhrase(state.weatherCardState?.currentWeatherData, name);
-		const covered = state.totalDistanceCovered || distanceBetween(0, lastIndex());
 		say([
-			`Ladies and gentlemen, welcome to ${name}, our final destination.`,
+			`We have arrived at ${name}, our final stop.`,
 			role.arriveCrew,
 			`The local time is ${clockIn()}${weather ? `, and it is ${weather}` : ''}.`,
-			covered > 0 ? `We covered ${spokenDistance(covered)} together today.` : '',
-			`On behalf of the entire crew, thank you for travelling with us. We hope to see you again soon.`
+			'Thank you for travelling with us.'
 		].filter(Boolean).join(' '), { ttlMs: 90000, interrupt: true });
 		return;
 	}
 
 	const lines = [
-		loopReturn ? `Ladies and gentlemen, we have completed the circuit and are back at ${name}.` : `Ladies and gentlemen, welcome to ${name}.`,
+		loopReturn ? `We have completed the circuit and returned to ${name}.` : `We have arrived at ${name}.`,
 		role.arriveCrew
 	];
 	if (next > 0) {
@@ -494,7 +492,7 @@ export function announceCruise(speedKmh, remainingKm) {
 	if (!role || journey.cruiseAnnounced || top < 60 || remainingKm < 5) return;
 	if (speedKmh < top * 0.97) return;
 	journey.cruiseAnnounced = true;
-	say(`Ladies and gentlemen, we have now reached our cruising speed of ${spokenSpeed(top)}.`, { priority: PRIORITY.info, ttlMs: 15000 });
+	say(`We are now cruising at ${spokenSpeed(speedKmh)}.`, { priority: PRIORITY.info, ttlMs: 15000 });
 }
 
 export function setJourneyContext({ mode, topSpeed } = {}) {

@@ -206,7 +206,7 @@ export function pollTrainGamepad(enabled) {
 
 export function syncCruiseSetting() {
 	const checkbox = ui('Cruise');
-	if (checkbox) checkbox.checked = state.manualControlState.cruiseEnabled !== false;
+	if (checkbox) checkbox.checked = state.manualControlState.cruiseEnabled;
 }
 
 function saveSettings() {

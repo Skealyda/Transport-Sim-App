@@ -69,7 +69,12 @@ async function exercise(viewport) {
 		await page.mouse.down();
 		await page.waitForFunction(() => window.state.manualControlState.currentSpeed > 3);
 		await page.mouse.up();
+		assert.equal(await page.evaluate(() => window.state.manualControlState.cruiseSpeed), null, 'new drivers default to Coast');
+		const releasedAt = await page.evaluate(() => window.state.manualControlState.currentSpeed);
+		await page.waitForFunction(speed => window.state.manualControlState.currentSpeed < speed, releasedAt);
+		await page.keyboard.press('c');
 		const held = await page.evaluate(() => window.state.manualControlState.cruiseSpeed);
+		assert.ok(held > 0, 'explicit Cruise captures the current speed');
 		await page.waitForTimeout(300);
 		assert.equal(await page.evaluate(() => window.state.manualControlState.currentSpeed), held);
 		await page.locator('#trainDoors').click();

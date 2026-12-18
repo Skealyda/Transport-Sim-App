@@ -99,12 +99,12 @@ function showSceneryStatus() {
 	const features = scenerySource === 'downloaded' ? 'downloaded map features' : 'mapped features';
 	const fallback = regional ? 'regional atlas landscape' : 'illustrative scenery active';
 	showWorldNotice('world3dStatus', terrainMode
-		? `${elevationActive ? realElevation ? 'Real elevation' : 'Mapped elevation' : 'Procedural terrain'}${geoScenery ? ` · ${features} nearby` : regional ? ` · ${fallback}` : ''}`
+		? `Terrain relief · ${elevationActive ? realElevation ? 'Real elevation' : 'Coarse mapped elevation' : 'Procedural relief'}${geoScenery ? ` · ${features} nearby` : regional ? ` · ${fallback}` : ''}`
 		: geoScenery || satelliteScenery
-		? `${satelliteScenery ? 'Satellite ground' : ''}${geoScenery ? `${satelliteScenery ? ' · ' : ''}${features} along route` : ' · mapped structures unavailable'}`
-		: `Loading route geography · ${fallback}`);
+		? `Flat ground · ${satelliteScenery ? 'Satellite imagery' : 'Simulated surface'}${geoScenery ? ` · ${features} along route` : ' · mapped structures unavailable'}`
+		: `Flat ground · ${fallback}`);
 	status.title = terrainMode
-		? 'Real elevation (Terrain Tiles, or Open-Meteo where tiles are missing) shapes the land, track grades and G-force when enabled. Otherwise relief is procedural. Select Terrain again for flat imagery.'
+		? 'Terrain relief shows shaped ground. It uses mapped heights where available and simulated relief elsewhere. Select Flat ground for satellite imagery where available.'
 		: geoScenery || satelliteScenery
 		? 'Route imagery and OpenStreetMap-derived features are used where available, including map tiles downloaded for saved routes; uncovered areas use the regional atlas or procedural scenery.'
 		: 'Route geography loads automatically when available. Use Scenery to replace it with a local OSM-derived GeoJSON extract.';
@@ -282,7 +282,10 @@ function startGeographyStreaming(request, route) {
 function setTerrainStyle(enabled) {
 	view?.setTerrainStyle(enabled);
 	for (const id of ['world3dTerrain', 'world3dMobileTerrain']) {
-		document.getElementById(id)?.setAttribute('aria-pressed', String(enabled));
+		const button = document.getElementById(id);
+		button.setAttribute('aria-pressed', String(enabled));
+		button.textContent = enabled ? 'Terrain relief' : 'Flat ground';
+		button.title = enabled ? 'Shaped ground; switch to flat ground' : 'Flat ground; switch to terrain relief';
 	}
 	showSceneryStatus();
 }
@@ -465,6 +468,9 @@ export function initWorld3DControls() {
 	document.getElementById('world3dMobileZoomOut').onclick = () => view?.zoom(false);
 	document.getElementById('world3dMiniMapZoomIn').onclick = () => window.set3DMiniMapZoom((miniMap?.getStats().zoom ?? 15) + 1);
 	document.getElementById('world3dMiniMapZoomOut').onclick = () => window.set3DMiniMapZoom((miniMap?.getStats().zoom ?? 15) - 1);
+	document.getElementById('world3dMiniMapCompass').onclick = () => window.set3DMiniMapOrientation(
+		state.world3dEnvironment.miniMapOrientation === 'north-up' ? 'vehicle-up' : 'north-up'
+	);
 	document.getElementById('world3dMobileBack').onclick = toggle3DMode;
 	const toggleControls = () => {
 		if (document.body.classList.toggle('world3d-controls-hidden')) releaseTrainInput();

@@ -10,6 +10,7 @@ export function normalizeCabMiniMapSettings(environment = {}) {
 	const zoom = Number(environment.miniMapZoom ?? 15);
 	return {
 		miniMapLayer: ['dark', 'light', 'current'].includes(environment.miniMapLayer) ? environment.miniMapLayer : 'dark',
-		miniMapZoom: Number.isFinite(zoom) ? Math.max(10, Math.min(18, zoom)) : 15
+		miniMapZoom: Number.isFinite(zoom) ? Math.max(10, Math.min(18, zoom)) : 15,
+		miniMapOrientation: environment.miniMapOrientation === 'north-up' ? 'north-up' : 'vehicle-up'
 	};
 }

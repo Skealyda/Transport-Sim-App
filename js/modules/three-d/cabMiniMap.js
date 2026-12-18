@@ -33,6 +33,7 @@ export function createCabMiniMap(target, state) {
 		view: new View({ center: [0, 0], zoom: 15, minZoom: 10, maxZoom: 18, rotation: 0, constrainRotation: false })
 	});
 	const notice = document.getElementById('world3dMiniMapStatus');
+	const compassNeedle = document.getElementById('world3dMiniMapCompassNeedle');
 	let baseSource = null, tileError = null, route = null, smooth = null, lastCenter = null;
 	const ownedSources = new globalThis.Map();
 	let settings = normalizeCabMiniMapSettings(state.world3dEnvironment);
@@ -76,7 +77,11 @@ export function createCabMiniMap(target, state) {
 				vehicle.getGeometry().setCoordinates(center);
 				map.getView().setCenter(center);
 			}
-			map.getView().setRotation(-heading);
+			const northUp = settings.miniMapOrientation === 'north-up';
+			const rotation = northUp ? 0 : -heading;
+			map.getView().setRotation(rotation);
+			arrow.setRotation(northUp ? heading : 0);
+			if (compassNeedle) compassNeedle.style.transform = `rotate(${rotation}rad)`;
 			vehicle.changed();
 		},
 		setVisible(visible) {

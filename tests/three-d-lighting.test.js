@@ -5,6 +5,7 @@ import { signLabel } from '../js/modules/three-d/trackside.js';
 import { createWorldRoute } from '../js/modules/three-d/worldRoute.js';
 import { createHeadlampPattern, headlampOptics, normalizeHeadlamp } from '../js/modules/three-d/headlamp.js';
 import { nearestTunnelLampDistances, resolveEnvironmentDate, resolveEnvironmentWeather, solarDirection, solarElevation, tunnelLampDistance, tunnelLightingBand } from '../js/modules/three-d/worldView.js';
+import { normalizeWorldWeather, weatherVisuals } from '../js/modules/three-d/worldWeather.js';
 
 it('uses UTC and route longitude for daytime and nighttime', () => {
 	const middayIndia = new Date('2025-03-20T06:30:00Z');
@@ -40,6 +41,18 @@ it('applies a route-local manual 3D time and explicit weather override', () => {
 	expect(solarElevation(date, 11, 78)).toBeGreaterThan(1);
 	expect(resolveEnvironmentWeather('Heavy Rain', { weather: 'clear' })).toBe('Clear');
 	expect(resolveEnvironmentWeather('Heavy Rain', { weather: 'live' })).toBe('Heavy Rain');
+});
+
+it('distinguishes expanded weather presets in coverage, illumination, rain and visibility', () => {
+	const profile = preset => weatherVisuals(resolveEnvironmentWeather(null, { weather: normalizeWorldWeather(preset) }));
+	expect(profile('partly-cloudy').cover).toBeGreaterThan(profile('clear').cover);
+	expect(profile('overcast').cover).toBeGreaterThan(profile('partly-cloudy').cover);
+	expect(profile('light-rain').precipitation).toBeGreaterThan(0);
+	expect(profile('light-rain').precipitation).toBeLessThan(profile('rain').precipitation);
+	expect(profile('thunderstorm').precipitation).toBeGreaterThan(profile('rain').precipitation);
+	expect(profile('thunderstorm').sun).toBeLessThan(profile('rain').sun);
+	expect(profile('haze').visibility).toBeGreaterThan(profile('fog').visibility);
+	expect(profile('haze').visibility).toBeLessThan(profile('clear').visibility);
 });
 
 it('keeps every visible light pool stable while local fill lamps swap outside their fade range', () => {

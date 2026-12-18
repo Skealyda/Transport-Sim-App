@@ -24,7 +24,7 @@ function activateEmergencyBraking(reason = "Emergency situation detected") {
 		console.error(`🚨 EMERGENCY BRAKING ACTIVATED: ${reason}`);
 
 		// Immediate passenger announcement
-		announceEmergency(reason);
+		announceEmergency();
 
 		// Force maximum safe deceleration
 		if (state.manualControlState) {
@@ -44,7 +44,7 @@ function activateEmergencyBraking(reason = "Emergency situation detected") {
 }
 
 // Passenger safety announcement system
-function announceEmergency(reason) {
+function announceEmergency() {
 	const now = Date.now();
 
 	// Prevent announcement spam (minimum 3 seconds between announcements)
@@ -52,13 +52,7 @@ function announceEmergency(reason) {
 
 	state.safetyState.lastEmergencyAnnouncement = now;
 
-	let announcementText;
-
-	if (state.safetyState.brakeFailureDetected) {
-		announcementText = "ATTENTION PASSENGERS: Emergency braking in progress. Please hold on securely and remain seated. We are applying all available braking systems to ensure your safety.";
-	} else {
-		announcementText = `ATTENTION PASSENGERS: Emergency braking has been activated due to ${reason}. Please hold on securely, remain seated, and prepare for deceleration. Your safety is our priority.`;
-	}
+	const announcementText = 'We are making an emergency stop. Please remain seated. If you are standing, hold on firmly.';
 
 	// Emergency announcement pre-empts everything else in the announcer queue.
 	announceSafety(announcementText);
@@ -185,10 +179,10 @@ function updatePassengerAlertLevel(level, reason) {
 			let announcement = "";
 			switch (level) {
 				case 1:
-					announcement = "ATTENTION PASSENGERS: Please be seated and hold on securely. We are adjusting our speed for your comfort.";
+					announcement = 'We are reducing speed. Please remain seated or hold on firmly.';
 					break;
 				case 2:
-					announcement = "ATTENTION PASSENGERS: Please remain seated and ensure all personal items are secure. We are experiencing some speed adjustments.";
+					announcement = 'Please remain seated and keep loose items secure.';
 					break;
 				case 3:
 					// Emergency level handled by activateEmergencyBraking
@@ -275,7 +269,7 @@ function clearEmergencyState() {
 	}
 
 	// Final passenger announcement
-	const safetyAnnouncement = "ATTENTION PASSENGERS: We have come to a complete stop safely. Thank you for your patience and cooperation. Please remain seated until further instructions.";
+	const safetyAnnouncement = 'We have stopped. Please remain seated and wait for further instructions.';
 	announceSafety(safetyAnnouncement, { interrupt: false });
 
 	console.log("✅ Emergency state cleared - Vehicle safely stopped");

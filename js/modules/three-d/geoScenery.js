@@ -111,6 +111,7 @@ function categoriesFor(properties) {
 	if (natural === 'sand') result.push('sand');
 	if (natural === 'heath') result.push('heath');
 	if (['farmland', 'farm', 'orchard', 'vineyard'].includes(landuse)) result.push('farmland');
+	if (value('man_made') === 'water_well') result.push('well');
 	if (['grass', 'meadow', 'recreation_ground'].includes(landuse) ||
 		natural === 'grassland') result.push('grass');
 	if (['residential', 'commercial', 'retail', 'industrial'].includes(landuse)) result.push('urban');
@@ -223,13 +224,16 @@ export function createGeoScenery(collection) {
 		const properties = feature.properties || {};
 		const categories = categoriesFor(properties);
 		const lines = categories.includes('road') || categories.includes('water') ? lineGeometry(feature.geometry) : [];
-		if ((!polygons.length && !lines.length) || !categories.length) return;
+		const well = categories.includes('well') && feature.geometry?.type === 'Point'
+			? Object.freeze(positionPoint(feature.geometry.coordinates, `Well ${index}`)) : null;
+		if ((!polygons.length && !lines.length && !well) || !categories.length) return;
 		const isBuilding = categories.includes('building');
 		records.push(Object.freeze({
 			id: feature.id ?? null,
 			categories: Object.freeze(categories),
 			polygons: Object.freeze(polygons),
 			lines: Object.freeze(lines),
+			well,
 			roadType: lines.length ? properties.highway : null,
 			waterwayType: lines.length && categories.includes('water') ? properties.waterway : null,
 			widthMetres: lines.length ? positiveNumber(properties.width, true) : null,

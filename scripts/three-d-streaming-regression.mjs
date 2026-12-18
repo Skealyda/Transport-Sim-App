@@ -368,12 +368,16 @@ try {
 			const ring = [[lng, lat], [lng + 0.0002, lat], [lng + 0.0002, lat + 0.0002], [lng, lat + 0.0002], [lng, lat]];
 			const wood = [[lng, lat + 0.0012], [lng + 0.003, lat + 0.0012], [lng + 0.003, lat + 0.003],
 				[lng, lat + 0.003], [lng, lat + 0.0012]];
+			const field = [[lng, lat - 0.002], [lng + 0.002, lat - 0.002], [lng + 0.002, lat - 0.003],
+				[lng, lat - 0.003], [lng, lat - 0.002]];
 			const geometry = points => points.map(([lon, latitude]) => ({ lon, lat: latitude }));
 			return route.fulfill({ json: { elements: [
 				{ type: 'way', id: 1, tags: { building: 'yes' }, geometry: geometry(ring) },
 				{ type: 'way', id: 2, tags: { highway: 'secondary' }, geometry: geometry([[lng, lat], [lng + 0.001, lat]]) },
 				{ type: 'way', id: 3, tags: { waterway: 'stream' }, geometry: geometry([[lng, lat + 0.0005], [lng + 0.001, lat + 0.0005]]) },
-				{ type: 'way', id: 4, tags: { natural: 'wood', leaf_type: 'needleleaved' }, geometry: geometry(wood) }
+				{ type: 'way', id: 4, tags: { natural: 'wood', leaf_type: 'needleleaved' }, geometry: geometry(wood) },
+				{ type: 'way', id: 5, tags: { landuse: 'farmland' }, geometry: geometry(field) },
+				{ type: 'node', id: 6, tags: { man_made: 'water_well' }, lon: lng + 0.001, lat: lat - 0.0025 }
 			] } });
 		}
 		if (url.hostname === 'api.open-meteo.com') {
@@ -403,7 +407,7 @@ try {
 			const stats = window.state.world3D?.getStats();
 			if (!window.state.is3DMode) throw new Error('3D world stopped during geography loading');
 			return stats?.mappedElevation && stats.mappedFeatures > 0 && stats.mappedRoads > 0 && stats.mappedWaterways > 0 && stats.trees > 0
-				&& stats.streaming.pending === 0;
+				&& stats.mappedFields > 0 && stats.mappedWells > 0 && stats.streaming.pending === 0;
 		}, null, { timeout: 60000 });
 	} catch (error) {
 		console.error('Geography diagnostics:', JSON.stringify({ queries: queries.length, errors, consoleErrors,
@@ -448,8 +452,15 @@ try {
 		elevation.dispatchEvent(new Event('change'));
 	});
 	await page.waitForFunction(() => !window.state.world3D.getStats().mappedElevation, null, { timeout: 15000 });
+	await page.locator('#world3dTerrain').evaluate(button => button.click());
+	await page.waitForFunction(() => !window.state.world3D.getStats().terrainStyle);
+	assert.equal(await page.locator('#world3dTerrain').textContent(), 'Flat ground');
+	await page.locator('#world3dTerrain').evaluate(button => button.click());
+	await page.waitForFunction(() => window.state.world3D.getStats().terrainStyle);
+	assert.equal(await page.locator('#world3dTerrain').textContent(), 'Terrain relief');
+	assert.equal(await page.locator('#world3dRealElevation').isChecked(), false, 'the presentation does not change the elevation setting');
 	assert.deepEqual(errors, [], 'mapped geography produces no gameplay or shader errors');
-	console.log('Moving map corridor, mapped waterways, elevation opt-in and fallback passed');
+	console.log('Moving map corridor, mapped waterways, fields and wells, elevation opt-in and fallback passed');
 	await page.close();
 } finally {
 	await browser.close();

@@ -10,6 +10,8 @@ export function createSurfaceDetails(THREE) {
 		uCoastArea: { value: new THREE.Vector4(0, 0, 1, 0) },
 		uSurfaceOrigin: { value: new THREE.Vector2() },
 		uGrassDetail: { value: 0 },
+		uTerrainDetail: { value: 0 },
+		uGroundWetness: { value: 0 },
 		uWaveTime: { value: 0 },
 		uWaveWind: { value: 0 },
 		uWaterSky: { value: new THREE.Color() }
@@ -50,6 +52,7 @@ vec2 waveSlope(vec2 p, float angle, float wavelength, float speed, float strengt
 		const water = kind === 'water' || kind === 'ocean';
 		const ocean = kind === 'ocean';
 		const grass = kind === 'grass' || kind === 'terrain';
+		const crop = kind === 'crop' || kind === 'soil';
 		// Terrain is shaped down to a seabed at the coast, so it relies on depth rather than the coarse mask.
 		const keepUnderSea = water || kind === 'terrain';
 		material.customProgramCacheKey = () => `geographic-surface-${kind}`;
@@ -71,9 +74,9 @@ vec2 waveSlope(vec2 p, float angle, float wavelength, float speed, float strengt
 				uniform sampler2D uCoastMask;
 				uniform vec4 uCoastArea;
 				uniform vec2 uSurfaceOrigin;
-				uniform float uGrassDetail, uWaveTime, uWaveWind;
+				uniform float uGrassDetail, uTerrainDetail, uGroundWetness, uWaveTime, uWaveWind;
 				uniform vec3 uWaterSky;
-				${grass ? noise : ''}
+				${grass || crop ? noise : ''}
 				${water ? waves : ''}
 			`).replace('#include <color_fragment>', /* glsl */`
 				#include <color_fragment>
@@ -84,13 +87,24 @@ vec2 waveSlope(vec2 p, float angle, float wavelength, float speed, float strengt
 				${ocean ? 'if (seaMask < 0.5) discard;' : keepUnderSea ? '' : 'if (seaMask >= 0.5) discard;'}
 				${grass ? /* glsl */`
 					vec2 grassPoint = vSurfaceXZ + uSurfaceOrigin;
-					if (uGrassDetail > 0.0) {
+					float grassDetail = ${kind === 'terrain' ? 'uTerrainDetail' : 'uGrassDetail'};
+					if (grassDetail > 0.0) {
 						float patches = grassNoise(grassPoint * 0.035) * 0.28 + grassNoise(grassPoint * 0.22) * 0.16;
 						float footprint = max(length(dFdx(grassPoint)), length(dFdy(grassPoint)));
 						vec2 blade = vec2(grassPoint.x + 0.52 * grassPoint.y, grassPoint.y);
 						float blades = grassNoise(blade * vec2(16.0, 5.0)) * (1.0 - smoothstep(0.025, 0.4, footprint));
-						diffuseColor.rgb *= 1.0 + uGrassDetail * (patches + blades * 0.44);
+						float soil = smoothstep(0.07, 0.38, grassNoise(grassPoint * 0.16));
+						diffuseColor.rgb *= 1.0 + grassDetail * (patches + blades * 0.44 - soil * 0.13 - uGroundWetness * 0.16);
+						diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.13, 0.87, 0.64), grassDetail * soil * 0.65);
 					}` : ''}
+				${crop ? /* glsl */`
+					vec2 p = vSurfaceXZ + uSurfaceOrigin;
+					float swath = grassNoise(p * 0.085);
+					float detail = 1.0 - smoothstep(0.12, 0.9, max(length(dFdx(p)), length(dFdy(p))));
+					float rowPhase = dot(p, vec2(0.61, 0.41)) * 6.283185;
+					float rows = cos(rowPhase + 0.7 * swath) * 0.17 * detail;
+					diffuseColor.rgb *= 1.0 + swath * 0.24 + ${kind === 'crop' ? 'rows' : 'rows * 0.55'} - uGroundWetness * 0.2;
+				` : ''}
 				${ocean ? /* glsl */`
 					const float coastStep = 1.5 / ${MASK_SIZE}.0;
 					float around = (texture2D(uCoastMask, coastUV + vec2(coastStep, 0)).r

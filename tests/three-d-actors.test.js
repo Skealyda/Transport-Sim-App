@@ -94,6 +94,18 @@ describe('regional livestock and villagers', () => {
 		expect(actors.animals.every(animal => animal.kind === 'yak')).toBe(true);
 	});
 
+	it('puts illustrative cattle at suitable field sites under the existing animal setting', () => {
+		const blankTheme = () => ({ biome: { regional: false } });
+		const grazingSites = [
+			{ seed: 1, along: 10, offset: 75 },
+			{ seed: 2, along: 20, offset: 75 }
+		];
+		const config = { grazingSites, isRoad: site => site.seed === 2 };
+		const actors = generateActors(path, 0, 100, blankTheme, config);
+		expect(actors.animals.map(({ kind, seed }) => ({ kind, seed }))).toEqual([{ kind: 'cow', seed: 1 }]);
+		expect(generateActors(path, 0, 100, blankTheme, { ...config, animalDensity: 0 }).animals).toEqual([]);
+	});
+
 	it('builds one shared low-poly model per actor kind', () => {
 		const models = createActorModels(THREE);
 		for (const kind of [...ACTOR_KINDS, 'personSkin']) {

@@ -4,6 +4,7 @@ import { createGate } from './gate.js';
 const gate = createGate({ minIntervalMs: 5000, baseBackoffMs: 60_000 });
 const imageryGate = createGate({ minIntervalMs: 120, baseBackoffMs: 5000 });
 const CACHE = { storageKey: 'worldScenery_v3', maxAge: 7 * 24 * 60 * 60 * 1000 };
+const QUERY_REVISION = 2;
 const MAX_POINTS = 180;
 const MAX_FEATURES = 1800;
 const imageryMemory = new Map();
@@ -83,21 +84,23 @@ function queryFor(route) {
 		`way["building"](around:350,${line});` +
 		`way["landuse"~"^(residential|commercial|retail|industrial)$"](around:350,${line});` +
 		`way["landuse"~"forest|farmland|farm|orchard|vineyard|grass|meadow|recreation_ground"](around:350,${line});` +
+		`node["man_made"="water_well"](around:350,${line});` +
 		`way["natural"~"wood|water|grassland|sand|heath"](around:350,${line});` +
 		`way["waterway"~"^(riverbank|river|stream|canal)$"](around:350,${line});` +
 		`way["landuse"~"^(reservoir|basin)$"](around:350,${line});` +
 		`way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|service|living_street)$"](around:350,${line});` +
 		`relation["natural"~"^(water|wood|sand|heath)$"](around:350,${line});` +
-		`relation["landuse"~"^(forest|reservoir|basin|residential|commercial|retail|industrial)$"](around:350,${line});` +
+		`relation["landuse"~"^(forest|farmland|farm|orchard|vineyard|meadow|reservoir|basin|residential|commercial|retail|industrial)$"](around:350,${line});` +
 		`);out body geom;`;
 }
 
 export function toFeatureCollection(data) {
 	const features = [];
 	const elements = data.elements || [];
-	const land = [], roads = [], buildings = [];
+	const land = [], roads = [], buildings = [], wells = [];
 	for (const element of elements) {
-		if (element.tags?.highway) roads.push(element);
+		if (element.type === 'node' && element.tags?.man_made === 'water_well') wells.push(element);
+		else if (element.tags?.highway) roads.push(element);
 		else if (element.tags?.building) buildings.push(element);
 		else land.push(element);
 	}
@@ -106,8 +109,12 @@ export function toFeatureCollection(data) {
 		for (const element of group) {
 			if (features.length >= MAX_FEATURES || limit <= 0) break;
 			if (selected.has(element)) continue;
-			if (element.type !== 'way' && element.type !== 'relation') continue;
-			const geometry = element.type === 'relation' ? relationGeometry(element) : geometryFor(element);
+			const geometry = element.type === 'relation' ? relationGeometry(element)
+				: element.type === 'way' ? geometryFor(element)
+				: element.type === 'node' && element.tags?.man_made === 'water_well' &&
+					Number.isFinite(element.lon) && Number.isFinite(element.lat) &&
+					Math.abs(element.lon) <= 180 && Math.abs(element.lat) <= 90
+					? { type: 'Point', coordinates: [element.lon, element.lat] } : null;
 			if (!geometry) continue;
 			features.push({
 				type: 'Feature',
@@ -119,6 +126,7 @@ export function toFeatureCollection(data) {
 			limit--;
 		}
 	};
+	append(wells, 60);
 	append(land, 600);
 	append(roads, 500);
 	append(buildings, 700);
@@ -135,8 +143,9 @@ export async function fetchWorldScenery(route) {
 	if (points.length < 2) return null;
 	const key = routeKey(points);
 	const store = PersistentCache.load(CACHE.storageKey) || {};
-	if (store[key] && Date.now() - store[key].t < CACHE.maxAge) return store[key].v;
-	if (gate.isBlocked() || navigator.onLine === false) return null;
+	const cached = store[key] && Date.now() - store[key].t < CACHE.maxAge ? store[key] : null;
+	if (cached?.queryRevision === QUERY_REVISION) return cached.v;
+	if (gate.isBlocked() || navigator.onLine === false) return cached?.v ?? null;
 	const result = await gate.run(key, async () => {
 		let value = null;
 		const failures = [];
@@ -159,9 +168,13 @@ export async function fetchWorldScenery(route) {
 		}
 		if (!value) {
 			gate.reportFailure();
+			if (cached) {
+				console.warn(`Scenery refresh unavailable; using cached features (${failures.join(', ')})`);
+				return cached.v;
+			}
 			throw new Error(`Scenery providers unavailable (${failures.join(', ')})`);
 		}
-		store[key] = { v: value, t: Date.now() };
+		store[key] = { v: value, t: Date.now(), queryRevision: QUERY_REVISION };
 		const keys = Object.keys(store).sort((a, b) => store[b].t - store[a].t);
 		for (const old of keys.slice(6)) delete store[old];
 		while (Object.keys(store).length > 1 && JSON.stringify(store).length > 2500000) {
@@ -171,7 +184,7 @@ export async function fetchWorldScenery(route) {
 		gate.reportSuccess();
 		return value;
 	});
-	return result || null;
+	return result ?? cached?.v ?? null;
 }
 
 export function satelliteTileUrl(z, x, y) {

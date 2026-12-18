@@ -52,11 +52,11 @@ try {
 	await page.locator('#transportMode').selectOption('train');
 	await page.locator('#simulateDialog .btn-primary-compact').click();
 	await page.waitForFunction(() => document.body.classList.contains('train-gamepad-active'));
+	assert.equal(await page.evaluate(() => window.state.manualControlState.cruiseEnabled), false, 'new drivers default to Coast offline');
 	await page.evaluate(() => { window.pad.buttons[5] = 1; });
-	await page.waitForFunction(() => !window.state.manualControlState.cruiseEnabled);
+	await page.waitForFunction(() => window.state.manualControlState.cruiseEnabled);
 	await page.evaluate(() => { window.pad = null; });
 	await page.locator('#trainLever').waitFor({ state: 'visible' });
-	await page.locator('#trainCruise').click();
 	console.log('Offline controller remap, cruise toggle and disconnect fallback passed');
 	await page.waitForFunction(() => window.state.movingFeature?.getStyle()?.getImage()?.getImageState() === 2);
 	const trainIcon = await page.evaluate(() => {
@@ -78,6 +78,11 @@ try {
 		const stats = window.getCabMiniMapStats();
 		return Math.abs(stats.rotation + stats.heading) < 0.001;
 	}), 'offline minimap counter-rotates the saved route');
+	await page.locator('#world3dMiniMapCompass').click();
+	await page.waitForFunction(() => window.getCabMiniMapStats().rotation === 0);
+	assert.ok(Math.abs((await page.evaluate(() => window.getCabMiniMapStats().arrowRotation)) - Math.PI / 2) < 0.1);
+	await page.evaluate(() => window.set3DEnvironmentWeather('thunderstorm'));
+	await page.waitForFunction(() => document.getElementById('world3dWeather').textContent === 'Weather: Thunderstorm');
 	await page.waitForFunction(() => document.getElementById('world3dMiniMapStatus').textContent.includes('unavailable'));
 	const maps = await page.evaluate(async () => {
 		const cache = await caches.open('transport-map-tiles');

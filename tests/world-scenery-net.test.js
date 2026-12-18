@@ -68,4 +68,19 @@ describe('world satellite coordinates', () => {
 		expect(features.filter(feature => feature.properties.highway)).toHaveLength(500);
 		expect(features.filter(feature => feature.properties.building)).toHaveLength(700);
 	});
+
+	it('preserves surveyed well positions and the holes in farmland relations', () => {
+		const ring = pairs => pairs.map(([lon, lat]) => ({ lon, lat }));
+		const scene = createGeoScenery(toFeatureCollection({ elements: [
+			{ type: 'node', id: 1, lat: 10.02, lon: 78.02, tags: { man_made: 'water_well' } },
+			{ type: 'node', id: 2, lat: 100, lon: 78.02, tags: { man_made: 'water_well' } },
+			{ type: 'relation', id: 3, tags: { landuse: 'farmland' }, members: [
+				{ type: 'way', role: 'outer', geometry: ring([[78, 10], [78.1, 10], [78.1, 10.1], [78, 10.1], [78, 10]]) },
+				{ type: 'way', role: 'inner', geometry: ring([[78.04, 10.04], [78.06, 10.04], [78.06, 10.06], [78.04, 10.06], [78.04, 10.04]]) }
+			] }
+		] }));
+		expect(scene.records.filter(record => record.well).map(record => record.well)).toEqual([{ lat: 10.02, lng: 78.02 }]);
+		expect(scene.classify({ lat: 10.02, lng: 78.02 }).category).toBe('farmland');
+		expect(scene.classify({ lat: 10.05, lng: 78.05 }).category).toBeNull();
+	});
 });

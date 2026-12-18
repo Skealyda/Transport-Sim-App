@@ -14,13 +14,34 @@ describe('train driving', () => {
 		setTrainDemand(control, -100);
 		control.currentSpeed = trainStep(control, 10, rates).speed;
 		setTrainDemand(control, 0);
-		expect(trainStep(control, 10, rates).speed).toBe(18);
+		expect(trainStep(control, 10, rates).speed).toBeCloseTo(17.28);
 		control.cruiseEnabled = false;
 		setTrainDemand(control, 0);
 		const coast = trainStep(control, 10, rates);
-		expect(coast.speed).toBeLessThan(18);
+		expect(coast.speed).toBeLessThan(17.28);
 		expect(coast.powered).toBe(false);
 		expect(coast.brake).toBe(0);
+	});
+
+	it('slows from 100 km/h progressively in coast, partial, full and emergency braking', () => {
+		const control = { ...driver(), currentSpeed: 100, cruiseEnabled: false };
+		const defaults = { accel: 0.1 * 9.81, decel: 0.05 * 9.81, drag: 0.05 };
+		const speedAfter = (demand, emergency = false) => {
+			control.currentSpeed = 100;
+			setTrainDemand(control, demand);
+			for (let tick = 0; tick < 100; tick++) {
+				control.currentSpeed = trainStep(control, 0.05, { ...defaults, emergency }).speed;
+			}
+			return control.currentSpeed;
+		};
+		const coast = speedAfter(0);
+		const partial = speedAfter(-50);
+		const full = speedAfter(-100);
+		expect(coast).toBeLessThan(100);
+		expect(partial).toBeLessThan(coast);
+		expect(coast - full).toBeGreaterThan(8);
+		expect(full).toBeLessThan(partial);
+		expect(speedAfter(100, true)).toBeLessThan(full);
 	});
 
 	it('blocks traction at open doors and gives emergency priority over power', () => {

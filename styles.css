@@ -6899,7 +6899,10 @@ body.world3d-cab-automatic .world3d-cab-stat-screen { grid-row: auto; }
 .world3d-cab-minimap-frame { position: relative; width: 100%; min-width: 0; aspect-ratio: 1.85; background: #13242c; }
 .world3d-cab-minimap { width: 100%; height: 100%; background: repeating-linear-gradient(0deg, transparent, transparent 23px, #253b44 24px), repeating-linear-gradient(90deg, transparent, transparent 23px, #253b44 24px); }
 .world3d-cab-guidance { display: grid; gap: 1px; padding: 3px 5px; min-width: 0; background: #0a1b24; }
-.world3d-minimap-zoom { position: absolute; right: 3px; top: 3px; display: grid; gap: 2px; }
+.world3d-minimap-zoom { position: absolute; left: 3px; top: 3px; display: grid; gap: 2px; }
+.world3d-cab-dashboard #world3dMiniMapCompass { position: absolute; right: 3px; top: 3px; width: 28px; min-height: 28px; padding: 0; border-radius: 50%; background: #132630; }
+#world3dMiniMapCompass[aria-pressed="true"] { border-color: #78ddd3; }
+#world3dMiniMapCompass #world3dMiniMapCompassNeedle { display: inline-block; font-size: 15px; color: #78ddd3; }
 .world3d-cab-dashboard .world3d-minimap-zoom button { width: 26px; min-height: 26px; padding: 0; font-size: 16px; background: #132630; }
 #world3dMiniMapStatus { position: absolute; left: 3px; bottom: 2px; max-width: calc(100% - 6px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 8px; color: #cadde1; background: rgba(8,21,28,.85); }
 #world3dMobileHint { display: none; }
@@ -6946,7 +6949,7 @@ body.world3d-cab-automatic .world3d-cab-stat-screen { grid-row: auto; }
     .world3d-cab-guidance { align-content: center; }
     .world3d-cab-minimap-frame { min-height: 52px; aspect-ratio: 2.4; }
     .world3d-cab-dashboard .world3d-minimap-zoom button { width: 20px; min-height: 20px; font-size: 13px; }
-    .world3d-minimap-zoom { display: flex; top: 1px; right: 1px; gap: 0; }
+    .world3d-minimap-zoom { display: flex; top: 1px; left: 1px; gap: 0; }
     body.world3d-cab-automatic .world3d-cab-dashboard { grid-template-columns: minmax(0, min(45%, 220px)) minmax(0, max-content); }
     .world3d-cab-gps span { font-size: 9px; }
 }

@@ -107,7 +107,7 @@ const state = {
     manualControlState: {
         isManualMode: false,
         autopilotActive: false,
-        cruiseEnabled: true,
+        cruiseEnabled: false,
         cruiseSpeed: null,
         demand: 0,
         assistance: '',
@@ -161,6 +161,7 @@ const state = {
         windshieldTransparency: 90,
         miniMapLayer: 'dark',
         miniMapZoom: 15,
+        miniMapOrientation: 'vehicle-up',
         hudVisible: true
     },
 

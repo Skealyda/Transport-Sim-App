@@ -591,8 +591,15 @@ async function exerciseCabDashboard(viewport) {
 		await page.evaluate(() => window.closeSettingsDialog());
 		assert.equal(await page.evaluate(() => window.getCabMiniMapStats().layer), 'light');
 		assert.equal(await page.evaluate(() => window.getCabMiniMapStats().zoom), 17);
-		await page.locator('#world3dQuickWeather').selectOption('snow');
-		assert.equal(await page.locator('#world3dWeatherSetting').inputValue(), 'snow');
+		const weatherChoices = viewport.width >= 1000
+			? [['snow', 'Snow'], ['partly-cloudy', 'Partly cloudy'], ['overcast', 'Overcast'],
+				['light-rain', 'Light rain'], ['thunderstorm', 'Thunderstorm'], ['haze', 'Haze']]
+			: [['snow', 'Snow']];
+		for (const [value, label] of weatherChoices) {
+			await page.locator('#world3dQuickWeather').selectOption(value);
+			assert.equal(await page.locator('#world3dWeatherSetting').inputValue(), value);
+			await page.waitForFunction(label => document.getElementById('world3dWeather').textContent === `Weather: ${label}`, label);
+		}
 		await page.locator('#world3dQuickWeather').selectOption('clear');
 		await page.locator('#world3dQuickBiome').selectOption('jungle');
 		assert.equal(await page.locator('#world3dBiomeSetting').inputValue(), 'jungle');
@@ -618,7 +625,15 @@ async function exerciseCabDashboard(viewport) {
 				'the route follows the vehicle heading through north, south and west');
 			assert.equal(direction.arrowRotation, 0);
 		}
+		await page.locator('#world3dMiniMapCompass').click();
+		await page.waitForFunction(() => window.getCabMiniMapStats().rotation === 0);
+		assert.equal(await page.locator('#world3dMiniMapCompass').getAttribute('aria-pressed'), 'true');
+		assert.ok(Math.abs((await page.evaluate(() => window.getCabMiniMapStats().arrowRotation)) - Math.PI * 1.5) < 0.01);
 		await page.evaluate(position => { Object.assign(window.state, position); }, originalRoute);
+		await page.waitForFunction(() => Math.abs(window.getCabMiniMapStats().arrowRotation - Math.PI / 2) < 0.1);
+		assert.equal(await page.evaluate(() => window.getCabMiniMapStats().rotation), 0);
+		await page.locator('#world3dMiniMapCompass').click();
+		await page.waitForFunction(() => window.getCabMiniMapStats().arrowRotation === 0);
 		await page.evaluate(() => {
 			window.stopSimulation();
 			window.state.currentDisplaySpeed = 75;
@@ -735,13 +750,15 @@ async function exerciseCabDashboard(viewport) {
 			await page.screenshot({ path: `${process.env.WORLD_SCREENSHOT_DIR}\\passenger-${viewport.width}.png` });
 		}
 		await page.evaluate(() => window.toggle3DMode());
+		await page.evaluate(() => window.set3DMiniMapOrientation('north-up'));
 		await page.reload({ waitUntil: 'load' });
 		assert.deepEqual(await page.evaluate(() => ({
 			color: window.state.world3dEnvironment.windshieldColor,
 			transparency: window.state.world3dEnvironment.windshieldTransparency,
 			layer: window.state.world3dEnvironment.miniMapLayer,
-			zoom: window.state.world3dEnvironment.miniMapZoom
-		})), { color: '#334455', transparency: 85, layer: 'light', zoom: 16 }, 'glass and minimap settings survive reload');
+			zoom: window.state.world3dEnvironment.miniMapZoom,
+			orientation: window.state.world3dEnvironment.miniMapOrientation
+		})), { color: '#334455', transparency: 85, layer: 'light', zoom: 16, orientation: 'north-up' }, 'glass and minimap settings survive reload');
 		assert.deepEqual(errors, []);
 		console.log(`Flat dashboard, glass and passenger camera passed at ${viewport.width}x${viewport.height}`);
 	} finally {

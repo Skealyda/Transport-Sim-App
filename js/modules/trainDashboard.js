@@ -201,7 +201,7 @@ export function updateTrainDashboard() {
 	text('trainEffort', effortLabel(control, telemetry));
 	text('trainAssistance', telemetry.assistance);
 	text('trainDoors', control.doorsOpen ? 'Close doors' : 'Open doors');
-	text('trainCruise', control.cruiseEnabled ? 'Cruise on' : 'Cruise off');
+	text('trainCruise', control.cruiseEnabled ? 'Cruise on' : 'Coast');
 	text('trainPause', control.isPaused ? 'Resume' : 'Pause');
 	aria(document.getElementById('trainDoors'), 'aria-pressed', control.doorsOpen);
 	aria(document.getElementById('trainCruise'), 'aria-pressed', control.cruiseEnabled);

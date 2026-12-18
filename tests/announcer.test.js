@@ -65,6 +65,24 @@ describe('announcements', () => {
 		expect(storage.get('voiceAnnouncements')).toBe('true');
 	});
 
+	it('interrupts routine speech for an emergency stop without speaking diagnostic details', async () => {
+		const { activateEmergencyBraking, announceEmergency } = await import('../js/modules/safety.js');
+		const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
+		announcer.say('A train is departing.');
+		const before = synth.cancel.mock.calls.length;
+		activateEmergencyBraking('Internal overspeed monitor triggered');
+		expect(synth.cancel.mock.calls.length).toBeGreaterThan(before);
+		expect(diagnostic.mock.lastCall[0]).toContain('Internal overspeed monitor');
+		for (let i = 0; i < 3; i++) synth.speak.mock.lastCall[0].onend();
+		const speech = synth.speak.mock.calls.slice(1).map(([utterance]) => utterance.text).join(' ');
+		expect(speech).toContain('remain seated');
+		expect(speech).toContain('hold on firmly');
+		expect(speech).not.toContain('overspeed');
+		const spoken = synth.speak.mock.calls.length;
+		announceEmergency();
+		expect(synth.speak).toHaveBeenCalledTimes(spoken);
+	});
+
 	it('prefers a local voice automatically and retries a failing selected online voice locally', () => {
 		announcer.say('Local test.');
 		expect(synth.speak.mock.lastCall[0].voice).toBe(local);
@@ -122,7 +140,7 @@ describe('announcements', () => {
 		announcer.announceArrival(1);
 		expect(synth.cancel.mock.calls.length).toBe(cancelled);
 		safety.onend();
-		expect(synth.speak.mock.lastCall[0].text).toContain('welcome to Station 1');
+		expect(synth.speak.mock.lastCall[0].text).toContain('We have arrived at Station 1');
 		for (let i = 0; i < 10; i++) synth.speak.mock.lastCall[0].onend();
 		expect(synth.speak.mock.calls.some(([utterance]) => utterance.text.includes('Departing the previous'))).toBe(false);
 	});

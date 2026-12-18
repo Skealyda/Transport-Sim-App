@@ -165,7 +165,7 @@ export function actorCaps(tier) {
  */
 export function generateActors(path, start, end, themeAt, options = {}) {
 	const {
-		classify, isWater, isRoad, isBlocked, keepAnchor, stations = [], sparse = false, cache,
+		classify, isWater, isRoad, isBlocked, keepAnchor, stations = [], grazingSites = [], sparse = false, cache,
 		animalDensity = 1, peopleDensity = 1, tier = 'balanced', near = (start + end) / 2
 	} = options;
 	const animals = [], people = [];
@@ -180,6 +180,15 @@ export function generateActors(path, start, end, themeAt, options = {}) {
 		return category !== 'sand' || blocked !== BLOCKED_FOR_ANIMALS || item.kind === 'camel' || item.kind === 'goat';
 	};
 	const herds = new Map();
+	if (wantAnimals) {
+		for (const site of grazingSites) {
+			if (!keepStableFeatureAtDensity(site.seed, animalDensity)) continue;
+			const cow = { ...site, kind: 'cow', yaw: random(site.seed, 0) * Math.PI * 2,
+				phase: random(site.seed, 1) * Math.PI * 2, scale: between(ANIMAL_SCALE.cow, random(site.seed, 2)),
+				colour: pick(PALETTES.cow, random(site.seed, 3)) };
+			if (clear(cow, BLOCKED_FOR_ANIMALS)) animals.push(cow);
+		}
+	}
 	for (let cell = Math.floor(Math.max(0, start) / CELL_METRES); cell <= Math.floor(Math.min(path.length, end) / CELL_METRES); cell++) {
 		let raw = cache?.get(cell);
 		if (!raw) {
